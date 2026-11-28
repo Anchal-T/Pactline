@@ -54,6 +54,24 @@ describe("canonicalizePumpModel", () => {
     expect(m.conflicts).toEqual(["dischargeIn", "impellerIn"]);
     expect(m.status).toBe("PARTIAL");
   });
+
+  it("reports a manufacturer conflict between the model text and the facts instead of picking one", () => {
+    const m = canonicalizePumpModel("Bell & Gossett e-1510 1.25BC", { manufacturer: "Taco" });
+    expect(m.manufacturer).toBeNull();
+    expect(m.conflicts).toContain("manufacturer");
+    expect(m.status).toBe("PARTIAL");
+  });
+
+  it("reports a conflict when one string names two manufacturers, or the facts name an unknown one", () => {
+    expect(canonicalizePumpModel("Taco FI1206D (B&G equivalent)").conflicts).toContain("manufacturer");
+    const unknown = canonicalizePumpModel("Bell & Gossett e-1510 1.25BC", { manufacturer: "Grundfos" });
+    expect(unknown).toMatchObject({ manufacturer: null, conflicts: ["manufacturer"] });
+  });
+
+  it("agrees when the text and the facts name the same manufacturer", () => {
+    const m = canonicalizePumpModel("e-1510 1.25BC", { manufacturer: "Bell & Gossett" });
+    expect(m).toMatchObject({ manufacturer: "BELL_GOSSETT", series: "e-1510", conflicts: [] });
+  });
 });
 
 describe("similarity", () => {

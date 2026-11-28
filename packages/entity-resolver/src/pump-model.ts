@@ -55,7 +55,15 @@ export function canonicalizePumpModel(raw: string, facts: PumpModelFacts = {}): 
     return known.length === 1 ? known[0]! : null;
   };
 
-  const manufacturer = /\bB\s*&\s*G\b|\bBELL\s*(?:&|AND)\s*GOSSETT\b|\bXYLEM\b/.test(text) ? "BELL_GOSSETT" : /\bTACO\b/.test(text) ? "TACO" : null;
+  const named = new Set<PumpManufacturer | "UNRECOGNISED">(namedManufacturers(normalize(raw)));
+  if (facts.manufacturer?.trim()) {
+    const fromFacts = namedManufacturers(normalize(facts.manufacturer));
+    if (fromFacts.length) fromFacts.forEach((m) => named.add(m));
+    else named.add("UNRECOGNISED");
+  }
+  if (named.size > 1) conflicts.add("manufacturer");
+  const only = named.size === 1 ? [...named][0]! : null;
+  const manufacturer: PumpManufacturer | null = only === "BELL_GOSSETT" || only === "TACO" ? only : null;
 
   let trim: number | null = null;
   const trimMatch = TRIM.exec(text);
@@ -96,6 +104,16 @@ export function canonicalizePumpModel(raw: string, facts: PumpModelFacts = {}): 
   const key = `${part(manufacturer)}/${part(series)}/${part(model)}/${part(suctionIn)}x${part(dischargeIn)}x${part(impellerIn)}` as CanonicalModelKey;
 
   return { raw, status, manufacturer, series, model, suctionIn, dischargeIn, impellerIn, unresolved, conflicts: PUMP_MODEL_FIELDS.filter((f) => conflicts.has(f)), key };
+}
+
+const MANUFACTURER_NAMES: ReadonlyArray<[PumpManufacturer, RegExp]> = [
+  ["BELL_GOSSETT", /\bB\s*&\s*G\b|\bBELL\s*(?:&|AND)\s*GOSSETT\b|\bXYLEM\b/],
+  ["TACO", /\bTACO\b/],
+];
+
+/** Every manufacturer one source names; more than one is a contradiction, not a choice. */
+function namedManufacturers(text: string): PumpManufacturer[] {
+  return MANUFACTURER_NAMES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
 }
 
 function normalize(text: string): string {
