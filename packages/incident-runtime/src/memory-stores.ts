@@ -79,6 +79,8 @@ export class MemoryIncidentQueue implements IncidentQueue {
   private readonly table = new MemoryLeaseTable<IncidentRecord>();
   /** The proposals table: insertion order is recording order, and a repeated action_id is ignored. */
   readonly actions = new Map<string, ActionRow>();
+  /** incident_issue_acks: incident id -> issue key -> who acknowledged it and when. */
+  private readonly acks = new Map<string, Map<string, { by: string; at: Date }>>();
 
   /** `approvals` stands in for the approvals table; without it the flags stored on the record are used as-is. */
   constructor(private readonly approvals?: (incident: IncidentRecord, now: Date) => ApprovalFlags) {}
@@ -133,6 +135,16 @@ export class MemoryIncidentQueue implements IncidentQueue {
     return [...this.actions.values()]
       .filter((r) => r.action.incident_id === incidentId && r.handoff?.error)
       .map((r) => ({ action_id: r.action.action_id, action_type: r.action.action_type, error: r.handoff!.error! }));
+  }
+
+  async acknowledgeIssues(incidentId: IncidentId, keys: readonly string[], actor: string, now: Date): Promise<void> {
+    const acked = this.acks.get(incidentId) ?? new Map<string, { by: string; at: Date }>();
+    for (const key of keys) if (!acked.has(key)) acked.set(key, { by: actor, at: now });
+    this.acks.set(incidentId, acked);
+  }
+
+  async acknowledgedIssues(incidentId: IncidentId): Promise<string[]> {
+    return [...(this.acks.get(incidentId)?.keys() ?? [])];
   }
 
   private withApprovals(incident: IncidentRecord, now: Date): IncidentRecord {

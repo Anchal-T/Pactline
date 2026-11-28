@@ -14,6 +14,8 @@ const T0 = "2026-12-14T09:00:00Z";
 const LEASE_MS = 60_000;
 const VENDOR = "expedite@vendor.example";
 const INC = asId<IncidentId>("inc-pg-0001");
+const INC_ACK = asId<IncidentId>("inc-pg-0002");
+const project = asId<ProjectId>("proj-pg"), pkg = asId<PackageId>("pkg-pg"), need = asId<MaterialNeedId>("need-pg");
 
 const chase: Decider = async (_i, now) => ({
   kind: "FOLLOW_UP",
@@ -37,11 +39,12 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
     await migrate(pool, SCHEMA);
     const world = new WorldStore(db, () => new Date(T0));
-    const project = asId<ProjectId>("proj-pg"), pkg = asId<PackageId>("pkg-pg"), need = asId<MaterialNeedId>("need-pg");
     await world.schedule.upsertProject({ id: project, name: "Runtime test" });
     await world.procurement.upsertEquipmentPackage({ id: pkg, projectId: project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: need, projectId: project, packageId: pkg, activityId: asId<ActivityId>("act-pg"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
-    await world.incidents.createIncident({ id: INC, projectId: project, packageId: pkg, materialNeedId: need, severity: "WARNING", status: "EXECUTING", owner: "operator", nextAction: "Monitor vendor commitment", nextReviewAt: new Date(T0), requiredQty: 2 });
+    for (const id of [INC, INC_ACK]) {
+      await world.incidents.createIncident({ id, projectId: project, packageId: pkg, materialNeedId: need, severity: "WARNING", status: "EXECUTING", owner: "operator", nextAction: "Monitor vendor commitment", nextReviewAt: id === INC ? new Date(T0) : new Date("2027-01-01T00:00:00Z"), requiredQty: 2 });
+    }
   }, 120_000);
 
   afterAll(async () => {
@@ -81,5 +84,36 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     expect(rows).toEqual([{ action_id: `${INC}:v2:follow-up:1`, status: "CONFIRMED" }]);
     expect(sandbox.getOperationCount()).toBe(1);
     expect(await incidents.pendingActions(10)).toEqual([]);
+  });
+
+  it("resumes an incident escalated on a refused handoff only after a human acknowledges the refusal", async () => {
+    const clock = new VirtualClock("2027-01-01T00:00:00Z");
+    const gateway = new ExecutionGateway({ store: new PostgresGatewayStore(db, () => clock.now()), adapter: new SandboxExternalAdapter(), clock: () => clock.now(), policy: { allowedRecipients: [VENDOR], leaseDurationSeconds: LEASE_MS / 1000 } });
+    const incidents = new PostgresIncidentQueue(db);
+    const decide = vi.fn<Decider>(async (i, now) => (i.status === "EXECUTING" ? chase(i, now) : { kind: "HOLD", next_review_at: new Date(now.getTime() + 3_600_000), next_action: "Source alternate pump" }));
+    let refusals = 1;
+    const outbox: Outbox = { authorize: (p) => gateway.authorize(p), enqueue: async (p) => (refusals-- > 0 ? { authorized: false, error: "Vendor portal down" } : gateway.enqueue(p)), tickOutbox: (n) => gateway.tickOutbox(n) };
+    const rt = new IncidentRuntime(clock, new MemoryEventStore(), { workerId: "w1", incidents, tasks: new PostgresTaskQueue(db), outbox, receipts: new PostgresReceiptReader(db), audit: new MemoryAuditLog(), decide, runTask: async () => Promise.reject(new Error("no tasks")), policy: { leaseMs: LEASE_MS } });
+    const resume = () => pool.query("UPDATE incidents SET status = 'PLANNING', owner = 'buyer-1', blocker = NULL, next_action = 'Re-plan supply', next_review_at = $1, version = version + 1 WHERE id = $2", [clock.now(), INC_ACK]);
+    const row = async () => (await pool.query("SELECT status, owner, next_action FROM incidents WHERE id = $1", [INC_ACK])).rows[0];
+    await pool.query("UPDATE incidents SET next_review_at = '2099-01-01', version = version + 1 WHERE id = $1", [INC]);
+
+    await rt.tickIncidents();
+    await rt.tickIncidents();
+    expect(await row()).toMatchObject({ status: "ESCALATED", owner: "PROCUREMENT_MANAGER" });
+
+    await resume();
+    await rt.tickIncidents();
+    expect(await row()).toMatchObject({ status: "PLANNING", owner: "PROCUREMENT_MANAGER" });
+    expect(decide).toHaveBeenCalledTimes(1);
+
+    const [refused] = await incidents.refusedActions(INC_ACK);
+    await expect(rt.acknowledgeIssues(INC_ACK, ["not-an-issue"], "pm-1")).rejects.toThrow(/not-an-issue/);
+    await rt.acknowledgeIssues(INC_ACK, [refused!.action_id], "pm-1");
+    expect(await incidents.acknowledgedIssues(INC_ACK)).toEqual([refused!.action_id]);
+    await resume();
+    await rt.tickIncidents();
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(await row()).toMatchObject({ status: "PLANNING", owner: "buyer-1", next_action: "Source alternate pump" });
   });
 });

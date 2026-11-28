@@ -77,7 +77,7 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
   });
 
   beforeEach(async () => {
-    await db.execute(sql`TRUNCATE TABLE incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
+    await db.execute(sql`TRUNCATE TABLE incident_issue_acks, incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
     await world.schedule.upsertProject({ id: ids.project, name: "Scheduler test" });
     await world.procurement.upsertEquipmentPackage({ id: ids.pkg, projectId: ids.project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: ids.need, projectId: ids.project, packageId: ids.pkg, activityId: asId<ActivityId>("act-sched"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
@@ -202,6 +202,18 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await world.incidents.getIncident(asId<IncidentId>("inc-f"))).toMatchObject({ nextReviewAt: at(2), version: 3 });
     expect(await incidents.refusedActions(asId<IncidentId>("inc-f"))).toEqual([{ action_id: "inc-f:follow-up:1", action_type: "send_vendor_email", error: "Vendor follow-up limit reached" }]);
     expect((await incidents.claimDue("w2", at(2), LEASE_MS, 10)).map((l) => l.row.id)).toEqual(["inc-f"]);
+  });
+
+  it("records acknowledgements per incident and keeps the first one for a repeated key", async () => {
+    await openIncident("inc-k1");
+    await openIncident("inc-k2");
+    const k1 = asId<IncidentId>("inc-k1");
+    await incidents.acknowledgeIssues(k1, ["inc-k1:v2:follow-up:1", "receipt-1"], "pm-1", at(1));
+    await incidents.acknowledgeIssues(k1, ["receipt-1"], "pm-2", at(2));
+    expect((await incidents.acknowledgedIssues(k1)).sort()).toEqual(["inc-k1:v2:follow-up:1", "receipt-1"]);
+    expect(await incidents.acknowledgedIssues(asId<IncidentId>("inc-k2"))).toEqual([]);
+    const { rows } = await pool.query("SELECT acknowledged_by, acknowledged_at FROM incident_issue_acks WHERE incident_id = 'inc-k1' AND issue_key = 'receipt-1'");
+    expect(rows).toEqual([{ acknowledged_by: "pm-1", acknowledged_at: at(1) }]);
   });
 
   it("refuses a waiver closure whose waiver expired between claim and commit", async () => {

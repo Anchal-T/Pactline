@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -209,6 +210,23 @@ export const incidentActionProposals = pgTable(
       .on(t.recordedAt, t.actionId)
       .where(sql`${t.handedOffAt} IS NULL`),
   ],
+);
+
+/** A human's acknowledgement of a refused handoff (action_id) or an UNCERTAIN/FAILED receipt (receipt_id). */
+export const incidentIssueAcks = pgTable(
+  "incident_issue_acks",
+  {
+    incidentId: text("incident_id")
+      .notNull()
+      .references(() => incidents.id, { onDelete: "cascade" }),
+    issueKey: text("issue_key").notNull(),
+    acknowledgedBy: text("acknowledged_by").notNull(),
+    acknowledgedAt: timestamp("acknowledged_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.incidentId, t.issueKey] })],
 );
 
 export const specialistResultCache = pgTable("specialist_result_cache", {

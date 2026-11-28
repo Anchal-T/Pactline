@@ -28,6 +28,13 @@ import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/
  * stamps handed_off_at. A crash between enqueue and the stamp only causes a second enqueue of the same action_id,
  * which the gateway's idempotency key turns into the existing receipt. A refused handoff has no receipt, so the
  * stamp also makes its incident due at once and refusedActions reports it, and the next review escalates.
+ *
+ * Issue acknowledgement: refused handoffs (keyed by action_id) and UNCERTAIN/FAILED receipts (keyed by
+ * receipt_id:status) stay on record for good, so every review would escalate again. A human acknowledges them explicitly
+ * through IncidentRuntime.acknowledgeIssues, which rejects keys that are not issues of that incident, records
+ * INSERT INTO incident_issue_acks ... ON CONFLICT (incident_id, issue_key) DO NOTHING, and writes an audit entry.
+ * Reviews skip acknowledged keys; a later issue has a new key and escalates as before. A status change never
+ * acknowledges anything.
  */
 
 export const pinsMatch = (a: StatePin, b: StatePin): boolean => canonicalJson(a) === canonicalJson(b);
@@ -71,6 +78,10 @@ export interface IncidentQueue {
   markHandedOff(actionId: string, now: Date, handoff: Handoff): Promise<boolean>;
   /** Actions of the incident the gateway refused at handoff, oldest first. */
   refusedActions(incidentId: IncidentId): Promise<RefusedAction[]>;
+  /** Records a human's acknowledgement of the incident's issues. Repeating a key keeps the first record. */
+  acknowledgeIssues(incidentId: IncidentId, keys: readonly string[], actor: string, now: Date): Promise<void>;
+  /** Issue keys (action_id or receipt_id) a human has acknowledged for the incident. */
+  acknowledgedIssues(incidentId: IncidentId): Promise<string[]>;
 }
 
 export interface RefusedAction {
@@ -124,7 +135,7 @@ export interface ReceiptReader {
   unresolved(incidentId: IncidentId): Promise<ActionReceipt[]>;
 }
 
-export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED";
+export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED" | "ISSUE_ACKNOWLEDGED";
 
 export interface AuditEntry {
   at: Date;

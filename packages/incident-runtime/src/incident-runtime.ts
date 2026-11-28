@@ -1,7 +1,7 @@
 // IncidentRuntime — ingestEvent (Phase 2D) and the durable scheduler ticks (ANC-59)
 // Four stateless ticks driven by injected Clock per AGENTS.md §4
 
-import { EventNormalizer, IncidentStateMachine, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
+import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
 import { pinsMatch, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord } from "./ports.js";
@@ -182,6 +182,23 @@ export class IncidentRuntime {
   }
 
   /**
+   * A human's explicit acknowledgement of refused handoffs (keyed by action_id) and UNCERTAIN or FAILED receipts
+   * (keyed by receipt_id:status, so a receipt that worsens is a new issue), so later reviews stop escalating on them. Throws, recording nothing, unless every key
+   * is a current issue of the incident.
+   */
+  async acknowledgeIssues(incidentId: IncidentId, issueKeys: readonly string[], actor: string): Promise<void> {
+    const s = this.requireScheduler();
+    const keys = [...new Set(issueKeys)];
+    if (keys.length === 0) throw new Error("No issues to acknowledge");
+    if (!actor.trim()) throw new Error("Acknowledgement requires an actor");
+    const known = new Set((await this.issues(s, incidentId)).map((i) => i.key));
+    const unknown = keys.filter((k) => !known.has(k));
+    if (unknown.length > 0) throw new Error(`Not issues of ${incidentId}: ${unknown.join(", ")}`);
+    await s.incidents.acknowledgeIssues(incidentId, keys, actor, this.clock.now());
+    await this.audit(s, "ISSUE_ACKNOWLEDGED", incidentId, `${actor} acknowledged ${keys.join(", ")}`);
+  }
+
+  /**
    * Claim and run up to batchSize items, each leased only when its turn comes so no lease runs out in a queue.
    * A lost lease means this worker has fallen behind; it stops claiming and leaves the rest to other workers.
    */
@@ -206,10 +223,8 @@ export class IncidentRuntime {
     const incident = lease.row;
     const now = this.clock.now();
     let plan: Plan;
-    const unresolved = [
-      ...(await s.receipts.unresolved(incident.id)).map((r) => `Action ${r.action_type} is ${r.status}: ${r.error ?? "no detail"}`),
-      ...(await s.incidents.refusedActions(incident.id)).map((r) => `Action ${r.action_type} refused at handoff: ${r.error}`),
-    ];
+    const acknowledged = new Set(await s.incidents.acknowledgedIssues(incident.id));
+    const unresolved = (await this.issues(s, incident.id)).filter((i) => !acknowledged.has(i.key)).map((i) => i.detail);
     if (unresolved.length > 0 && !HELD.includes(incident.status)) {
       plan = this.escalate(incident, now, unresolved[0]!);
     } else {
@@ -232,6 +247,14 @@ export class IncidentRuntime {
     }
     for (const [kind, detail] of plan.notes) await this.audit(s, kind, incident.id, detail);
     return true;
+  }
+
+  /** Everything about the incident's actions that needs a human, acknowledged or not. */
+  private async issues(s: SchedulerDeps, incidentId: IncidentId): Promise<Array<{ key: string; detail: string }>> {
+    return [
+      ...(await s.receipts.unresolved(incidentId)).map((r) => ({ key: `${r.receipt_id}:${r.status}`, detail: `Action ${r.action_type} is ${r.status}: ${r.error ?? "no detail"}` })),
+      ...(await s.incidents.refusedActions(incidentId)).map((r) => ({ key: r.action_id, detail: `Action ${r.action_type} refused at handoff: ${r.error}` })),
+    ];
   }
 
   /**

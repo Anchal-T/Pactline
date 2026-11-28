@@ -232,6 +232,89 @@ describe("action handoff outbox", () => {
   });
 });
 
+/** An outbox that refuses the first `n` handoffs, as a gateway outage would. */
+const refusing = (inner: Outbox, n: number): Outbox => ({
+  authorize: (p) => inner.authorize(p),
+  enqueue: async (p) => (n-- > 0 ? { authorized: false, error: "Vendor portal down" } : inner.enqueue(p)),
+  tickOutbox: (k) => inner.tickOutbox(k),
+});
+
+describe("issue acknowledgement", () => {
+  /** A human takes the escalated incident back into planning. */
+  const resume = (w: ReturnType<typeof world>) =>
+    w.incidents.put({ ...w.incidents.get(INC)!, status: "PLANNING", owner: "buyer-1", blocker: null, next_action: "Re-plan supply", next_review_at: w.clock.now() });
+
+  it("keeps escalating on a refused handoff until a human acknowledges it, and escalates on a new one", async () => {
+    const decide = vi.fn(chase);
+    const w = world({ decide });
+    w.incidents.put(incident());
+    const outage = w.worker("w1", refusing(w.gateway(), 1));
+    await outage.tickIncidents();
+    await outage.tickIncidents();
+    expect(w.incidents.get(INC)).toMatchObject({ status: "ESCALATED", owner: "PROCUREMENT_MANAGER", blocker: expect.stringContaining("Vendor portal down") });
+
+    const rt = w.worker("w2");
+    resume(w);
+    await rt.tickIncidents();
+    expect(w.incidents.get(INC)).toMatchObject({ status: "PLANNING", owner: "PROCUREMENT_MANAGER", blocker: expect.stringContaining("refused at handoff") });
+    expect(decide).toHaveBeenCalledTimes(1);
+
+    const [refused] = await w.incidents.refusedActions(INC);
+    resume(w);
+    await rt.acknowledgeIssues(INC, [refused!.action_id], "pm-1");
+    await rt.tickIncidents();
+    await rt.tickOutbox();
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(w.incidents.get(INC)).toMatchObject({ status: "PLANNING", owner: "buyer-1", blocker: null, follow_ups: 1 });
+    expect(w.receipts().map((r) => r.status)).toEqual(["CONFIRMED"]);
+    expect(w.audit.entries.filter((e) => e.kind === "ISSUE_ACKNOWLEDGED")).toEqual([expect.objectContaining({ subject_id: INC, detail: `pm-1 acknowledged ${refused!.action_id}` })]);
+
+    w.clock.advance(48 * HOUR);
+    const second = w.worker("w3", refusing(w.gateway(), 1));
+    await second.tickIncidents();
+    await second.tickIncidents();
+    expect(decide).toHaveBeenCalledTimes(3);
+    expect(w.incidents.get(INC)).toMatchObject({ owner: "PROCUREMENT_MANAGER", blocker: expect.stringContaining("refused at handoff") });
+  });
+
+  it("rejects keys that are not issues of the incident and records nothing", async () => {
+    const w = world();
+    w.incidents.put(incident());
+    const rt = w.worker("w1", refusing(w.gateway(), 1));
+    await rt.tickIncidents();
+    const [refused] = await w.incidents.refusedActions(INC);
+    await expect(rt.acknowledgeIssues(INC, [refused!.action_id, "not-an-issue"], "pm-1")).rejects.toThrow(/not-an-issue/);
+    await expect(rt.acknowledgeIssues("inc-other" as IncidentId, [refused!.action_id], "pm-1")).rejects.toThrow(/Not issues/);
+    expect(await w.incidents.acknowledgedIssues(INC)).toEqual([]);
+    expect(w.audit.entries.map((e) => e.kind)).toEqual(["ACTION_REJECTED"]);
+  });
+
+  it("lets work resume after a human acknowledges an UNCERTAIN receipt", async () => {
+    const decide = vi.fn<Decider>(async (i, now) => (i.status === "EXECUTING" ? chase(i, now) : { kind: "HOLD", next_review_at: new Date(now.getTime() + HOUR), next_action: "Source alternate pump" }));
+    const w = world({ decide, faults: { uncertain: true, reconcileFails: true } });
+    w.incidents.put(incident());
+    const rt = w.worker("w1");
+    await rt.tickIncidents();
+    await rt.tickOutbox();
+    w.clock.advance(48 * HOUR);
+    await rt.tickIncidents();
+    expect(w.incidents.get(INC)?.status).toBe("ESCALATED");
+
+    resume(w);
+    await rt.tickIncidents();
+    expect(w.incidents.get(INC)).toMatchObject({ owner: "PROCUREMENT_MANAGER", blocker: expect.stringContaining("UNCERTAIN") });
+    expect(decide).toHaveBeenCalledTimes(1);
+
+    const [receipt] = w.receipts();
+    resume(w);
+    await expect(rt.acknowledgeIssues(INC, [receipt!.receipt_id], "pm-1")).rejects.toThrow();
+    await rt.acknowledgeIssues(INC, [`${receipt!.receipt_id}:UNCERTAIN`], "pm-1");
+    await rt.tickIncidents();
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(w.incidents.get(INC)).toMatchObject({ status: "PLANNING", owner: "buyer-1", next_action: "Source alternate pump" });
+  });
+});
+
 describe("leases", () => {
   it("lets another worker reclaim an expired lease and rejects the stale worker's commit", async () => {
     let release!: () => void;

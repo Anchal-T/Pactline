@@ -2,7 +2,7 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "
 import { IncidentStateMachine, type IncidentId, type IncidentState, type IncidentStatus, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
-import { actionReceipts, incidentActionProposals, specialistTasks } from "../schema/runtime.js";
+import { actionReceipts, incidentActionProposals, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
 
 /*
@@ -220,6 +220,20 @@ export class PostgresIncidentQueue {
       .where(and(eq(incidentActionProposals.incidentId, incidentId), isNotNull(incidentActionProposals.error)))
       .orderBy(asc(incidentActionProposals.handedOffAt), asc(incidentActionProposals.actionId));
     return rows.map((r) => ({ action_id: r.actionId, action_type: String(r.proposal.action_type), error: r.error! }));
+  }
+
+  /** A repeated key keeps its first acknowledgement. */
+  async acknowledgeIssues(incidentId: IncidentId, keys: readonly string[], actor: string, now: Date): Promise<void> {
+    if (keys.length === 0) return;
+    await this.db
+      .insert(incidentIssueAcks)
+      .values(keys.map((issueKey) => ({ incidentId, issueKey, acknowledgedBy: actor, acknowledgedAt: now })))
+      .onConflictDoNothing({ target: [incidentIssueAcks.incidentId, incidentIssueAcks.issueKey] });
+  }
+
+  async acknowledgedIssues(incidentId: IncidentId): Promise<string[]> {
+    const rows = await this.db.select({ key: incidentIssueAcks.issueKey }).from(incidentIssueAcks).where(eq(incidentIssueAcks.incidentId, incidentId));
+    return rows.map((r) => r.key);
   }
 }
 
