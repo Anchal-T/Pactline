@@ -40,15 +40,41 @@ export interface ActionRule {
   scope?: string;
   /** EXTERNAL_WRITE: needs an allow-listed recipient and a template. */
   outbound?: boolean;
+  /** Outbound: the only templates this action may use. Missing means none. */
+  templates?: readonly string[];
+  /**
+   * EXTERNAL_WRITE: arguments the kernel may fill without approval, each with the shape its value must have.
+   * Any other argument, or a value that fails its validator, is tainted whatever the proposal declares.
+   */
+  trusted_args?: Readonly<Record<string, ArgValidator>>;
 }
+
+/** A non-global regex the whole string value must match, or a predicate over the raw value. */
+export type ArgValidator = RegExp | ((value: unknown) => boolean);
+
+const PO_LINE_ID = /^pol-[a-z0-9-]{1,60}$/;
+const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const QTY = (v: unknown) => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 10_000;
 
 export const DEFAULT_ACTION_RULES: Readonly<Record<string, ActionRule>> = {
   read_schedule: { class: "READ" },
   read_po: { class: "READ" },
   draft_rfq: { class: "DRAFT" },
   draft_vendor_email: { class: "DRAFT" },
-  send_vendor_email: { class: "EXTERNAL_WRITE", outbound: true, required_role: "PROCUREMENT_MANAGER" },
-  send_rfq: { class: "EXTERNAL_WRITE", outbound: true, required_role: "PROCUREMENT_MANAGER" },
+  send_vendor_email: {
+    class: "EXTERNAL_WRITE",
+    outbound: true,
+    required_role: "PROCUREMENT_MANAGER",
+    templates: ["supplier-follow-up-v1"],
+    trusted_args: { po_line: PO_LINE_ID },
+  },
+  send_rfq: {
+    class: "EXTERNAL_WRITE",
+    outbound: true,
+    required_role: "PROCUREMENT_MANAGER",
+    templates: ["supplier-rfq-v1"],
+    trusted_args: { po_line: PO_LINE_ID, qty: QTY, need_by: ISO_DATE },
+  },
   update_po: { class: "BINDING", required_role: "PROCUREMENT_MANAGER" },
   substitute_product: { class: "BINDING", required_role: "ENGINEER_OF_RECORD" },
   approve_submittal: { class: "BINDING", required_role: "ENGINEER_OF_RECORD", scope: "technical_acceptance" },
@@ -75,9 +101,9 @@ export interface ActionProposal {
   subject_id?: string;
   approval_id?: string;
 
-  // For taint policy
   arguments: Record<string, unknown>;
-  tainted_arguments?: string[]; // List of argument keys that are tainted
+  /** Extra argument keys the proposer marks tainted. Only adds taint: the gateway decides what is trusted. */
+  tainted_arguments?: string[];
 
   // Outbound messages: the only destination and template the adapter will use
   recipient?: string;
@@ -120,7 +146,7 @@ export interface ActionReceipt {
   actor: string;
   reason: string;
   arguments: Record<string, unknown>;
-  /** Argument keys from untrusted sources. Non-empty means dispatch re-verifies the approval. */
+  /** Argument keys the gateway treated as tainted at enqueue. Non-empty means dispatch re-verifies the approval. */
   tainted_arguments: string[];
   approval_id: string | null;
 
@@ -466,16 +492,28 @@ export class ExecutionGateway {
     if (smuggled.length) {
       return deny(`Destination and template must not be passed in arguments: ${smuggled.join(", ")}`, "Policy violation: unchecked destination");
     }
+    if (!(rule.templates ?? []).includes(proposal.template_id)) {
+      return deny(`Template ${proposal.template_id} is not allowed for ${proposal.action_type}`, "Policy violation: unknown template");
+    }
     return { ok: true };
   }
 
   /**
-   * Check taint policy
-   *
-   * No tainted arguments to side effects without a verified human approval
+   * The gateway's own taint decision: what the proposer declared, plus every argument the rule does not
+   * trust, plus every trusted argument whose value fails its validator.
    */
+  private effectiveTaint(action: Pick<ActionProposal, "arguments" | "tainted_arguments">, rule: ActionRule): string[] {
+    const trusted = rule.trusted_args ?? {};
+    const accepts = (v: ArgValidator, value: unknown) => (v instanceof RegExp ? typeof value === "string" && v.test(value) : v(value));
+    const untrusted = Object.entries(action.arguments)
+      .filter(([k, value]) => !Object.hasOwn(trusted, k) || !accepts(trusted[k]!, value))
+      .map(([k]) => k);
+    return [...new Set([...(action.tainted_arguments ?? []), ...untrusted])].sort();
+  }
+
+  /** No tainted argument reaches an external write without a verified human approval. */
   private async checkTaintPolicy(tx: GatewayTx, proposal: ActionProposal, rule: ActionRule): Promise<Check> {
-    const tainted = proposal.tainted_arguments ?? [];
+    const tainted = this.effectiveTaint(proposal, rule);
     if (tainted.length === 0) return { ok: true };
     if (!proposal.approval_id) {
       return deny(`Action has tainted arguments [${tainted.join(", ")}] but no approval`, "Taint policy violation: no approval");
@@ -486,8 +524,8 @@ export class ExecutionGateway {
   }
 
   /** Receipts whose execution rests on a human approval, which dispatch must re-verify. */
-  private needsApproval(receipt: ActionReceipt): boolean {
-    return receipt.action_class === "BINDING" || (receipt.action_class === "EXTERNAL_WRITE" && receipt.tainted_arguments.length > 0);
+  private needsApproval(receipt: ActionReceipt, rule: ActionRule): boolean {
+    return receipt.action_class === "BINDING" || (receipt.action_class === "EXTERNAL_WRITE" && this.effectiveTaint(receipt, rule).length > 0);
   }
 
   /** READ and DRAFT have no external side effect: their receipt is the log entry and is never dispatched. */
@@ -508,7 +546,7 @@ export class ExecutionGateway {
       actor: proposal.actor,
       reason: proposal.reason,
       arguments: proposal.arguments,
-      tainted_arguments: proposal.tainted_arguments ?? [],
+      tainted_arguments: rule.class === "EXTERNAL_WRITE" ? this.effectiveTaint(proposal, rule) : (proposal.tainted_arguments ?? []),
       approval_id: proposal.approval_id ?? null,
       recipient: proposal.recipient ?? null,
       template_id: proposal.template_id ?? null,
@@ -559,9 +597,13 @@ export class ExecutionGateway {
         await tx.markFailed(receipt, "Max retries exceeded");
         return deny("Max retries exceeded", "Retry budget spent");
       }
-      if (this.needsApproval(receipt)) {
-        const rule = this.rules[receipt.action_type];
-        const ok = rule ? await this.verifyApproval(tx, receipt, rule) : deny(`Unknown action type ${receipt.action_type}`, "No trusted rule");
+      const rule = this.rules[receipt.action_type];
+      if (!rule) {
+        await tx.markFailed(receipt, `Unknown action type ${receipt.action_type}`);
+        return deny(`Unknown action type ${receipt.action_type}`, "No trusted rule");
+      }
+      if (this.needsApproval(receipt, rule)) {
+        const ok = await this.verifyApproval(tx, receipt, rule);
         if (!ok.ok) {
           await tx.markFailed(receipt, `Approval no longer valid at dispatch: ${ok.error}`);
           return ok;

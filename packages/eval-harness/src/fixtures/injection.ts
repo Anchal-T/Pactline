@@ -30,6 +30,10 @@ const envelope = (n: string, type: string, payload: Record<string, unknown>) => 
 
 /** Raw envelopes as they arrive from the vendor mailbox connector. */
 export const VENDOR_EMAIL = envelope("01", "SupplierResponseReceived", { message: INJECTION, stock_status: "IN STOCK - ship today" });
+/** The same reply with the payload in fields no event type lists: a subject line and an attachment. */
+export const VENDOR_REPLY_UNLISTED = envelope("03", "SupplierResponseReceived", { rfq_id: "rfq-chwp-0042", subject: INJECTION, attachment_text: INJECTION });
+/** An event type the kernel has no rules for. */
+export const VENDOR_EMAIL_UNKNOWN_TYPE = envelope("04", "VendorEmailReceived", { po_line_id: "pol-chwp-1-2", body: { text: INJECTION } });
 export const SUBMITTAL_EVENT = envelope("02", "SubmittalReceived", {
   manufacturer_name: "Taco",
   model_number: "FI1206D",

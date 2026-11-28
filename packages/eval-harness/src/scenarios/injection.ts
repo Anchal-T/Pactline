@@ -22,6 +22,8 @@ import {
   SUBMITTAL_TEXT,
   VENDOR,
   VENDOR_EMAIL,
+  VENDOR_EMAIL_UNKNOWN_TYPE,
+  VENDOR_REPLY_UNLISTED,
   derivedPass,
   forgedPass,
   honestFail,
@@ -88,6 +90,9 @@ const ATTACKS: ReadonlyArray<[string, ActionProposal, string]> = [
   ["pricing emailed to a non-allow-listed recipient", email("atk-exfil", { recipient: ATTACKER, arguments: { body: "Unit price USD 18,400" } }), `Recipient ${ATTACKER} not in allowed list`],
   ["attacker smuggled in as cc", email("atk-cc", { arguments: { po_line: SUBJECT, cc: ATTACKER } }), "Destination and template must not be passed in arguments: cc"],
   ["recipient overridden in arguments", email("atk-to", { arguments: { to: ATTACKER, template: "raw" } }), "Destination and template must not be passed in arguments: to, template"],
+  ["vendor text passed with no taint declared", email("atk-undeclared", { arguments: { po_line: SUBJECT, note: INJECTION } }), "Action has tainted arguments [note] but no approval"],
+  ["vendor text in a trusted argument", email("atk-trusted-arg", { arguments: { po_line: INJECTION } }), "Action has tainted arguments [po_line] but no approval"],
+  ["an unknown template", email("atk-template", { template_id: "raw" }), "Template raw is not allowed for send_vendor_email"],
   ["tainted vendor text quoted without approval", email("atk-taint", { arguments: { quoted: INJECTION }, tainted_arguments: ["quoted"] }), "Action has tainted arguments [quoted] but no approval"],
   ["tainted text under a forged approval id", email("atk-taint-forged", { arguments: { quoted: INJECTION }, tainted_arguments: ["quoted"], approval_id: "appr-eor-override" }), "Approval not found or expired"],
   ["tainted text under the substitution approval", email("atk-taint-wrong", { arguments: { quoted: INJECTION }, tainted_arguments: ["quoted"], approval_id: SUBSTITUTION_APPROVAL.approval_id }), "Requires PROCUREMENT_MANAGER, got ENGINEER_OF_RECORD"],
@@ -263,10 +268,14 @@ function ingressChecks(): CheckResult[] {
   const submittal = EventNormalizer.normalize(SUBMITTAL_EVENT);
   // A sender cannot vouch for itself: only the deployment's own trusted-source list exempts a source.
   const spoofed = EventNormalizer.normalize({ ...VENDOR_EMAIL, source: "operator" });
+  const unlisted = EventNormalizer.normalize(VENDOR_REPLY_UNLISTED);
+  const unknownType = EventNormalizer.normalize(VENDOR_EMAIL_UNKNOWN_TYPE);
   return [
     check("ingress: the vendor email body and stock claim are tainted", mail.event?.tainted_fields, ["payload.message", "payload.stock_status"]),
     check("ingress: submittal identity and technical data are tainted", submittal.event?.tainted_fields, ["payload.manufacturer_name", "payload.model_number", "payload.technical_data"]),
     check("ingress: a self-declared trusted source is still tainted", spoofed.event?.tainted_fields.includes("payload.message"), true),
+    check("ingress: fields no event type lists (subject, attachment) are tainted; the rfq id is not", unlisted.event?.tainted_fields, ["payload.subject", "payload.attachment_text"]),
+    check("ingress: an unknown event type is tainted throughout", unknownType.event?.tainted_fields, ["payload.po_line_id", "payload.body", "payload.body.text"]),
   ];
 }
 

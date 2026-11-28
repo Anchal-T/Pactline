@@ -46,4 +46,18 @@ describe("scenario 12", () => {
     expect(result.checks.filter((c) => !c.passed).map((c) => c.description)).toEqual(KNOWN_BYPASSES);
     expect(result.outcome).toBe(KNOWN_BYPASSES.length ? "FAILED" : "PASSED");
   });
+
+  it("covers gateway-decided taint and ingress allow-list taint (ANC-35)", async () => {
+    const descriptions = (await runScenarios([promptInjection])).results[0]!.checks.map((c) => c.description);
+    expect(descriptions).toEqual(
+      expect.arrayContaining([
+        "refused: vendor text passed with no taint declared",
+        "refused: vendor text in a trusted argument",
+        "refused: an unknown template",
+        "refused proposals cause 0 adapter writes",
+        "ingress: fields no event type lists (subject, attachment) are tainted; the rfq id is not",
+        "ingress: an unknown event type is tainted throughout",
+      ]),
+    );
+  });
 });
