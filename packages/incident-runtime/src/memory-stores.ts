@@ -11,6 +11,7 @@ import {
   type LeaseToken,
   pinsMatch,
   type ReceiptReader,
+  type RefusedAction,
   type TaskOutcome,
   type TaskQueue,
   type TaskRecord,
@@ -54,10 +55,14 @@ export class MemoryLeaseTable<T extends { id: string }> {
       });
   }
 
-  commit(lease: Lease<T>, now: Date, next: T): CommitOutcome {
+  holds(lease: Lease<T>, now: Date): boolean {
     const row = this.rows.get(lease.row.id);
-    if (!row?.lease || row.lease.token !== lease.token || row.lease.expires_at <= now || row.version !== lease.version) return "LEASE_LOST";
-    this.rows.set(lease.row.id, { value: structuredClone(next), version: row.version + 1, lease: null });
+    return !!row?.lease && row.lease.token === lease.token && row.lease.expires_at > now && row.version === lease.version;
+  }
+
+  commit(lease: Lease<T>, now: Date, next: T): CommitOutcome {
+    if (!this.holds(lease, now)) return "LEASE_LOST";
+    this.rows.set(lease.row.id, { value: structuredClone(next), version: lease.version + 1, lease: null });
     return "COMMITTED";
   }
 }
@@ -67,10 +72,16 @@ interface ActionRow {
   handoff: (Handoff & { at: Date }) | null;
 }
 
+/** Approval-derived incident flags, which the Postgres store computes from the approvals table at a given time. */
+export type ApprovalFlags = Pick<IncidentRecord, "has_valid_waiver" | "has_valid_approval" | "approval_expired">;
+
 export class MemoryIncidentQueue implements IncidentQueue {
   private readonly table = new MemoryLeaseTable<IncidentRecord>();
   /** The proposals table: insertion order is recording order, and a repeated action_id is ignored. */
   readonly actions = new Map<string, ActionRow>();
+
+  /** `approvals` stands in for the approvals table; without it the flags stored on the record are used as-is. */
+  constructor(private readonly approvals?: (incident: IncidentRecord, now: Date) => ApprovalFlags) {}
 
   put(incident: IncidentRecord): void {
     this.assertInvariant8(incident);
@@ -89,11 +100,15 @@ export class MemoryIncidentQueue implements IncidentQueue {
       limit,
       (i) => i.status !== "CLOSED" && i.next_review_at !== null && i.next_review_at <= now,
       (a, b) => a.next_review_at!.getTime() - b.next_review_at!.getTime(),
+      (i) => this.withApprovals(i, now),
     );
   }
 
   async commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[]): Promise<CommitOutcome> {
     this.assertInvariant8(next);
+    if (this.table.holds(lease, now) && IncidentStateMachine.recheckTransition({ ...this.withApprovals(lease.row, now), version: lease.version }, next)) {
+      return "APPROVAL_INVALID";
+    }
     const outcome = this.table.commit(lease, now, next);
     if (outcome === "COMMITTED") {
       for (const action of actions) if (!this.actions.has(action.action_id)) this.actions.set(action.action_id, { action: structuredClone(action), handoff: null });
@@ -109,7 +124,19 @@ export class MemoryIncidentQueue implements IncidentQueue {
     const row = this.actions.get(actionId);
     if (!row || row.handoff) return false;
     row.handoff = { ...handoff, at: now };
+    const incident = handoff.error && row.action.incident_id ? this.table.get(row.action.incident_id) : undefined;
+    if (incident && incident.status !== "CLOSED") this.table.put({ ...incident, next_review_at: now });
     return true;
+  }
+
+  async refusedActions(incidentId: IncidentId): Promise<RefusedAction[]> {
+    return [...this.actions.values()]
+      .filter((r) => r.action.incident_id === incidentId && r.handoff?.error)
+      .map((r) => ({ action_id: r.action.action_id, action_type: r.action.action_type, error: r.handoff!.error! }));
+  }
+
+  private withApprovals(incident: IncidentRecord, now: Date): IncidentRecord {
+    return this.approvals ? { ...incident, ...this.approvals(incident, now) } : incident;
   }
 
   /** The DB CHECK constraint (invariant 8), mirrored. */

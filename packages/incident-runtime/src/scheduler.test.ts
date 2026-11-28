@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IncidentId, SpecialistResult, StatePin, TaskId } from "@pactline/domain";
 import { ExecutionGateway, MemoryGatewayStore, SandboxExternalAdapter, type ActionReceipt, type ExternalAdapter, type FaultConfig } from "@pactline/execution-gateway";
+import { IncidentStateMachine } from "@pactline/domain";
 import { IncidentRuntime, MemoryEventStore, VirtualClock, type SchedulerPolicy } from "./incident-runtime.js";
-import { MemoryAuditLog, MemoryIncidentQueue, MemoryReceiptReader, MemoryTaskQueue } from "./memory-stores.js";
+import { MemoryAuditLog, MemoryIncidentQueue, MemoryReceiptReader, MemoryTaskQueue, type ApprovalFlags } from "./memory-stores.js";
 import type { Decider, IncidentRecord, Outbox, ProposedAction, SpecialistRunner, TaskRecord } from "./ports.js";
 
 const T0 = "2026-12-14T09:00:00Z";
@@ -57,11 +58,13 @@ const followUp: ProposedAction = {
 const chase: Decider = async (_i, now) => ({ kind: "FOLLOW_UP", action: followUp, next_review_at: new Date(now.getTime() + 48 * HOUR) });
 
 /** One world (incidents, tasks, receipts, the external system) shared by any number of workers. */
-function world(opts: { decide?: Decider; runTask?: SpecialistRunner; policy?: Partial<SchedulerPolicy>; faults?: FaultConfig; currentPin?: (t: TaskRecord) => StatePin } = {}) {
+function world(
+  opts: { decide?: Decider; runTask?: SpecialistRunner; policy?: Partial<SchedulerPolicy>; faults?: FaultConfig; currentPin?: (t: TaskRecord) => StatePin; approvals?: (i: IncidentRecord, now: Date) => ApprovalFlags } = {},
+) {
   const clock = new VirtualClock(T0);
   const gatewayStore = new MemoryGatewayStore(() => clock.now());
   const sandbox = new SandboxExternalAdapter(opts.faults);
-  const incidents = new MemoryIncidentQueue();
+  const incidents = new MemoryIncidentQueue(opts.approvals);
   const tasks = new MemoryTaskQueue(opts.currentPin);
   const audit = new MemoryAuditLog();
   const gateway = (adapter: ExternalAdapter = sandbox): Outbox =>
@@ -156,7 +159,7 @@ describe("action handoff outbox", () => {
     const w2 = w.worker("w2");
     expect(await w2.tickIncidents()).toBe(0);
     await w2.tickOutbox();
-    expect(w.receipts().map((r) => [r.action_id, r.status])).toEqual([[`${INC}:follow-up:1`, "CONFIRMED"]]);
+    expect(w.receipts().map((r) => [r.action_id, r.status])).toEqual([[`${INC}:v2:follow-up:1`, "CONFIRMED"]]);
     expect(w.sandbox.getOperationCount()).toBe(1);
     expect(await w.incidents.pendingActions(10)).toHaveLength(0);
   });
@@ -175,6 +178,47 @@ describe("action handoff outbox", () => {
     expect(w.receipts()).toHaveLength(1);
     expect(w.sandbox.getOperationCount()).toBe(1);
     expect(w.audit.entries).toEqual([]);
+  });
+
+  it("gives a follow-up after a status change its own action, so it is still sent", async () => {
+    const script: Decider[] = [
+      chase,
+      async (_i, now) => ({ kind: "TRANSITION", request: { to: "MITIGATED", actor: "operator", reason: "Vendor confirmed revised date", owner: "operator", next_action: "Monitor revised ship date", next_review_at: new Date(now.getTime() + 48 * HOUR) } }),
+      chase,
+    ];
+    const w = world({ decide: (i, now) => script.shift()!(i, now) });
+    w.incidents.put(incident());
+    const rt = w.worker("w1");
+    for (let i = 0; i < 3; i++) {
+      await rt.tickIncidents();
+      await rt.tickOutbox();
+      w.clock.advance(48 * HOUR);
+    }
+    expect(w.incidents.get(INC)).toMatchObject({ status: "MITIGATED", follow_ups: 1 });
+    expect(w.receipts().map((r) => [r.action_id, r.status])).toEqual([
+      [`${INC}:v2:follow-up:1`, "CONFIRMED"],
+      [`${INC}:v4:follow-up:1`, "CONFIRMED"],
+    ]);
+    expect(w.sandbox.getOperationCount()).toBe(2);
+    expect(w.audit.entries).toEqual([]);
+  });
+
+  it("escalates an incident whose committed action the gateway refuses at handoff", async () => {
+    const decide = vi.fn(chase);
+    const w = world({ decide });
+    w.incidents.put(incident());
+    void w.worker("w1", dyingOnEnqueue(w.gateway(), false)).tickIncidents();
+    await vi.waitFor(() => expect(w.incidents.get(INC)?.follow_ups).toBe(1));
+    for (let i = 0; i < 10; i++) expect((await w.gateway().enqueue({ ...followUp, action_id: `other-${i}`, incident_id: null })).authorized).toBe(true);
+
+    await w.worker("w2").tickIncidents();
+    const escalated = w.incidents.get(INC)!;
+    expect(escalated).toMatchObject({ status: "ESCALATED", owner: "PROCUREMENT_MANAGER", blocker: expect.stringMatching(/refused at handoff: Rate limit/) });
+    expect(escalated.next_review_at).toEqual(new Date(w.clock.now().getTime() + 4 * HOUR));
+    expect(IncidentStateMachine.validateInvariant8(escalated)).toBeNull();
+    expect(w.receipts().filter((r) => r.incident_id === INC)).toEqual([]);
+    expect(w.audit.entries.map((e) => e.kind)).toEqual(["ACTION_REJECTED", "ESCALATED"]);
+    expect(decide).toHaveBeenCalledTimes(1);
   });
 
   it("records nothing for handoff when the commit loses its lease", async () => {
@@ -236,6 +280,54 @@ describe("leases", () => {
   });
 });
 
+describe("approvals at commit", () => {
+  const WAIVER_EXPIRES = new Date(new Date(T0).getTime() + 30_000);
+  const waiver = (_i: IncidentRecord, now: Date): ApprovalFlags => ({ has_valid_waiver: now < WAIVER_EXPIRES, has_valid_approval: now < WAIVER_EXPIRES, approval_expired: now >= WAIVER_EXPIRES });
+  const close = (think: number, clock: () => VirtualClock): Decider => async () => {
+    clock().advance(think);
+    return { kind: "TRANSITION", request: { to: "CLOSED", actor: "operator", reason: "Waiver accepted" } };
+  };
+
+  it.each([
+    ["refuses closure when the waiver expires between claim and commit", 40_000, "VERIFYING"],
+    ["closes on a waiver still valid at commit", 1_000, "CLOSED"],
+  ])("%s", async (_name, think, status) => {
+    let w!: ReturnType<typeof world>;
+    w = world({ approvals: waiver, decide: close(think, () => w.clock) });
+    w.incidents.put(incident({ status: "VERIFYING", has_schedule_disposition: true }));
+    await w.worker("w1").tickIncidents();
+    expect(w.incidents.get(INC)?.status).toBe(status);
+    if (status === "VERIFYING") {
+      expect(w.incidents.get(INC)).toMatchObject({ failures: 1, owner: "operator" });
+      expect(w.audit.entries).toEqual([expect.objectContaining({ kind: "DECISION_REJECTED", detail: expect.stringContaining("no longer valid at commit") })]);
+    }
+  });
+});
+
+describe("batches", () => {
+  const SLOW = 40_000;
+
+  it("leases each task only when it runs, so slow specialists keep their leases", async () => {
+    let w!: ReturnType<typeof world>;
+    w = world({ runTask: async (t) => (w.clock.advance(SLOW), answer(t.pin)) });
+    const ids = ["task-1", "task-2", "task-3"];
+    ids.forEach((id) => w.tasks.put(task({ id: id as TaskId })));
+    expect(await w.worker("w1").tickTasks()).toBe(3);
+    expect(ids.map((id) => w.tasks.get(id))).toEqual(ids.map(() => expect.objectContaining({ status: "COMPLETED", attempts: 1 })));
+    expect(w.audit.entries).toEqual([]);
+  });
+
+  it("leases each incident only when it is reviewed, so a slow decider keeps the later leases", async () => {
+    let w!: ReturnType<typeof world>;
+    w = world({ decide: async (_i, now) => (w.clock.advance(SLOW), { kind: "HOLD", next_review_at: new Date(now.getTime() + 48 * HOUR), next_action: "Wait for vendor ASN" }) });
+    const ids = ["inc-a", "inc-b", "inc-c"].map((s) => s as IncidentId);
+    ids.forEach((id) => w.incidents.put(incident({ id })));
+    expect(await w.worker("w1").tickIncidents()).toBe(3);
+    expect(ids.map((id) => w.incidents.get(id)?.next_action)).toEqual(ids.map(() => "Wait for vendor ASN"));
+    expect(w.audit.entries).toEqual([]);
+  });
+});
+
 describe("bounded retries", () => {
   it("retries a failing review after a delay, then escalates", async () => {
     const w = world({ decide: async () => Promise.reject(new Error("model timeout")), policy: { maxReviewFailures: 3, retryDelayMs: 5 * 60_000 } });
@@ -255,6 +347,22 @@ describe("bounded retries", () => {
     await w.worker("w1").tickIncidents();
     expect(w.incidents.get(INC)).toMatchObject({ status: "VERIFYING", failures: 1 });
     expect(w.audit.entries[0]?.detail).toContain("accepted_qty");
+  });
+
+  it("rejects a decision that schedules the next review now, so one tick never reviews an incident twice", async () => {
+    let calls = 0;
+    const w = world({
+      decide: async () => {
+        calls++;
+        return { kind: "HOLD", next_review_at: w.clock.now() };
+      },
+    });
+    w.incidents.put(incident());
+    await w.worker("w1").tickIncidents();
+    expect(calls).toBe(1);
+    expect(w.incidents.get(INC)).toMatchObject({ failures: 1 });
+    expect(w.incidents.get(INC)!.next_review_at!.getTime()).toBeGreaterThan(w.clock.now().getTime());
+    expect(w.audit.entries[0]?.detail).toContain("next review must be after");
   });
 
   it("fails an outbox action after its retry budget and escalates the incident", async () => {
@@ -356,8 +464,8 @@ describe("supplier silence timer", () => {
     expect(w.sandbox.getOperationCount()).toBe(2);
     expect(w.incidents.get(INC)).toMatchObject({ status: "ESCALATED", owner: "PROCUREMENT_MANAGER", blocker: "Supplier silent after 2 follow-ups" });
     expect(w.receipts().map((r) => [r.action_id, r.status])).toEqual([
-      [`${INC}:follow-up:1`, "CONFIRMED"],
-      [`${INC}:follow-up:2`, "CONFIRMED"],
+      [`${INC}:v2:follow-up:1`, "CONFIRMED"],
+      [`${INC}:v3:follow-up:2`, "CONFIRMED"],
     ]);
   });
 });

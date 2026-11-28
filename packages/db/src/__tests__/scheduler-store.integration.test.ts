@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import pg from "pg";
-import { asId, type ActivityId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId, type RevisionSubjectId } from "@pactline/domain";
+import { asId, type ActivityId, type ApprovalId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId, type RevisionSubjectId } from "@pactline/domain";
 import {
   createDb,
   migrate,
@@ -192,6 +192,33 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     const [l2] = await incidents.claimDue("w1", at(2), LEASE_MS, 10);
     expect(await incidents.commit(l2!, at(3), reviewed(l2!.row, 1), [followUp("inc-e", 1)])).toBe("COMMITTED");
     expect(await incidents.pendingActions(10)).toHaveLength(1);
+  });
+
+  it("makes the incident due and reports the refusal when the gateway refuses a handoff", async () => {
+    await openIncident("inc-f");
+    const [lease] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await incidents.commit(lease!, at(1), reviewed(lease!.row, 1), [followUp("inc-f", 1)]);
+    expect(await incidents.markHandedOff("inc-f:follow-up:1", at(2), { receipt_id: null, error: "Vendor follow-up limit reached" })).toBe(true);
+    expect(await world.incidents.getIncident(asId<IncidentId>("inc-f"))).toMatchObject({ nextReviewAt: at(2), version: 3 });
+    expect(await incidents.refusedActions(asId<IncidentId>("inc-f"))).toEqual([{ action_id: "inc-f:follow-up:1", action_type: "send_vendor_email", error: "Vendor follow-up limit reached" }]);
+    expect((await incidents.claimDue("w2", at(2), LEASE_MS, 10)).map((l) => l.row.id)).toEqual(["inc-f"]);
+  });
+
+  it("refuses a waiver closure whose waiver expired between claim and commit", async () => {
+    for (const id of ["inc-w1", "inc-w2"]) {
+      await world.incidents.createIncident({ id: asId<IncidentId>(id), projectId: ids.project, packageId: ids.pkg, materialNeedId: ids.need, severity: "WARNING", status: "VERIFYING", owner: "operator", nextAction: "Decide waiver", nextReviewAt: T0, requiredQty: 2 });
+      await world.incidents.createApproval({ id: asId<ApprovalId>(`${id}-waiver`), incidentId: asId<IncidentId>(id), scope: "accept_waiver", subjectId: ids.pol, grantedBy: "pm-1", grantedRole: "PROJECT_MANAGER", outcome: "GRANTED", grantedAt: T0, expiresAt: at(30_000) });
+      await world.incidents.attachWaiver({ incidentId: asId<IncidentId>(id), waiverApprovalId: asId<ApprovalId>(`${id}-waiver`), scheduleDisposition: "Need date moved and accepted", expectedVersion: 1, now: T0 });
+    }
+    const leases = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    const lease = (id: string) => leases.find((l) => l.row.id === id)!;
+    expect(lease("inc-w1").row.has_valid_waiver).toBe(true);
+    const closed = (l: (typeof leases)[number]): SchedulerIncident => ({ ...l.row, status: "CLOSED", next_review_at: null });
+
+    expect(await incidents.commit(lease("inc-w1"), at(40_000), closed(lease("inc-w1")), [])).toBe("APPROVAL_INVALID");
+    expect(await world.incidents.getIncident(asId<IncidentId>("inc-w1"))).toMatchObject({ status: "VERIFYING", closedAt: null });
+    expect(await incidents.commit(lease("inc-w2"), at(1_000), closed(lease("inc-w2")), [])).toBe("COMMITTED");
+    expect(await world.incidents.getIncident(asId<IncidentId>("inc-w2"))).toMatchObject({ status: "CLOSED" });
   });
 
   it("completes a task against current revisions and marks it STALE after a revision bump", async () => {

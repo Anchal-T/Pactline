@@ -287,6 +287,27 @@ export class IncidentStateMachine {
   }
 
   /**
+   * Re-validate a decided status change against `state` as it stands at commit time. Stores call it inside the
+   * commit transaction with approval flags re-derived at the commit's `now`, so an approval that expired or was
+   * invalidated after the claim cannot carry the transition. Null when the status is unchanged.
+   */
+  static recheckTransition(
+    state: IncidentState,
+    next: Pick<IncidentState, "status" | "owner" | "next_action" | "blocker" | "next_review_at">
+  ): string | null {
+    if (next.status === state.status) return null;
+    return this.validateTransition(state, {
+      to: next.status,
+      actor: "commit-recheck",
+      reason: "Re-validated at commit",
+      owner: next.owner ?? undefined,
+      next_action: next.next_action ?? undefined,
+      blocker: next.blocker ?? undefined,
+      next_review_at: next.next_review_at ?? undefined,
+    });
+  }
+
+  /**
    * Check if an incident state satisfies invariant 8:
    * Every non-CLOSED incident must have owner, next_review_at,
    * and either next_action or blocker

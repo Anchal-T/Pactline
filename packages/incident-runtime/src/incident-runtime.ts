@@ -162,10 +162,9 @@ export class IncidentRuntime {
   async tickIncidents(): Promise<number> {
     const s = this.requireScheduler();
     await this.drainActions(s);
-    const leases = await s.incidents.claimDue(s.workerId, this.clock.now(), this.policy.leaseMs, this.policy.batchSize);
-    for (const lease of leases) await this.review(s, lease);
+    const reviewed = await this.oneAtATime(() => s.incidents.claimDue(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.review(s, lease));
     await this.drainActions(s);
-    return leases.length;
+    return reviewed;
   }
 
   /**
@@ -174,9 +173,7 @@ export class IncidentRuntime {
    */
   async tickTasks(): Promise<number> {
     const s = this.requireScheduler();
-    const leases = await s.tasks.claim(s.workerId, this.clock.now(), this.policy.leaseMs, this.policy.batchSize);
-    for (const lease of leases) await this.runTask(s, lease);
-    return leases.length;
+    return this.oneAtATime(() => s.tasks.claim(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.runTask(s, lease));
   }
 
   /** Dispatch queued actions. The gateway leases each receipt and reconciles a stranded one before any retry. */
@@ -184,19 +181,37 @@ export class IncidentRuntime {
     await this.requireScheduler().outbox.tickOutbox(this.policy.batchSize);
   }
 
+  /**
+   * Claim and run up to batchSize items, each leased only when its turn comes so no lease runs out in a queue.
+   * A lost lease means this worker has fallen behind; it stops claiming and leaves the rest to other workers.
+   */
+  private async oneAtATime<T>(claim: () => Promise<Lease<T>[]>, run: (lease: Lease<T>) => Promise<boolean>): Promise<number> {
+    let claimed = 0;
+    while (claimed < this.policy.batchSize) {
+      const [lease] = await claim();
+      if (!lease) break;
+      claimed++;
+      if (!(await run(lease))) break;
+    }
+    return claimed;
+  }
+
   private requireScheduler(): SchedulerDeps {
     if (!this.scheduler) throw new Error("IncidentRuntime was built without scheduler dependencies");
     return this.scheduler;
   }
 
-  private async review(s: SchedulerDeps, lease: Lease<IncidentRecord>): Promise<void> {
+  /** False when the lease was lost before the commit. */
+  private async review(s: SchedulerDeps, lease: Lease<IncidentRecord>): Promise<boolean> {
     const incident = lease.row;
     const now = this.clock.now();
     let plan: Plan;
-    const unresolved = await s.receipts.unresolved(incident.id);
+    const unresolved = [
+      ...(await s.receipts.unresolved(incident.id)).map((r) => `Action ${r.action_type} is ${r.status}: ${r.error ?? "no detail"}`),
+      ...(await s.incidents.refusedActions(incident.id)).map((r) => `Action ${r.action_type} refused at handoff: ${r.error}`),
+    ];
     if (unresolved.length > 0 && !HELD.includes(incident.status)) {
-      const r = unresolved[0]!;
-      plan = this.escalate(incident, now, `Action ${r.action_type} is ${r.status}: ${r.error ?? "no detail"}`);
+      plan = this.escalate(incident, now, unresolved[0]!);
     } else {
       try {
         plan = this.plan(incident, lease.version, await s.decide(structuredClone(incident), now), now);
@@ -206,12 +221,17 @@ export class IncidentRuntime {
       plan = await this.preauthorize(s, incident, plan, now);
     }
 
-    const outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
-    if (outcome === "LEASE_LOST") {
+    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    if (outcome === "APPROVAL_INVALID") {
+      plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
+      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    }
+    if (outcome !== "COMMITTED") {
       await this.audit(s, "STALE_COMMIT", incident.id, `Lease ${lease.token} lost before commit; decision discarded`);
-      return;
+      return false;
     }
     for (const [kind, detail] of plan.notes) await this.audit(s, kind, incident.id, detail);
+    return true;
   }
 
   /**
@@ -243,7 +263,7 @@ export class IncidentRuntime {
           const n = incident.follow_ups + 1;
           return {
             next: { ...incident, failures: 0, follow_ups: n, next_review_at: decision.next_review_at, next_action: incident.next_action ?? "Await supplier response" },
-            actions: [this.toProposal(incident, `follow-up:${n}`, decision.action)],
+            actions: [this.toProposal(incident, `v${version + 1}:follow-up:${n}`, decision.action)],
             notes: [],
           };
         }
@@ -269,6 +289,10 @@ export class IncidentRuntime {
       }
     })();
     if (typeof next === "string") return this.failure(incident, now, `Rejected decision: ${next}`);
+    const reviewAt = next.next.next_review_at;
+    if (next.next.status !== "CLOSED" && reviewAt && reviewAt.getTime() <= now.getTime()) {
+      return this.failure(incident, now, "Rejected decision: next review must be after the current review");
+    }
     const violation = IncidentStateMachine.validateInvariant8(next.next);
     return violation ? this.failure(incident, now, `Rejected decision: ${violation}`) : next;
   }
@@ -303,7 +327,8 @@ export class IncidentRuntime {
     return { ...action, action_id: `${incident.id}:${suffix}`, incident_id: incident.id };
   }
 
-  private async runTask(s: SchedulerDeps, lease: Lease<TaskRecord>): Promise<void> {
+  /** False when the lease was lost before the completion. */
+  private async runTask(s: SchedulerDeps, lease: Lease<TaskRecord>): Promise<boolean> {
     const task = lease.row;
     const retryOrFail = (error: string): TaskOutcome =>
       task.attempts >= this.policy.maxTaskAttempts
@@ -327,6 +352,7 @@ export class IncidentRuntime {
     const status = await s.tasks.complete(lease, this.clock.now(), outcome);
     if (status === "LEASE_LOST") await this.audit(s, "STALE_COMMIT", task.id, `Lease ${lease.token} lost; ${outcome.kind} discarded`);
     else if (status === "STALE") await this.audit(s, "STALE_TASK_RESULT", task.id, "Result kept for audit; input revisions drifted");
+    return status !== "LEASE_LOST";
   }
 
   private audit(s: SchedulerDeps, kind: AuditKind, subjectId: string, detail: string): Promise<void> {

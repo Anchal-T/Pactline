@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
-import type { IncidentId, IncidentState, IncidentStatus, SpecialistResult, SpecialistRole, StatePin, TaskId } from "@pactline/domain";
+import { IncidentStateMachine, type IncidentId, type IncidentState, type IncidentStatus, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
 import { actionReceipts, incidentActionProposals, specialistTasks } from "../schema/runtime.js";
@@ -23,7 +23,7 @@ export interface SchedulerLease<T> {
   readonly version: number;
 }
 
-export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST";
+export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
 
 export type SchedulerIncident = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
@@ -51,6 +51,12 @@ export interface ActionProposalRecord {
 export interface ActionHandoff {
   receipt_id: string | null;
   error: string | null;
+}
+
+export interface RefusedActionRecord {
+  action_id: string;
+  action_type: string;
+  error: string;
 }
 
 type IncidentRow = typeof incidents.$inferSelect;
@@ -112,6 +118,16 @@ export class PostgresIncidentQueue {
     actions: readonly ActionProposalRecord[],
   ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
+      if (next.status !== lease.row.status) {
+        const [row] = await tx.select().from(incidents).where(eq(incidents.id, lease.row.id)).for("update");
+        if (!row || row.leaseToken !== lease.token || !row.leaseExpiresAt || row.leaseExpiresAt <= now || row.version !== lease.version) return "LEASE_LOST";
+        const grants = await tx
+          .select()
+          .from(approvals)
+          .where(and(eq(approvals.incidentId, row.id), eq(approvals.outcome, "GRANTED"), isNull(approvals.invalidatedAt)))
+          .for("share");
+        if (IncidentStateMachine.recheckTransition({ ...toIncident(row, grants, now), version: row.version }, next)) return "APPROVAL_INVALID";
+      }
       const updated = await tx
         .update(incidents)
         .set({
@@ -178,13 +194,32 @@ export class PostgresIncidentQueue {
     return rows.map((r) => r.proposal as unknown as ActionProposalRecord);
   }
 
+  /** A refusal also makes the open incident due now, in the same transaction, so its next review escalates. */
   async markHandedOff(actionId: string, now: Date, handoff: ActionHandoff): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [stamped] = await tx
+        .update(incidentActionProposals)
+        .set({ handedOffAt: now, receiptId: handoff.receipt_id, error: handoff.error })
+        .where(and(eq(incidentActionProposals.actionId, actionId), isNull(incidentActionProposals.handedOffAt)))
+        .returning({ incidentId: incidentActionProposals.incidentId });
+      if (!stamped) return false;
+      if (handoff.error) {
+        await tx
+          .update(incidents)
+          .set({ nextReviewAt: now, version: sql`${incidents.version} + 1`, updatedAt: now })
+          .where(and(eq(incidents.id, stamped.incidentId), ne(incidents.status, "CLOSED")));
+      }
+      return true;
+    });
+  }
+
+  async refusedActions(incidentId: IncidentId): Promise<RefusedActionRecord[]> {
     const rows = await this.db
-      .update(incidentActionProposals)
-      .set({ handedOffAt: now, receiptId: handoff.receipt_id, error: handoff.error })
-      .where(and(eq(incidentActionProposals.actionId, actionId), isNull(incidentActionProposals.handedOffAt)))
-      .returning({ actionId: incidentActionProposals.actionId });
-    return rows.length > 0;
+      .select({ actionId: incidentActionProposals.actionId, proposal: incidentActionProposals.proposal, error: incidentActionProposals.error })
+      .from(incidentActionProposals)
+      .where(and(eq(incidentActionProposals.incidentId, incidentId), isNotNull(incidentActionProposals.error)))
+      .orderBy(asc(incidentActionProposals.handedOffAt), asc(incidentActionProposals.actionId));
+    return rows.map((r) => ({ action_id: r.actionId, action_type: String(r.proposal.action_type), error: r.error! }));
   }
 }
 

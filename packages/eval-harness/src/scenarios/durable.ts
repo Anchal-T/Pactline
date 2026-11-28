@@ -158,7 +158,7 @@ export const supplierSilenceEscalation: RunnableScenario = {
       check("escalation hands the incident to a human owner", incident?.owner, "PROCUREMENT_MANAGER"),
       check("escalation states the blocker", incident?.blocker, "Supplier silent after 2 follow-ups"),
       check("escalated incident keeps a review timer (invariant 8)", incident?.next_review_at?.toISOString(), "2026-12-18T13:00:00.000Z"),
-      check("each follow-up has its own idempotent action", w.receipts().map((r) => r.action_id), [`${INC}:follow-up:1`, `${INC}:follow-up:2`]),
+      check("each follow-up has its own idempotent action", w.receipts().map((r) => r.action_id), [`${INC}:v2:follow-up:1`, `${INC}:v3:follow-up:2`]),
     ];
   },
 };

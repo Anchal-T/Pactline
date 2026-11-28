@@ -18,13 +18,16 @@ import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/
  *   WHERE id = $id AND lease_token = $token AND lease_expires_at > $now AND version = $version
  * Zero rows updated means the lease expired, was taken over, or the row changed underneath: LEASE_LOST, and the
  * caller only writes an audit entry. Any other write to the row (a new revision, a human edit) bumps `version`.
+ * A status change is re-validated in the same transaction with approvals read FOR SHARE at `$now`
+ * (IncidentStateMachine.recheckTransition): an approval that lapsed since the claim refuses it as APPROVAL_INVALID.
  * `$now` is always the injected Clock's time, never the database's, so VirtualClock tests stay deterministic.
  *
  * Action handoff (transactional outbox): an incident commit inserts its decided actions into a proposals table
  * in the same transaction (INSERT ... ON CONFLICT (action_id) DO NOTHING), so a crash after the commit cannot
  * lose them. Every tickIncidents drains rows WHERE handed_off_at IS NULL through ExecutionGateway.enqueue and then
  * stamps handed_off_at. A crash between enqueue and the stamp only causes a second enqueue of the same action_id,
- * which the gateway's idempotency key turns into the existing receipt.
+ * which the gateway's idempotency key turns into the existing receipt. A refused handoff has no receipt, so the
+ * stamp also makes its incident due at once and refusedActions reports it, and the next review escalates.
  */
 
 export const pinsMatch = (a: StatePin, b: StatePin): boolean => canonicalJson(a) === canonicalJson(b);
@@ -41,7 +44,7 @@ export interface Lease<T> {
   readonly version: number;
 }
 
-export type CommitOutcome = "COMMITTED" | "LEASE_LOST";
+export type CommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
 
 export type IncidentRecord = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
@@ -61,8 +64,19 @@ export interface IncidentQueue {
   commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[]): Promise<CommitOutcome>;
   /** Committed actions not yet handed to the gateway, oldest first. Includes ones left by a crashed worker. */
   pendingActions(limit: number): Promise<ActionProposal[]>;
-  /** Stamps the handoff. False when another worker stamped it first. */
+  /**
+   * Stamps the handoff. False when another worker stamped it first. A refusal also sets the open incident's
+   * next_review_at to `now` (bumping its version) in the same transaction.
+   */
   markHandedOff(actionId: string, now: Date, handoff: Handoff): Promise<boolean>;
+  /** Actions of the incident the gateway refused at handoff, oldest first. */
+  refusedActions(incidentId: IncidentId): Promise<RefusedAction[]>;
+}
+
+export interface RefusedAction {
+  action_id: string;
+  action_type: string;
+  error: string;
 }
 
 /** What the gateway said when the action was handed over: the receipt it queued, or why it refused. */

@@ -78,7 +78,7 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     await w2.tickOutbox();
 
     const { rows } = await pool.query("SELECT action_id, status FROM action_receipts");
-    expect(rows).toEqual([{ action_id: `${INC}:follow-up:1`, status: "CONFIRMED" }]);
+    expect(rows).toEqual([{ action_id: `${INC}:v2:follow-up:1`, status: "CONFIRMED" }]);
     expect(sandbox.getOperationCount()).toBe(1);
     expect(await incidents.pendingActions(10)).toEqual([]);
   });
