@@ -318,6 +318,60 @@ describe("Monte Carlo simulation", () => {
     expect(p80Date.getTime()).toBeLessThanOrEqual(p95Date.getTime());
   });
 
+  it("samples Beta-PERT mean (o + 4m + p) / 6 rather than triangular mean", () => {
+    // Asymmetric PERT: o=0, m=1, p=10 -> PERT mean = (0 + 4*1 + 10)/6 = 2.33, Triangular mean = 3.67
+    // With single activity (A=0..10, B=0, C=0), finishDay index is 0-based inclusive -> duration - 1
+    const singleActivityNet: ScheduleNetwork = {
+      startDate: "2026-12-01",
+      calendar: {
+        workingWeekdays: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
+        holidays: [],
+      },
+      activities: [{ id: "A" as ActivityId, durationWorkdays: 1 }],
+      dependencies: [],
+    };
+
+    const result = runMonteCarloSimulation(singleActivityNet, {
+      seed: 42,
+      iterations: 5000,
+      activityDistributions: [
+        {
+          activityId: "A" as ActivityId,
+          type: "PERT",
+          optimistic: 0,
+          mostLikely: 1,
+          pessimistic: 10,
+        },
+      ],
+    });
+
+    // finishDistribution contains 0-based workday finish indices; duration = index + 1 (except 0-day = 0)
+    const meanDuration =
+      result.finishDistribution.reduce((sum, idx) => sum + (idx + 1), 0) /
+      result.finishDistribution.length;
+    // PERT mean is ~2.33 (vs triangular ~3.67)
+    expect(meanDuration).toBeGreaterThan(2.0);
+    expect(meanDuration).toBeLessThan(2.8);
+  });
+
+  it("rejects non-finite distribution parameters instead of looping", () => {
+    expect(() =>
+      runMonteCarloSimulation(simpleNetwork, {
+        seed: 1,
+        iterations: 100,
+        activityDistributions: [
+          {
+            activityId: "A" as ActivityId,
+            type: "PERT",
+            optimistic: Number.NaN,
+            mostLikely: 5,
+            pessimistic: 10,
+          },
+        ],
+      }),
+    ).toThrow();
+  });
+
   it("uses default distributions for activities without specified distributions", () => {
     // Specify distribution for only one activity
     const distributions: ActivityDistribution[] = [

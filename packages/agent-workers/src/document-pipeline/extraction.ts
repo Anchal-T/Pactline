@@ -102,12 +102,49 @@ ${layout.full_text}
 
 Return only the structured extraction as specified.`;
 
-    const { output, usage } = await extractWithAgreement(this.model, schema, prompt, 2);
+    // P1 #1: Run two independent extractions and match requirements individually by key
+    // so array reordering or a single differing item does not discard all agreed checks.
+    const [run1, run2] = await Promise.all([
+      invokeWithStructuredOutput(this.model, schema, prompt),
+      invokeWithStructuredOutput(this.model, schema, prompt),
+    ]);
+    const usage: ModelUsage[] = [run1.usage, run2.usage];
+
+    type RawReq = NonNullable<typeof run1.output.requirements>[number];
+    // Preserve case (e.g. "MW" vs "mW") and key on all compared fields with multiset counts
+    // so identical-category/field entries with different conditions never overwrite each other.
+    const trim = (s: string | undefined) => (s ?? "").trim();
+    const reqKey = (r: RawReq) =>
+      JSON.stringify([
+        trim(r.category),
+        trim(r.field),
+        trim(r.required),
+        trim(r.unit),
+        trim(r.tolerance),
+        Boolean(r.mandatory),
+        trim(r.condition),
+      ]);
+
+    const run2Counts = new Map<string, number>();
+    for (const r of run2.output.requirements ?? []) {
+      const k = reqKey(r);
+      run2Counts.set(k, (run2Counts.get(k) ?? 0) + 1);
+    }
+
+    const agreedReqs: RawReq[] = [];
+    for (const r1 of run1.output.requirements ?? []) {
+      const k = reqKey(r1);
+      const count = run2Counts.get(k) ?? 0;
+      if (count > 0) {
+        agreedReqs.push(r1);
+        run2Counts.set(k, count - 1);
+      }
+    }
 
     // Convert to requirements with source refs
     const requirements: Requirement[] = [];
 
-    for (const req of output.requirements ?? []) {
+    for (const req of agreedReqs) {
       // Find excerpt in layout to get page + bbox
       const matches = findExcerpt(layout, req.excerpt ?? "");
 
