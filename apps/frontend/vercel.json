@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "cd ../.. && pnpm install --frozen-lockfile && pnpm turbo build --filter=@pactline/frontend",
+  "outputDirectory": ".next",
+  "framework": "nextjs",
+  "installCommand": null
+}
