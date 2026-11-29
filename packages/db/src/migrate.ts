@@ -43,14 +43,23 @@ export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[
             .catch(() => null),
         );
       const priorCount = drizzleCountRes ? Number(drizzleCountRes.rows[0]?.cnt ?? 0) : 0;
-      for (const file of files.slice(0, priorCount)) {
-        const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-        const sha = createHash("sha256").update(text).digest("hex");
-        await client.query(
-          "INSERT INTO __pl_migrations (name, sha256) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
-          [file, sha],
-        );
-        done.set(file, sha);
+      if (priorCount > 0) {
+        await client.query("BEGIN");
+        try {
+          for (const file of files.slice(0, priorCount)) {
+            const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+            const sha = createHash("sha256").update(text).digest("hex");
+            await client.query(
+              "INSERT INTO __pl_migrations (name, sha256) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+              [file, sha],
+            );
+            done.set(file, sha);
+          }
+          await client.query("COMMIT");
+        } catch (err) {
+          await client.query("ROLLBACK");
+          throw err;
+        }
       }
     }
 

@@ -101,6 +101,9 @@ function sampleStandardNormal(rng: SeededRNG): number {
 
 /** Sample from Gamma(shape, 1) using Marsaglia & Tsang's method (shape >= 1) */
 function sampleGamma(shape: number, rng: SeededRNG): number {
+  if (!Number.isFinite(shape) || shape <= 0) {
+    throw new ScheduleError(`Invalid Gamma shape parameter: ${shape}`);
+  }
   if (shape < 1) {
     // Boost to shape + 1 and scale by U^(1/shape)
     const u = Math.max(1e-12, rng.next());
@@ -124,6 +127,9 @@ function sampleGamma(shape: number, rng: SeededRNG): number {
 
 /** Sample from PERT (Beta) distribution: mean = (o + 4m + p) / 6, lambda = 4 */
 function samplePERT(optimistic: number, mostLikely: number, pessimistic: number, rng: SeededRNG): number {
+  if (!Number.isFinite(optimistic) || !Number.isFinite(mostLikely) || !Number.isFinite(pessimistic)) {
+    throw new ScheduleError("PERT distribution parameters must be finite numbers");
+  }
   const range = pessimistic - optimistic;
   if (range <= 0) return mostLikely;
 

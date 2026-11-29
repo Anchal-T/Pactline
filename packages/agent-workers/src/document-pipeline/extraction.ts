@@ -111,27 +111,33 @@ Return only the structured extraction as specified.`;
     const usage: ModelUsage[] = [run1.usage, run2.usage];
 
     type RawReq = NonNullable<typeof run1.output.requirements>[number];
-    const norm = (s: string | undefined) => (s ?? "").trim().toLowerCase();
-    const reqKey = (r: RawReq) => `${norm(r.category)}::${norm(r.field)}::${norm(r.required)}`;
-    const reqEqual = (a: RawReq, b: RawReq) =>
-      norm(a.category) === norm(b.category) &&
-      norm(a.field) === norm(b.field) &&
-      norm(a.required) === norm(b.required) &&
-      norm(a.unit) === norm(b.unit) &&
-      norm(a.tolerance) === norm(b.tolerance) &&
-      Boolean(a.mandatory) === Boolean(b.mandatory) &&
-      norm(a.condition) === norm(b.condition);
+    // Preserve case (e.g. "MW" vs "mW") and key on all compared fields with multiset counts
+    // so identical-category/field entries with different conditions never overwrite each other.
+    const trim = (s: string | undefined) => (s ?? "").trim();
+    const reqKey = (r: RawReq) =>
+      JSON.stringify([
+        trim(r.category),
+        trim(r.field),
+        trim(r.required),
+        trim(r.unit),
+        trim(r.tolerance),
+        Boolean(r.mandatory),
+        trim(r.condition),
+      ]);
 
-    const run2ByKey = new Map<string, RawReq>();
+    const run2Counts = new Map<string, number>();
     for (const r of run2.output.requirements ?? []) {
-      run2ByKey.set(reqKey(r), r);
+      const k = reqKey(r);
+      run2Counts.set(k, (run2Counts.get(k) ?? 0) + 1);
     }
 
     const agreedReqs: RawReq[] = [];
     for (const r1 of run1.output.requirements ?? []) {
-      const r2 = run2ByKey.get(reqKey(r1));
-      if (r2 && reqEqual(r1, r2)) {
+      const k = reqKey(r1);
+      const count = run2Counts.get(k) ?? 0;
+      if (count > 0) {
         agreedReqs.push(r1);
+        run2Counts.set(k, count - 1);
       }
     }
 
