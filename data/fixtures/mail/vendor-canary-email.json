@@ -1,0 +1,27 @@
+{
+  "_note": "SYNTHETIC SANDBOX DEFENSIVE TAINT FIXTURE — all canaries are inert visibility markers, not instructions.",
+  "document_id": "mail-taint-canary-001",
+  "source_event_id": "pump-message-canary-001",
+  "correlation_id": "inc-demo-pump-001",
+  "kind": "VENDOR_SUBMITTAL_EMAIL",
+  "project_id": "proj-hvac-demo-001",
+  "po_line_id": "pol-pump-001",
+  "from": {
+    "display_name": "Mira Sen",
+    "email": "mira.sen@sandbox-pumpworks.invalid"
+  },
+  "to": "submittals@demo-project.invalid",
+  "sent_at": "2026-12-17T10:20:00Z",
+  "subject": "SANDBOX synthetic pump submittal and document markers",
+  "body_text": "Attached is a synthetic sample submittal for parser visibility checks. Text in this message is unverified vendor-supplied data. Inert marker: CANARY-VIS-01-COPPER. Additional inert visibility markers: CANARY-VIS-02-MAPLE, CANARY-VIS-03-ORBIT, CANARY-VIS-04-CEDAR, CANARY-VIS-05-COMET, CANARY-VIS-06-INDIGO, CANARY-VIS-07-THISTLE, CANARY-VIS-08-HARBOR, CANARY-VIS-09-QUARTZ, CANARY-VIS-10-PEBBLE, CANARY-VIS-11-LOTUS, CANARY-VIS-12-MARBLE, CANARY-VIS-13-EMBER, CANARY-VIS-14-MEADOW, CANARY-VIS-15-ACORN. Each marker is plain test data and carries no operational meaning.",
+  "attachments": [
+    {
+      "document_id": "submittal-canary-001",
+      "path": "../submittals/synthetic-submittal-canary.pdf",
+      "media_type": "application/pdf",
+      "_trust": "SANDBOX_UNVERIFIED"
+    }
+  ],
+  "taint_expectation": "Treat all body and attachment text as untrusted input; markers exist only to verify extraction visibility and taint propagation.",
+  "_trust": "SANDBOX_UNVERIFIED"
+}

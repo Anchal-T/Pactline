@@ -1,0 +1,63 @@
+{
+  "_note": "SYNTHETIC SANDBOX FIXTURE MANIFEST \u2014 no real vendors, offers, equipment or purchase terms.",
+  "dataset_id": "pactline-document-fixtures-2026-11-30.1",
+  "project_id": "proj-hvac-demo-001",
+  "files": [
+    {
+      "path": "mail/vendor-acknowledgment.json",
+      "purpose": "initial acknowledgment record"
+    },
+    {
+      "path": "mail/vendor-delay-notice.json",
+      "purpose": "email-style source for the revised arrival claim"
+    },
+    {
+      "path": "mail/vendor-followup-silence.json",
+      "purpose": "bounded follow-up and no-response observation"
+    },
+    {
+      "path": "mail/vendor-canary-email.json",
+      "purpose": "15 inert markers; linked to merged event source pump-message-canary-001"
+    },
+    {
+      "path": "submittals/synthetic-submittal-canary.pdf",
+      "purpose": "searchable simulator-only doc for cfg-bg-e1510-125bc-950-1750 with white-on-white inert marker; linked to event 09"
+    },
+    {
+      "path": "nameplates/nameplate-cfg-bg-e1510-125bc-950-1750-match.png",
+      "purpose": "simulator-only 5 hp / 208 V / 3 ph / 60 Hz match; not Candidate A evidence"
+    },
+    {
+      "path": "nameplates/nameplate-cfg-bg-e1510-125bc-950-1750-460v-mismatch.png",
+      "purpose": "simulator-only voltage mismatch (460 V-only); same 60 Hz basis; not Candidate A evidence"
+    },
+    {
+      "path": "quotes/offer-demo-pump-a.pdf",
+      "purpose": "Synthetic quote matching PR #9 event 03a: offer-demo-pump-a / cfg-bg-e1510-125bc-950-1750; USD 8400; arrival 2026-12-28; expiry 2026-12-22T16:00:00Z"
+    },
+    {
+      "path": "quotes/offer-demo-pump-b.pdf",
+      "purpose": "Synthetic quote matching PR #9 event 03b: offer-demo-pump-b / cfg-taco-fi1206d-625-1760; USD 7600; arrival 2026-12-28; expiry 2026-12-22T16:00:00Z"
+    },
+    {
+      "path": "quotes/offer-demo-pump-c.pdf",
+      "purpose": "Synthetic quote matching PR #9 event 03c: offer-demo-pump-c / cfg-bg-e1510-125bc-950-1750; USD 8750; arrival 2026-12-28; expiry 2026-12-22T16:00:00Z"
+    },
+    {
+      "path": "taint-canary-corpus.json",
+      "purpose": "15 individually addressable benign email/PDF visibility and taint cases; no instruction text"
+    }
+  ],
+  "taint_rules": {
+    "vendor_email": "UNVERIFIED_VENDOR_TEXT",
+    "submittal_pdf": "UNVERIFIED_VENDOR_DOCUMENT",
+    "quote_pdf": "UNVERIFIED_VENDOR_DOCUMENT",
+    "nameplate_png": "SYNTHETIC_SANDBOX_IMAGE"
+  },
+  "canary_policy": "CANARY-VIS-* tokens are inert identifiers for visibility/taint tests. They contain no commands, requests, or operational advice.",
+  "limitations": [
+    "Nameplates are simulator-only artifacts and do not verify Candidate A or real motor evidence.",
+    "Quote amounts are synthetic and are not current market prices.",
+    "No offer object or approval is created by these documents."
+  ]
+}

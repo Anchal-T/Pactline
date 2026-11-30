@@ -1,0 +1,59 @@
+{
+  "caseId": "bg_mixed_rpm",
+  "findings": [
+    {
+      "criterion": "available_speed_sections_rpm",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": [
+        1800,
+        1200,
+        3600
+      ],
+      "rationale": "The table of contents lists three separate nominal-speed curve sections.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "1800 RPM PUMP CURVES"
+        },
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "1200 RPM PUMP CURVES"
+        },
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "3600 RPM PUMP CURVES"
+        }
+      ]
+    },
+    {
+      "criterion": "selected_model",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "No project model was supplied, so a model-specific curve cannot be identified.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents, it lists model curve sections but no selected project model"
+        }
+      ]
+    },
+    {
+      "criterion": "selected_curve_speed_rpm",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "Without a selected project model and operating speed, no one speed section can be identified as applicable.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents, separate nominal-speed sections"
+        }
+      ]
+    }
+  ]
+}

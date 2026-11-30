@@ -1,0 +1,17 @@
+{
+  "_note": "SYNTHETIC SANDBOX FOLLOW-UP RECORD — absence of a reply is represented as an observation, not a vendor statement.",
+  "document_id": "mail-followup-pol-pump-001",
+  "kind": "FOLLOW_UP_NO_REPLY",
+  "project_id": "proj-hvac-demo-001",
+  "po_line_id": "pol-pump-001",
+  "from": "procurement@demo-project.invalid",
+  "to": "nila.rao@sandbox-pumpworks.invalid",
+  "sent_at": "2026-12-16T09:00:00Z",
+  "subject": "SANDBOX follow-up: confirm 7 January forecast",
+  "body_text": "A single bounded follow-up was sent. No vendor response was observed by the review cutoff.",
+  "follow_up_count": 1,
+  "response_observed": false,
+  "review_cutoff": "2026-12-18T09:00:00Z",
+  "source_event_id": "msg-sbx-followup-001",
+  "_trust": "SANDBOX_OBSERVATION"
+}

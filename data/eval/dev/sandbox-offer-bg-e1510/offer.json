@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC SANDBOX supplier offer with a fictional counterparty.",
+  "offer_id": "sandbox-offer-dev-001",
+  "vendor_id": "ven-sandbox-001",
+  "vendor_name": "Sandbox Pump Supply Ltd (fictional)",
+  "offered_configuration": "cfg-bg-e1510-125bc-950-1750",
+  "quantity": 1,
+  "currency": "USD",
+  "unit_price": null,
+  "price_status": "NOT_ASSERTED",
+  "availability_status": "NOT_ASSERTED",
+  "motor_selection": null,
+  "source_basis": "Use the cited manufacturer documents to verify the model identity named in this sandbox offer."
+}

@@ -1,0 +1,70 @@
+{
+  "id": "taco-fi1206d-head-check",
+  "tags": [
+    "development",
+    "manufacturer-curve",
+    "60-hz"
+  ],
+  "inputs": {
+    "requirements": "data/specs/pump-reference.json#/requirements",
+    "configuration": "data/specs/pump-reference.json#/product_configurations/1",
+    "duty_point": {
+      "flow_gpm": 60,
+      "head_min_ft": 80,
+      "fluid": "WATER",
+      "configuration_id": "cfg-taco-fi1206d-625-1760",
+      "impeller_diameter_in": 6.25,
+      "curve_speed_rpm": 1760,
+      "market_frequency_hz": 60
+    }
+  },
+  "sources": [
+    {
+      "id": "nps-schedule-m1",
+      "kind": "PROJECT",
+      "publisher": "National Park Service",
+      "document": "B08_Attach_2_Drawings.pdf",
+      "locator": "Sheet M1, Pump Schedule, CHWP-1 row",
+      "url": "https://govtribe.com/file/government-file/b08-attach-2-drawings-dot-pdf-5"
+    },
+    {
+      "id": "nps-construction-specifications",
+      "kind": "PROJECT",
+      "publisher": "National Park Service",
+      "document": "B08_Attach_1_Specifications.pdf, November 2024",
+      "locator": "Section 01 11 00, Summary of Work, and Division 23 thermal insulation",
+      "url": "https://govtribe.com/file/government-file/b08-attach-1-specifications-dot-pdf-4"
+    },
+    {
+      "id": "taco-fi1206d-curve",
+      "kind": "MANUFACTURER",
+      "publisher": "Taco Comfort Solutions",
+      "document": "FI Pumps 60 Hz Performance Curves, revision 300-2.5B, curve PC-4005 Rev A",
+      "locator": "PDF page 2, model 1206D, 1,760 RPM, 6.25-inch trim",
+      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_Curve_Book_60Hz_20201124.pdf#page=2"
+    },
+    {
+      "id": "taco-fi1206d-submittal",
+      "kind": "MANUFACTURER",
+      "publisher": "Taco Comfort Solutions",
+      "document": "FI1206D 1,760 RPM Submittal, revision 301-1400D",
+      "locator": "PDF pages 1–2, model-specific operating specifications and dimensions",
+      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_1206D_1760_Submittal_301-1400D.pdf"
+    },
+    {
+      "id": "development-technical-basis",
+      "kind": "PROJECT",
+      "path": "data/specs/pump-reference.json",
+      "document": "Typed 60 Hz development reference derived from NPS Sheet M1",
+      "locator": "/requirements/criteria (motor-frequency)"
+    },
+    {
+      "id": "taco-fi-product",
+      "kind": "MANUFACTURER",
+      "publisher": "Taco Comfort Solutions",
+      "document": "FI Series Base-Mounted End Suction Pumps",
+      "locator": "Product title and FI1206D listing",
+      "url": "https://www.tacocomfort.com/product/fi-series-base-mounted-end-suction-pumps/"
+    }
+  ]
+}

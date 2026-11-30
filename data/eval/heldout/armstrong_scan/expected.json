@@ -1,0 +1,175 @@
+{
+  "caseId": "armstrong_scan",
+  "findings": [
+    {
+      "criterion": "tag",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "P-204A",
+      "rationale": "The scan states the equipment tag.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, tag line",
+          "excerpt": "Tag: P-204A"
+        }
+      ]
+    },
+    {
+      "criterion": "flow",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": {
+        "value": 120,
+        "unit": "US gpm"
+      },
+      "rationale": "The scan states the flow duty.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, duty line",
+          "excerpt": "Duty: 120 US gpm"
+        }
+      ]
+    },
+    {
+      "criterion": "head",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": {
+        "value": 90,
+        "unit": "ft total head"
+      },
+      "rationale": "The scan states the head duty.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, duty line",
+          "excerpt": "90 ft total head"
+        }
+      ]
+    },
+    {
+      "criterion": "motor_rating",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": {
+        "value": 15,
+        "unit": "hp"
+      },
+      "rationale": "The scan states a motor rating.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, motor line",
+          "excerpt": "Motor: 15 hp"
+        }
+      ]
+    },
+    {
+      "criterion": "electrical_supply",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": {
+        "voltage": 460,
+        "phases": 3,
+        "frequency_hz": 60
+      },
+      "rationale": "The scan states the motor supply values.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, motor line",
+          "excerpt": "460 V, 3 phase, 60 Hz"
+        }
+      ]
+    },
+    {
+      "criterion": "fluid",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": {
+        "name": "propylene glycol solution",
+        "concentration_percent_by_volume": 30
+      },
+      "rationale": "The scan states the fluid and concentration.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, fluid line",
+          "excerpt": "Fluid: 30% propylene glycol by volume"
+        }
+      ]
+    },
+    {
+      "criterion": "model",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The scan says the quoted model is not legible, so the pump identity cannot be established.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, quoted-model line",
+          "excerpt": "Quoted model: not legible in scan"
+        }
+      ]
+    },
+    {
+      "criterion": "curve",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "No pump curve is included, so performance at the duty cannot be checked.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, curve attachment line",
+          "excerpt": "Attached curve: absent from this scanned submission"
+        }
+      ]
+    },
+    {
+      "criterion": "impeller_trim",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The scan omits the selected impeller trim.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, curve details line",
+          "excerpt": "Pump curve / impeller trim / speed: not included"
+        }
+      ]
+    },
+    {
+      "criterion": "NPSH_available",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "NPSH available is not stated, so NPSH margin cannot be verified.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, NPSH line",
+          "excerpt": "NPSH available: not stated"
+        }
+      ]
+    },
+    {
+      "criterion": "speed",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The scan omits the selected operating speed.",
+      "evidence": [
+        {
+          "sourceId": "sandbox_scan",
+          "locator": "page 1, curve details line",
+          "excerpt": "Pump curve / impeller trim / speed: not included"
+        }
+      ]
+    }
+  ]
+}

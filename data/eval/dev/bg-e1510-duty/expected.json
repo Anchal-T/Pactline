@@ -1,0 +1,153 @@
+{
+  "caseId": "bg-e1510-duty",
+  "findings": [
+    {
+      "criterion": "pump-type",
+      "mandatory": true,
+      "verdict": "PASS",
+      "rationale": "The manufacturer lists the submitted model in its end-suction family, which meets the pump type specified for CHWP-1.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-product",
+          "locator": "Product title and 1.25BC size listing"
+        },
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, model/type identification"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row"
+        }
+      ]
+    },
+    {
+      "criterion": "head-at-duty",
+      "mandatory": true,
+      "verdict": "PASS",
+      "rationale": "For the exact 9.5-inch trim at 1,750 RPM, the manually digitized curve reads 99.5 ft at 60 US gpm. This is above the 80 ft project minimum, even allowing the stated ±2 ft reading error.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-curve",
+          "locator": "PDF p. 10, upper 1.25BC chart, 1,750 RPM, 9.5-inch curve at 60 US gpm, estimated read error ±2 ft"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, scheduled head 80 ft"
+        }
+      ]
+    },
+    {
+      "criterion": "pump-efficiency-at-duty",
+      "mandatory": true,
+      "verdict": "PASS",
+      "rationale": "The curve reads 54% at duty with an estimated error of ±2 percentage points. The lower bound is 52%, which meets the inclusive 52% minimum.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-curve",
+          "locator": "PDF p. 10, upper 1.25BC chart, efficiency contours at 60 US gpm, estimated read error ±2 percentage points"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, pump efficiency 52%"
+        }
+      ]
+    },
+    {
+      "criterion": "motor-power",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The referenced model submittal has unfilled job-specific motor fields and the curve fixture provides no motor selection. No offered motor rated horsepower is evidenced.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, motor selection fields blank"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, 5 hp required"
+        }
+      ]
+    },
+    {
+      "criterion": "motor-voltage",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The source submittal leaves job-specific motor data unfilled. Compatibility with the scheduled 208 V supply is therefore not established.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, motor selection fields blank"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, 208 V required"
+        }
+      ]
+    },
+    {
+      "criterion": "motor-phase",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The source submittal leaves job-specific motor data unfilled, so the offered motor's phase count is not established.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, motor selection fields blank"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, 3 phase required"
+        }
+      ]
+    },
+    {
+      "criterion": "motor-frequency",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The curve is a 60 Hz hydraulic curve, but the project requires evidence for the selected motor. The submittal's motor fields are blank, so motor frequency compatibility cannot be inferred from pump curve speed.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, motor selection fields blank"
+        },
+        {
+          "sourceId": "development-technical-basis",
+          "locator": "/requirements/criteria (motor-frequency, development electrical basis)"
+        }
+      ]
+    },
+    {
+      "criterion": "pump-insulation",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The pump curve and model submittal do not establish package or installation insulation thickness. Required project evidence is absent from the supplied manufacturer documents.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, no insulation thickness specified"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, Remarks"
+        }
+      ]
+    },
+    {
+      "criterion": "pump-insulation-jacketing",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "No supplied manufacturer document identifies insulation jacketing for this pump package. The project requires aluminum jacketing.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, no insulation jacketing identified"
+        },
+        {
+          "sourceId": "nps-schedule-m1",
+          "locator": "Sheet M1, Pump Schedule, CHWP-1 row, Remarks"
+        }
+      ]
+    }
+  ]
+}

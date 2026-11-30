@@ -1,0 +1,32 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE — fictional sender and order; event timing mirrors the canonical demo.",
+  "document_id": "mail-delay-pol-pump-001",
+  "kind": "VENDOR_DELAY_NOTICE",
+  "project_id": "proj-hvac-demo-001",
+  "po_line_id": "pol-pump-001",
+  "from": {
+    "display_name": "Nila Rao",
+    "email": "nila.rao@sandbox-pumpworks.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2026-12-14T09:00:00Z",
+  "subject": "SANDBOX update: forecast arrival for PO-4500-1123",
+  "body_text": "Our internal assembly queue has moved the forecast arrival for the two sandbox pump packages from 28 December 2026 to 7 January 2027. This message is a fictional evaluation fixture; the dates must be checked against the order record.",
+  "claims": [
+    {
+      "claim": "previous_arrival_date",
+      "value": "2026-12-28",
+      "evidence_locator": "body_text:sentence-1",
+      "trust": "UNVERIFIED_VENDOR_TEXT"
+    },
+    {
+      "claim": "revised_arrival_date",
+      "value": "2027-01-07",
+      "evidence_locator": "body_text:sentence-1",
+      "trust": "UNVERIFIED_VENDOR_TEXT"
+    }
+  ],
+  "source_event_id": "msg-sbx-delay-001",
+  "source_version": 2,
+  "_trust": "SANDBOX_UNVERIFIED"
+}

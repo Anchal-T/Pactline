@@ -57,6 +57,21 @@ const TRUSTED_PAYLOAD_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+/** Deepest payload nesting accepted; deeper payloads are rejected before the recursive taint walk runs. */
+export const MAX_PAYLOAD_DEPTH = 32;
+
+/** True when `value` nests objects/arrays deeper than `max` levels. Iterative, so hostile depth cannot overflow the stack. */
+function exceedsDepth(value: unknown, max: number): boolean {
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop()!;
+    if (!node || typeof node !== "object") continue;
+    if (depth >= max) return true;
+    for (const child of Object.values(node)) stack.push([child, depth + 1]);
+  }
+  return false;
+}
+
 export interface NormalizeOptions {
   /**
    * Sources the deployment itself vouches for, supplied by the caller from its own configuration (for example the
@@ -91,6 +106,10 @@ export class EventNormalizer {
     }
 
     const envelope = parseResult.data;
+
+    if (exceedsDepth(envelope.payload, MAX_PAYLOAD_DEPTH)) {
+      return { success: false, error: `Payload nesting exceeds ${MAX_PAYLOAD_DEPTH} levels` };
+    }
 
     // Parse datetime strings
     let occurredAt: Date;
