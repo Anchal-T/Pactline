@@ -131,7 +131,7 @@ class PersistentDemoReplay {
       nextReviewAt: this.clock(), requiredQty: seed.required_qty,
       actor: "sandbox-verified-recovery-seed",
     });
-    console.log(`  Sandbox seed evidence: ${seed.authorization_ref}, ${seed.confirmed_execution_ref}`);
+    console.log(`  Sandbox starting assumptions: ${seed.authorization_ref}, ${seed.confirmed_execution_ref}`);
   }
 
   async apply(event: NormalizedEvent) {
