@@ -1,0 +1,56 @@
+{
+  "id": "armstrong_glycol",
+  "tags": [
+    "manufacturer-datasheet",
+    "glycol",
+    "armstrong-4300",
+    "sandbox-project"
+  ],
+  "inputs": {
+    "document_source_ids": [
+      "armstrong_4300_60hz",
+      "armstrong_4300_product"
+    ],
+    "slot_requests": [
+      "pump_type",
+      "frequency_hz",
+      "selected_speed_rpm",
+      "glycol_corrected_head_at_duty",
+      "curve_applicability_to_fluid"
+    ],
+    "project_conditions": {
+      "required_pump_type": "horizontal end-suction",
+      "duty": {
+        "flow_us_gpm": 120,
+        "head_ft": 90
+      },
+      "fluid": {
+        "name": "propylene glycol solution",
+        "concentration_percent_by_volume": 30
+      }
+    }
+  },
+  "sources": [
+    {
+      "id": "armstrong_4300_60hz",
+      "kind": "MANUFACTURER",
+      "url": "https://armstrongfluidtechnology.com/~/media/documents/specifications/composite-curve-documents/43_20_4300_60hz_composite_curves.pdf?display=1",
+      "title": "Armstrong Series 4300 - 60Hz Composite Curves",
+      "manufacturer": "Armstrong Fluid Technology",
+      "document": "43.20 Series 4300 - 60Hz composite curves"
+    },
+    {
+      "id": "armstrong_4300_product",
+      "kind": "MANUFACTURER",
+      "url": "https://armstrongfluidtechnology.com/products/4300-vertical-in-line-pumps",
+      "title": "Armstrong 4300 Vertical In-Line Pumps",
+      "manufacturer": "Armstrong Fluid Technology"
+    },
+    {
+      "id": "sandbox_glycol_project",
+      "kind": "SANDBOX",
+      "path": "data/eval/heldout/armstrong_glycol/case.json",
+      "locator": "/inputs/project_conditions"
+    }
+  ]
+}

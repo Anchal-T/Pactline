@@ -1,0 +1,39 @@
+{
+  "id": "bg_curve",
+  "tags": [
+    "manufacturer-datasheet",
+    "bell-gossett",
+    "curve-identity"
+  ],
+  "inputs": {
+    "document_source_ids": [
+      "bg_e1531_curve_book",
+      "bg_e1531_product"
+    ],
+    "slot_requests": [
+      "manufacturer",
+      "series",
+      "pump_type",
+      "frequency_scope",
+      "nominal_speed_sections_rpm",
+      "capacity_axis",
+      "head_axis"
+    ]
+  },
+  "sources": [
+    {
+      "id": "bg_e1531_curve_book",
+      "kind": "MANUFACTURER",
+      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/curve/b-263d-e-1531.pdf",
+      "title": "Bell & Gossett Series e-1531 Performance Curves (B-263D)",
+      "manufacturer": "Bell & Gossett / Xylem"
+    },
+    {
+      "id": "bg_e1531_product",
+      "kind": "MANUFACTURER",
+      "url": "https://www.xylem.com/en-us/products--services/pumps-packaged-pump-systems/pumps/end-suction-pumps/series-e-1531-close-coupled-end-suction-pumps/",
+      "title": "Bell & Gossett Series e-1531 Close Coupled End Suction Pumps",
+      "manufacturer": "Bell & Gossett / Xylem"
+    }
+  ]
+}

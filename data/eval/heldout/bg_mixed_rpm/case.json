@@ -1,0 +1,27 @@
+{
+  "id": "bg_mixed_rpm",
+  "tags": [
+    "manufacturer-datasheet",
+    "mixed-rpm",
+    "bell-gossett"
+  ],
+  "inputs": {
+    "document_source_ids": [
+      "bg_e1531_curve_book"
+    ],
+    "slot_requests": [
+      "available_speed_sections_rpm",
+      "selected_model",
+      "selected_curve_speed_rpm"
+    ]
+  },
+  "sources": [
+    {
+      "id": "bg_e1531_curve_book",
+      "kind": "MANUFACTURER",
+      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/curve/b-263d-e-1531.pdf",
+      "title": "Bell & Gossett Series e-1531 Performance Curves (B-263D)",
+      "manufacturer": "Bell & Gossett / Xylem"
+    }
+  ]
+}
