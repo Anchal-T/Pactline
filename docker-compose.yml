@@ -1,9 +1,9 @@
 version: '3.8'
 
 services:
-  # Local PostgreSQL (alternative to Neon for development)
+  # Local PostgreSQL with uuid-ossp extension for uuidv7() support
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     container_name: pactline-postgres
     restart: unless-stopped
     environment:

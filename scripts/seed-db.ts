@@ -1,10 +1,14 @@
 #!/usr/bin/env tsx
+import { config as loadEnv } from "dotenv";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Get the workspace root (2 levels up from scripts/)
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
+
+// Load .env file from workspace root
+loadEnv({ path: join(ROOT, ".env") });
 
 async function main() {
   const { connect, migrate, seed } = await import("@pactline/db");

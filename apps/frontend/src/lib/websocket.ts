@@ -20,6 +20,7 @@ export function useIncidentWebSocket(onUpdate: MessageHandler) {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
   const onUpdateRef = useRef(onUpdate);
+  const isMountedRef = useRef(true);
 
   // Keep callback ref up to date
   useEffect(() => {
@@ -28,6 +29,7 @@ export function useIncidentWebSocket(onUpdate: MessageHandler) {
 
   const connect = useCallback(() => {
     if (typeof window === "undefined") return; // SSR guard
+    if (!isMountedRef.current) return; // Don't reconnect if unmounted
 
     try {
       const ws = new WebSocket(`${WS_URL}${WS_PATH}`);
@@ -58,29 +60,38 @@ export function useIncidentWebSocket(onUpdate: MessageHandler) {
       };
 
       ws.onclose = () => {
-        console.log("WebSocket disconnected, reconnecting in 5s...");
+        console.log("WebSocket disconnected");
         wsRef.current = null;
 
-        // Reconnect after 5 seconds
-        reconnectTimerRef.current = setTimeout(() => {
-          connect();
-        }, 5000);
+        // Only reconnect if component is still mounted
+        if (isMountedRef.current) {
+          console.log("Reconnecting in 5s...");
+          reconnectTimerRef.current = setTimeout(() => {
+            connect();
+          }, 5000);
+        }
       };
 
       wsRef.current = ws;
     } catch (err) {
       console.error("Failed to create WebSocket:", err);
-      // Retry connection after 5 seconds
-      reconnectTimerRef.current = setTimeout(() => {
-        connect();
-      }, 5000);
+      // Retry connection after 5 seconds only if still mounted
+      if (isMountedRef.current) {
+        reconnectTimerRef.current = setTimeout(() => {
+          connect();
+        }, 5000);
+      }
     }
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     connect();
 
     return () => {
+      // Mark as unmounted to prevent reconnection
+      isMountedRef.current = false;
+      
       // Cleanup on unmount
       if (wsRef.current) {
         wsRef.current.close();

@@ -62,13 +62,14 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
   // 1. Escalate immediately on unresolved UNCERTAIN/FAILED receipts or refused gateway handoffs
   if (unresolved_receipts.length > 0 || refused_actions.length > 0) {
     return {
-      action_kind: incident.status === "EXECUTING" ? "TRANSITION" : "HOLD",
-      next_status: incident.status === "EXECUTING" ? "ESCALATED" : undefined,
+      action_kind: "TRANSITION",
+      next_status: "ESCALATED",
       reason: "Unresolved execution receipt or refused gateway action requires human review",
       next_action: "Human review of unresolved receipt/refused action",
       next_review_hours: 4,
       parallel_specialists: [],
       proposed_actions: [],
+      blocker: `${unresolved_receipts.length} unresolved receipts, ${refused_actions.length} refused actions`,
     };
   }
 
@@ -77,13 +78,14 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
     const evalResult = evaluateFollowUpTimer(follow_up_timer, new Date(snapshot.now));
     if (evalResult.action === "ESCALATE") {
       return {
-        action_kind: incident.status === "EXECUTING" ? "TRANSITION" : "HOLD",
-        next_status: incident.status === "EXECUTING" ? "ESCALATED" : undefined,
+        action_kind: "TRANSITION",
+        next_status: "ESCALATED",
         reason: evalResult.reason,
         next_action: `Escalate to ${evalResult.escalation_owner ?? "PROCUREMENT_MANAGER"}`,
         next_review_hours: 4,
         parallel_specialists: [],
         proposed_actions: [],
+        blocker: `Follow-up timer exhausted after ${follow_up_timer.attempts}/${follow_up_timer.max_attempts} attempts`,
       };
     }
     if (evalResult.action === "SEND_FOLLOW_UP") {
@@ -157,7 +159,8 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
   }
 
   if (incident.status === "INVESTIGATING") {
-    if (specialist_results.length > 0) {
+    const freshResults = specialist_results.filter((r) => r.pin_matches);
+    if (freshResults.length > 0) {
       return {
         action_kind: "TRANSITION",
         next_status: "PLANNING",
@@ -179,6 +182,7 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
   }
 
   if (incident.status === "PLANNING") {
+    const freshResults = specialist_results.filter((r) => r.pin_matches);
     return {
       action_kind: "TRANSITION",
       next_status: "AWAITING_APPROVAL",
@@ -192,8 +196,30 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
         required_role: "ENGINEER_OF_RECORD",
         rationale: "Approve compliant recovery configuration pinned to current revisions",
         ttl_hours: 24,
-        evidence_refs: specialist_results.flatMap((s) => s.result.evidence.map((e) => e.ref_id)),
+        evidence_refs: freshResults.flatMap((s) => s.result.evidence.map((e) => e.ref_id)),
       },
+    };
+  }
+
+  if (incident.status === "AWAITING_APPROVAL") {
+    if (snapshot.pins.approval_id) {
+      return {
+        action_kind: "TRANSITION",
+        next_status: "EXECUTING",
+        reason: "Approval granted; execute recovery plan",
+        next_action: "Execute approved recovery actions",
+        next_review_hours: 4,
+        parallel_specialists: [],
+        proposed_actions: [],
+      };
+    }
+    return {
+      action_kind: "HOLD",
+      reason: "Waiting for human approval",
+      next_action: "Await approval decision",
+      next_review_hours: 24,
+      parallel_specialists: [],
+      proposed_actions: [],
     };
   }
 
@@ -276,13 +302,19 @@ export class OperatorDecider {
 
     let approvalRequest: ApprovalRequest | null = null;
     if (decision.approval_request) {
+      // Ensure we reference the latest plan revision in approval pins
+      const approvalPins = {
+        ...snapshot.pins,
+        plan_rev: nextPlan?.revision ?? snapshot.pins.plan_rev,
+      };
+      
       approvalRequest = buildApprovalRequest({
         incidentId: snapshot.incident.id,
         recoveryPlanId: nextPlan?.plan_id ?? null,
         subjectId: snapshot.subject_id,
         scope: decision.approval_request.scope,
         requiredRole: decision.approval_request.required_role,
-        pins: snapshot.pins,
+        pins: approvalPins,
         rationale: decision.approval_request.rationale,
         evidenceRefs: decision.approval_request.evidence_refs,
         now,

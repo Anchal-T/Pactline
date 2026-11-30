@@ -13,6 +13,10 @@
     "db:migrate": "turbo db:migrate",
     "db:seed": "tsx scripts/seed-db.ts"
   },
+  "dependencies": {
+    "@pactline/db": "workspace:*",
+    "dotenv": "^16.4.5"
+  },
   "devDependencies": {
     "turbo": "^2.3.0",
     "typescript": "^5.7.0",

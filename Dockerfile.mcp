@@ -5,8 +5,8 @@ RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
 
 WORKDIR /app
 
-# Copy workspace files
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json ./
+# Copy workspace files + TypeScript config
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json tsconfig.base.json ./
 COPY .npmrc* ./
 
 # Copy all packages and apps

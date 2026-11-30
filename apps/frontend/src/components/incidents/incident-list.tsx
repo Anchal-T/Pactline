@@ -69,7 +69,7 @@ export function IncidentList() {
           comparison = a.days_until_need - b.days_until_need;
           break;
         case "severity": {
-          const severityOrder = { CRITICAL: 0, WARNING: 1, FLOAT_ABSORBED: 2, NONE: 3 };
+          const severityOrder = { CRITICAL: 3, WARNING: 2, FLOAT_ABSORBED: 1, NONE: 0 };
           comparison = severityOrder[a.severity] - severityOrder[b.severity];
           break;
         }
