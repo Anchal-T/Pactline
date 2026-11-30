@@ -4,6 +4,7 @@ import { specialistEnvelopeShape } from "@pactline/domain";
 import {
   ForecastLeadTimeInputSchema,
   LeadTimeForecastSchema,
+  chatQuoteLeadTimeModel,
   forecastLeadTimeSpecialist,
   type ForecastLeadTimeDeps,
 } from "@pactline/agent-workers";
@@ -26,4 +27,9 @@ export function registerForecastLeadTimeTool(server: McpServer, deps: () => Fore
       return { content: [{ type: "text", text: JSON.stringify(envelope) }], structuredContent: envelope as unknown as Record<string, unknown> };
     },
   );
+}
+
+/** The quote lead-time model when an API key is configured; otherwise quote text is reported as unread. */
+export function optionalQuoteModel(): ForecastLeadTimeDeps["model"] {
+  return process.env.OPENAI_API_KEY ? chatQuoteLeadTimeModel() : undefined;
 }

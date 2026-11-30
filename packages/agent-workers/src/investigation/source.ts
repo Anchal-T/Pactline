@@ -40,7 +40,7 @@ export function worldStoreInvestigationSource(repo: Repo): InvestigationSource {
           vendor_id: r.vendorId,
           ordered_at: r.releasedOn ?? isoDay(r.poCreatedAt),
           promised_arrival_date: r.contractualArrivalDate,
-          actual_arrival_date: isoDay(r.firstReceivedAt),
+          actual_arrival_date: isoDay(r.completedAt),
           evidence_ref: r.evidenceRef,
         }),
       );

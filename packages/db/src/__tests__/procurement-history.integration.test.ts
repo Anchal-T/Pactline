@@ -55,10 +55,10 @@ describeIfDb("ProcurementRepo read paths used by the S2 investigation adapter", 
     await p.upsertPurchaseOrder({ id: po, projectId: project, vendorId: vendor, status: "RELEASED", releasedOn: "2026-06-01" });
     await p.upsertPurchaseOrder({ id: otherPo, projectId: project, vendorId: otherVendor, status: "RELEASED", releasedOn: "2026-06-02" });
 
-    const line = (id: string, poId: PurchaseOrderId, contractualArrivalDate: string, status = "CLOSED") =>
-      p.upsertPoLine({ id: pol(id), poId, packageId: pkg, quantity: 1, contractualArrivalDate, status });
-    const receive = (id: string, line: string, receivedAt: string | null, evidenceRef: string | null) =>
-      p.recordReceipt({ id: rcpt(id), poLineId: pol(line), shippedQty: 1, receivedQty: 1, receivedAt: receivedAt ? new Date(receivedAt) : null, evidenceRef });
+    const line = (id: string, poId: PurchaseOrderId, contractualArrivalDate: string, status = "CLOSED", quantity = 1) =>
+      p.upsertPoLine({ id: pol(id), poId, packageId: pkg, quantity, contractualArrivalDate, status });
+    const receive = (id: string, line: string, receivedAt: string | null, evidenceRef: string | null, qty = 1) =>
+      p.recordReceipt({ id: rcpt(id), poLineId: pol(line), shippedQty: qty, receivedQty: qty, receivedAt: receivedAt ? new Date(receivedAt) : null, evidenceRef });
 
     await line("a-late", po, "2026-08-01");
     await receive("a", "a-late", "2026-08-15T14:00:00Z", "ev-a");
@@ -83,6 +83,19 @@ describeIfDb("ProcurementRepo read paths used by the S2 investigation adapter", 
     await line("g-tie", po, "2026-11-15");
     await receive("g-z", "g-tie", "2026-11-20T12:00:00Z", "ev-g-z");
     await receive("g-a", "g-tie", "2026-11-20T12:00:00Z", "ev-g-a");
+
+    // 1 of 10 pumps early, the other 9 late: the delivery completes on the late receipt, not the early one.
+    await line("h-partial", po, "2026-08-01", "CLOSED", 10);
+    await receive("h-early", "h-partial", "2026-07-20T08:00:00Z", "ev-h-early", 1);
+    await receive("h-rest", "h-partial", "2026-09-10T08:00:00Z", "ev-h-rest", 9);
+
+    // Only 4 of 10 received so far: still open, excluded.
+    await line("i-short", po, "2026-08-01", "OPEN", 10);
+    await receive("i", "i-short", "2026-07-25T08:00:00Z", "ev-i", 4);
+
+    // A dated zero-quantity receipt delivers nothing: excluded.
+    await line("j-zero", po, "2026-08-01", "OPEN");
+    await receive("j", "j-zero", "2026-07-26T08:00:00Z", "ev-j", 0);
   }, 120_000);
 
   afterAll(async () => {
@@ -90,19 +103,20 @@ describeIfDb("ProcurementRepo read paths used by the S2 investigation adapter", 
     await pool?.end();
   });
 
-  it("listVendorDeliveryHistory returns only this vendor's lines with a dated receipt, keyed on the earliest receipt", async () => {
+  it("listVendorDeliveryHistory returns only this vendor's fully received lines, dated by the receipt that completed them", async () => {
     const rows = await world.procurement.listVendorDeliveryHistory(vendor);
 
     for (const r of rows) {
-      expect(r.firstReceivedAt).toBeInstanceOf(Date);
-      expect(Number.isNaN(r.firstReceivedAt.getTime())).toBe(false);
+      expect(r.completedAt).toBeInstanceOf(Date);
+      expect(Number.isNaN(r.completedAt.getTime())).toBe(false);
       expect(r.poCreatedAt).toBeInstanceOf(Date);
     }
     expect(rows.map(({ poCreatedAt: _ignored, ...r }) => r)).toEqual([
-      { poLineId: "pol-a-late", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-08-01", firstReceivedAt: new Date("2026-08-15T14:00:00Z"), evidenceRef: "ev-a" },
-      { poLineId: "pol-b-early", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-09-01", firstReceivedAt: new Date("2026-08-25T09:30:00Z"), evidenceRef: "ev-b" },
-      { poLineId: "pol-c-two", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-10-01", firstReceivedAt: new Date("2026-10-05T08:00:00Z"), evidenceRef: "ev-c-first" },
-      { poLineId: "pol-g-tie", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-11-15", firstReceivedAt: new Date("2026-11-20T12:00:00Z"), evidenceRef: "ev-g-a" },
+      { poLineId: "pol-a-late", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-08-01", completedAt: new Date("2026-08-15T14:00:00Z"), evidenceRef: "ev-a" },
+      { poLineId: "pol-b-early", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-09-01", completedAt: new Date("2026-08-25T09:30:00Z"), evidenceRef: "ev-b" },
+      { poLineId: "pol-c-two", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-10-01", completedAt: new Date("2026-10-05T08:00:00Z"), evidenceRef: "ev-c-first" },
+      { poLineId: "pol-g-tie", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-11-15", completedAt: new Date("2026-11-20T12:00:00Z"), evidenceRef: "ev-g-a" },
+      { poLineId: "pol-h-partial", vendorId: vendor, releasedOn: "2026-06-01", contractualArrivalDate: "2026-08-01", completedAt: new Date("2026-09-10T08:00:00Z"), evidenceRef: "ev-h-rest" },
     ]);
   });
 

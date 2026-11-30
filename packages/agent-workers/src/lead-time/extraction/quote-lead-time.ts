@@ -53,8 +53,17 @@ const LEAD_TIME = new RegExp(
   String.raw`\b${NUM}(?:\s*(?:-|–|—|to)\s*${NUM})?\s*(?:(weeks?|wks?)|(?:(calendar|working|business)\s+)?days?)\b`,
   "gi",
 );
-/** Clauses about quote validity, warranty or payment carry durations that are not lead times. */
-const NON_LEAD_TIME_CLAUSE = /\b(?:valid(?:ity)?|expir\w*|warrant\w*|guarantee\w*|payment|net\s*\d+)\b/i;
+/** Words that tie a nearby duration to delivery: lead time, shipment, dispatch or a counting basis. */
+const DELIVERY_CUE = String.raw`lead[- ]?times?|deliver(?:y|ies|ed)?|ship(?:s|ped|ping|ments?)?|dispatch(?:ed|es)?|ARO|after receipt of (?:the )?(?:order|po|purchase order)|from (?:receipt of |date of )?(?:the )?(?:order|po|purchase order)|approved (?:submittals?|drawings?)|approval of (?:the )?(?:submittals?|drawings?)|(?:submittal|drawing) approval|from approval|ex[- ]?works|EXW|FOB|ready to ship`;
+/** Words that tie a nearby duration to something other than delivery: validity, warranty, payment, site work, reviews. */
+const OTHER_CUE = String.raw`valid(?:ity)?|expir\w*|warrant\w*|guarantee\w*|payments?|payable|net|terms|install\w*|commission\w*|start[- ]?up|training|review\w*|returns?|restocking`;
+const CUE = new RegExp(String.raw`\b(?:(${DELIVERY_CUE})|(${OTHER_CUE}))\b`, "gi");
+/** Words either side of a duration that may label it, within its clause and not past a neighbouring duration. */
+const CUE_WINDOW_WORDS = 6;
+const WORDS_BEFORE = new RegExp(String.raw`(?:\S+\s*){0,${CUE_WINDOW_WORDS}}$`);
+const WORDS_AFTER = new RegExp(String.raw`^\s*(?:\S+\s*){0,${CUE_WINDOW_WORDS}}`);
+
+type Cue = "delivery" | "other";
 
 const BASIS_SUPPORT: Record<Exclude<QuoteBasis, "unstated">, RegExp> = {
   ARO: /\bARO\b|\bafter receipt of (?:the )?(?:order|po|purchase order)\b|\bfrom (?:receipt of |date of )?(?:the )?(?:order|po|purchase order)\b/i,
@@ -75,33 +84,58 @@ interface Mention {
 }
 
 /**
- * The evidence text for post-checks: the quote minus clauses about validity/warranty/payment and minus
- * clauses that themselves read as instructions to the model, so injected figures never count as support.
+ * The quote's clauses minus every sentence that reads as an instruction to the model, so injected figures
+ * never count as support. Sentences split on newlines and full stops/semicolons; clauses further on commas.
  */
 function evidenceClauses(text: string): string[] {
   return text
     .split(/\n|[.;](?=\s|$)/)
+    .filter((sentence) => detectInjection(sentence).length === 0)
+    .flatMap((sentence) => sentence.split(/,(?=\s|$)/))
     .map((c) => c.trim())
-    .filter((c) => c !== "" && !NON_LEAD_TIME_CLAUSE.test(c) && detectInjection(c).length === 0);
+    .filter((c) => c !== "");
 }
+
+function cues(window: string): Cue[] {
+  return [...window.matchAll(CUE)].map((m) => (m[1] !== undefined ? "delivery" : "other"));
+}
+
+/** A clause may support basis and stocked claims unless it only speaks of validity, warranty, payment or the like. */
+const supportsTerms = (clause: string) => {
+  const found = cues(clause);
+  return found.includes("delivery") || !found.includes("other");
+};
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function leadTimeMentions(clauses: readonly string[]): Mention[] {
+/**
+ * Durations that read as delivery lead times. Each duration is labelled by the nearest cue in the words before
+ * it, else the nearest cue after it; only a delivery cue makes it a candidate, so unlabelled durations never count.
+ */
+function leadTimeCandidates(clauses: readonly string[]): Mention[] {
   const mentions: Mention[] = [];
   for (const clause of clauses) {
-    for (const m of clause.matchAll(LEAD_TIME)) {
+    const found = [...clause.matchAll(LEAD_TIME)];
+    found.forEach((m, i) => {
+      const start = m.index;
+      const end = start + m[0].length;
+      const prevEnd = i > 0 ? found[i - 1]!.index + found[i - 1]![0].length : 0;
+      const nextStart = i + 1 < found.length ? found[i + 1]!.index : clause.length;
+      const before = cues(clause.slice(prevEnd, start).match(WORDS_BEFORE)![0]).at(-1);
+      const after = cues(clause.slice(end, nextStart).match(WORDS_AFTER)![0])[0];
+      if ((before ?? after) !== "delivery") return;
+
       const [phrase, a, b, weekUnit, dayKind] = m;
       const lo = Number(a);
       const hi = b === undefined ? lo : Number(b);
-      if (!(lo > 0) || hi < lo) continue;
+      if (!(lo > 0) || hi < lo) return;
       if (weekUnit) mentions.push({ phrase, lo, hi, unit: "weeks", days_per_week: null });
       else {
         const working = dayKind !== undefined && dayKind.toLowerCase() !== "calendar";
         const perWeek = working ? 5 : 7;
         mentions.push({ phrase, lo: round2(lo / perWeek), hi: round2(hi / perWeek), unit: working ? "working_days" : "calendar_days", days_per_week: perWeek });
       }
-    }
+    });
   }
   return mentions;
 }
@@ -134,8 +168,8 @@ export async function extractQuoteLeadTime(
   const { outputs, usage } = await runExtractions(model, QuoteLeadTimeExtractionSchema, prompt, k);
 
   const clauses = evidenceClauses(quote.text);
-  const evidence = clauses.join("\n");
-  const mentions = leadTimeMentions(clauses);
+  const evidence = clauses.filter(supportsTerms).join("\n");
+  const mentions = leadTimeCandidates(clauses);
   const extraction: Partial<QuoteLeadTimeExtraction> = {};
   const unknown: QuoteField[] = [];
   let agreed = 0;

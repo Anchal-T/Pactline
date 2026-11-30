@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
 import { ProcurementRepo, getDb } from "@pactline/db";
-import { optionalExtractionModel, registerForecastLeadTimeTool, registerInvestigateTool } from "./tools/index.js";
+import { optionalExtractionModel, optionalQuoteModel, registerForecastLeadTimeTool, registerInvestigateTool } from "./tools/index.js";
 
 const server = new McpServer({
   name: "pactline",
@@ -22,7 +22,7 @@ registerForecastLeadTimeTool(server, () => ({
   // Connects only when a po_line_id asks for vendor history.
   history: { listVendorDeliveries: (poLineId) => worldStore().listVendorDeliveries(poLineId) },
   now: () => new Date(),
-  model: optionalExtractionModel(),
+  model: optionalQuoteModel(),
 }));
 
 // Tools still to be registered (each calls into @pactline/incident-runtime):

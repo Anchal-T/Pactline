@@ -185,6 +185,54 @@ describe("extractQuoteLeadTime", () => {
     expect(r.unknown_fields).toEqual(["lead_time_weeks_min", "lead_time_weeks_max"]);
   });
 
+  it("keeps a lead time that shares its sentence with a validity period", async () => {
+    const r = await extractQuoteLeadTime(
+      quote("aro-valid", "Lead time 6–8 weeks ARO, quote valid 30 days"),
+      scripted([out({ lead_time_weeks_min: 6, lead_time_weeks_max: 8, basis: "ARO" })]),
+    );
+
+    expect(r.extraction).toEqual(out({ lead_time_weeks_min: 6, lead_time_weeks_max: 8, basis: "ARO" }));
+    expect(r.unknown_fields).toEqual([]);
+    expect(r.lead_time_evidence).toEqual({ phrase: "6–8 weeks", unit: "weeks", days_per_week: null });
+  });
+
+  it("does not count an installation duration as a conflicting lead time", async () => {
+    const r = await extractQuoteLeadTime(
+      quote("install", "Lead time 6 weeks ARO. Installation takes 2 days."),
+      scripted([out({ lead_time_weeks_min: 6, lead_time_weeks_max: 6, basis: "ARO" })]),
+    );
+
+    expect(r.extraction).toEqual(out({ lead_time_weeks_min: 6, lead_time_weeks_max: 6, basis: "ARO" }));
+    expect(r.unknown_fields).toEqual([]);
+  });
+
+  it("ignores payment terms and keeps a delivery counted from approved submittals", async () => {
+    const r = await extractQuoteLeadTime(
+      quote("payment", "Payment net 30 days; delivery 4 weeks after approved submittals"),
+      scripted([out({ lead_time_weeks_min: 4, lead_time_weeks_max: 4, basis: "after_approved_submittal" })]),
+    );
+
+    expect(r.extraction).toEqual(out({ lead_time_weeks_min: 4, lead_time_weeks_max: 4, basis: "after_approved_submittal" }));
+    expect(r.unknown_fields).toEqual([]);
+  });
+
+  it("ignores a warranty period stated in weeks", async () => {
+    const r = await extractQuoteLeadTime(
+      quote("warranty", "Warranty 52 weeks. Ships 3 weeks ARO."),
+      scripted([out({ lead_time_weeks_min: 3, lead_time_weeks_max: 3, basis: "ARO" })]),
+    );
+
+    expect(r.extraction).toEqual(out({ lead_time_weeks_min: 3, lead_time_weeks_max: 3, basis: "ARO" }));
+    expect(r.unknown_fields).toEqual([]);
+  });
+
+  it("does not accept an unlabelled duration as a lead time", async () => {
+    const r = await extractQuoteLeadTime(quote("unlabelled", "2 x end-suction pumps. 8 weeks."), scripted([out({ lead_time_weeks_min: 8, lead_time_weeks_max: 8 })]));
+
+    expect(r.unknown_fields).toEqual(["lead_time_weeks_min", "lead_time_weeks_max"]);
+    expect(r.lead_time_evidence).toBeNull();
+  });
+
   it("runs k times when configured and rejects a non-positive k", async () => {
     const model = scripted([out({ lead_time_weeks_min: 6, lead_time_weeks_max: 8, basis: "ARO" })]);
     const r = await extractQuoteLeadTime(SYNTHETIC.aro, model, { k: 5 });

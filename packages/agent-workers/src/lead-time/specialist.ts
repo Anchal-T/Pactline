@@ -14,6 +14,8 @@ import {
   type SpecialistResult,
   type Status,
 } from "@pactline/domain";
+import { contentDigest } from "../framework/content-digest.js";
+import { assertModelSchema } from "../framework/k-run-extraction.js";
 import { unpricedModels } from "../framework/model-pricing.js";
 import { newRunId, type InvestigationSource } from "../investigation/specialist.js";
 import type { DeliveryOutcome } from "../investigation/types.js";
@@ -104,6 +106,7 @@ export const LeadTimeEnvelopeSchema = specialistResultSchema(LeadTimeForecastSch
 
 export async function forecastLeadTimeSpecialist(rawInput: ForecastLeadTimeInput, deps: ForecastLeadTimeDeps): Promise<SpecialistResult<LeadTimeForecast>> {
   const input = ForecastLeadTimeInputSchema.parse(rawInput);
+  if (deps.model) assertModelSchema(deps.model, "quote_lead_time_extraction");
   const now = deps.now();
   const asOf = now.toISOString();
 
@@ -170,9 +173,10 @@ export async function forecastLeadTimeSpecialist(rawInput: ForecastLeadTimeInput
       input: {
         ...input,
         quote_text: input.quote_text ? sha256Hex(input.quote_text.text) : null,
-        vendor_history: vendorHistory.map((d) => `${d.po_line_id}@${d.actual_arrival_date}`).sort(),
-        calibration_n: deps.data.calibration.length,
-        priors: deps.data.priors.map((p) => p.ref_id).sort(),
+        vendor_history: contentDigest(vendorHistory),
+        calibration: contentDigest(deps.data.calibration),
+        heldout: contentDigest(deps.data.heldout),
+        priors: contentDigest(deps.data.priors),
       },
     }),
     status,

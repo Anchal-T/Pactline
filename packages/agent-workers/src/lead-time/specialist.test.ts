@@ -110,4 +110,21 @@ describe("forecastLeadTimeSpecialist (S5 pactline_forecast_lead_time)", () => {
       ),
     ).rejects.toThrow();
   });
+
+  it("changes the replay key when a value that affects the forecast changes, even with the same ids and counts", async () => {
+    const input = { product_class: "hvac_centrifugal_pump" as const };
+    const a = await forecastLeadTimeSpecialist(input, deps());
+    const widened = data.priors.map((p) => (p.ref_id === "skanska-fall2026-hvac-equipment" ? { ...p, range_weeks: { lo: 30, hi: 60 } } : p));
+    const b = await forecastLeadTimeSpecialist(input, deps({ data: { ...data, priors: widened } }));
+    const recalibrated = data.calibration.map((c, i) => (i === 0 ? { ...c, actual_lead_days: c.actual_lead_days + 1 } : c));
+    const c = await forecastLeadTimeSpecialist(input, deps({ data: { ...data, calibration: recalibrated } }));
+
+    expect(new Set([a.idempotency_key, b.idempotency_key, c.idempotency_key]).size).toBe(3);
+    expect((await forecastLeadTimeSpecialist(input, deps({ data: { ...data, priors: [...data.priors].reverse() } }))).idempotency_key).toBe(a.idempotency_key);
+  });
+
+  it("refuses a model bound to the vendor-email schema instead of silently falling back", async () => {
+    const wrong = { schema: "vendor_email_extraction", invoke: async () => ({ output: null, usage: { model: "m", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 } }) };
+    await expect(forecastLeadTimeSpecialist({ product_class: "hvac_centrifugal_pump" }, deps({ model: wrong }))).rejects.toThrow(/quote_lead_time_extraction/);
+  });
 });

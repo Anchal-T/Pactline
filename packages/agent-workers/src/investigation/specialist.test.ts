@@ -133,4 +133,16 @@ describe("investigate (S2 pactline_investigate)", () => {
   it("mints run ids the envelope accepts", () => {
     expect(newRunId(NOW.getTime())).toMatch(/^run_[0-9A-HJKMNP-TV-Z]{26}$/);
   });
+
+  it("changes the replay key when a delivery's promised date is corrected", async () => {
+    const corrected = history.map((d, i) => (i === 0 ? { ...d, promised_arrival_date: "2026-05-05" } : d));
+    const a = await investigate({ po_line_id: "pol-pump-001", as_of: NOW.toISOString() }, deps([contractual, delayAck]));
+    const b = await investigate({ po_line_id: "pol-pump-001", as_of: NOW.toISOString() }, { ...deps([contractual, delayAck]), source: source([contractual, delayAck], corrected) });
+    expect(a.idempotency_key).not.toBe(b.idempotency_key);
+  });
+
+  it("refuses a model bound to the quote schema", async () => {
+    const wrong = { schema: "quote_lead_time_extraction", invoke: async () => ({ output: null, usage: { model: "m", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 } }) };
+    await expect(investigate({ po_line_id: "pol-pump-001" }, deps([contractual], wrong))).rejects.toThrow(/vendor_email_extraction/);
+  });
 });

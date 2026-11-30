@@ -6,7 +6,15 @@ import { modelCostUsd } from "./model-pricing.js";
 
 /** Minimal read-only model seam: one structured call per prompt. Output is unvalidated. */
 export interface ExtractionModel {
+  /** The structured-output schema the model was bound to, when known. */
+  readonly schema?: string;
   invoke(prompt: string): Promise<{ output: unknown; usage: ModelUsage }>;
+}
+
+/** Fails loudly when a model bound to a different schema is wired in, instead of every run silently failing validation. */
+export function assertModelSchema(model: ExtractionModel, expected: string): void {
+  if (model.schema !== undefined && model.schema !== expected)
+    throw new Error(`extraction model is bound to schema "${model.schema}", but this specialist needs "${expected}"`);
 }
 
 export interface ExtractionRuns<T> {
@@ -40,6 +48,7 @@ export function unanimous<T extends object, F extends keyof T>(outputs: readonly
 export function structuredExtractionModel(chat: ChatOpenAI, schema: z.ZodType<Record<string, unknown>>, name: string): ExtractionModel {
   const structured = chat.withStructuredOutput(schema, { name, includeRaw: true });
   return {
+    schema: name,
     async invoke(prompt) {
       const start = Date.now();
       const { raw, parsed } = await structured.invoke(prompt);

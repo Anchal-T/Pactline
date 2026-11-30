@@ -17,6 +17,8 @@ import {
   type SpecialistResult,
   type Status,
 } from "@pactline/domain";
+import { contentDigest } from "../framework/content-digest.js";
+import { assertModelSchema } from "../framework/k-run-extraction.js";
 import { unpricedModels } from "../framework/model-pricing.js";
 import { analyzeCommitments } from "./core/analyze.js";
 import { capHypothesis } from "./core/hypotheses.js";
@@ -68,6 +70,7 @@ const HANDOFF_HOURS = 24;
 
 export async function investigate(rawInput: InvestigateInput, deps: InvestigateDeps): Promise<SpecialistResult<InvestigationResult>> {
   const input = InvestigateInputSchema.parse(rawInput);
+  if (deps.model) assertModelSchema(deps.model, "vendor_email_extraction");
   const now = deps.now();
   const asOf = input.as_of ?? now.toISOString();
   const poLineId = input.po_line_id;
@@ -136,8 +139,8 @@ export async function investigate(rawInput: InvestigateInput, deps: InvestigateD
         po_line_id: poLineId,
         as_of: asOf,
         emails: input.vendor_emails.map((e) => sha256Hex(e.text)),
-        commitments: commitments.map((c) => c.id).sort(),
-        deliveries: deliveries.map((d) => `${d.po_line_id}@${d.actual_arrival_date}`).sort(),
+        commitments: contentDigest(commitments),
+        deliveries: contentDigest(deliveries),
       },
     }),
     status,
