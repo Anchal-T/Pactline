@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+  # Local PostgreSQL (alternative to Neon for development)
+  postgres:
+    image: postgres:16-alpine
+    container_name: pactline-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pactline
+      POSTGRES_PASSWORD: pactline_dev
+      POSTGRES_DB: pactline
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pactline"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Backend API Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: pactline-api
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://pactline:pactline_dev@postgres:5432/pactline
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL_EXTRACTION: ${LLM_MODEL_EXTRACTION:-gpt-4o-mini}
+      LLM_MODEL_INVESTIGATION: ${LLM_MODEL_INVESTIGATION:-gpt-4o}
+      LLM_MODEL_OPERATOR: ${LLM_MODEL_OPERATOR:-gpt-4o}
+      WEB_ORIGIN: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data:ro
+    command: sh -c "pnpm db:migrate && pnpm --filter @pactline/api dev"
+
+  # Frontend (Next.js)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: pactline-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+    depends_on:
+      - api
+    command: pnpm --filter @pactline/frontend dev
+
+  # MCP Server
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: pactline-mcp
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    environment:
+      NODE_ENV: development
+      MCP_SERVER_PORT: 3100
+      DATABASE_URL: postgresql://pactline:pactline_dev@postgres:5432/pactline
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL_EXTRACTION: ${LLM_MODEL_EXTRACTION:-gpt-4o-mini}
+      LLM_MODEL_INVESTIGATION: ${LLM_MODEL_INVESTIGATION:-gpt-4o}
+      LLM_MODEL_OPERATOR: ${LLM_MODEL_OPERATOR:-gpt-4o}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data:ro
+    command: pnpm --filter @pactline/mcp dev
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  default:
+    name: pactline-network

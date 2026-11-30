@@ -1,0 +1,25 @@
+FROM node:24-alpine AS base
+
+# Install pnpm
+RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+WORKDIR /app
+
+# Copy workspace files
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json ./
+COPY .npmrc* ./
+
+# Copy all packages and apps
+COPY packages ./packages
+COPY apps ./apps
+
+# Install all dependencies
+RUN pnpm install --frozen-lockfile
+
+# Build the workspace
+RUN pnpm build
+
+# Expose frontend port
+EXPOSE 3000
+
+CMD ["pnpm", "--filter", "@pactline/frontend", "dev"]
