@@ -34,10 +34,12 @@ export interface PumpModelFacts {
 }
 
 const NUM = String.raw`\d+(?:\.\d+)?(?:(?:-|\s)\d+\/\d+)?`;
-const TRIM = new RegExp(String.raw`(?:(${NUM})\s*(?:"|IN\.?|INCH(?:ES)?)?\s*(?:IMPELLER|IMP\.?|TRIM|DIA\.?)(?![A-Z]))|(?:(?:IMPELLER|TRIM)\s*(?:DIA\.?)?\s*[:=]?\s*(${NUM}))`);
-const CONNECTIONS = new RegExp(String.raw`(${NUM})\s*(?:"|IN\.?)?\s*[X×]\s*(${NUM})(?!\s*[A-Z]{2}\b)`);
-const BG_MODEL = new RegExp(String.raw`(?<![\d.])(${NUM})\s*([A-E]{2})(?![A-Z])`);
-const TACO_FI = /\bFI\s*-?\s*(\d{2})(\d{2})([A-Z]?)(?![A-Z0-9])/;
+const TRIM = new RegExp(String.raw`(?:(${NUM})\s*(?:"|IN\.?|INCH(?:ES)?)?\s*(?:IMPELLER|IMP\.?|TRIM|DIA\.?)(?![A-Z]))|(?:(?:IMPELLER|TRIM)\s*(?:DIA\.?)?\s*[:=]?\s*(${NUM}))`, "g");
+const CONNECTIONS = new RegExp(String.raw`(${NUM})\s*(?:"|IN\.?)?\s*[X×]\s*(${NUM})(?!\s*[A-Z]{2}\b)`, "g");
+const BG_MODEL = new RegExp(String.raw`(?<![\d.])(${NUM})\s*([A-E]{2})(?![A-Z])`, "g");
+const TACO_FI = /\bFI\s*-?\s*(\d{2})(\d{2})([A-Z]?)(?![A-Z0-9])/g;
+const E1510 = /\bE\s*-?\s*1510\b/;
+const SERIES_MANUFACTURER: Readonly<Record<string, PumpManufacturer>> = { FI: "TACO", "e-1510": "BELL_GOSSETT" };
 
 /** Taco FI discharge size codes, read from the first two digits of the model number (FI1206D: 12 = 1-1/4 in). */
 const TACO_DISCHARGE_IN: Readonly<Record<string, number>> = { "12": 1.25, "15": 1.5, "20": 2, "25": 2.5, "30": 3, "40": 4, "50": 5, "60": 6, "80": 8 };
@@ -50,10 +52,27 @@ export function canonicalizePumpModel(raw: string, facts: PumpModelFacts = {}): 
   let text = normalize([facts.manufacturer, facts.series, raw].filter(Boolean).join(" "));
   const conflicts = new Set<PumpModelField>();
   const merge = (field: PumpModelField, ...values: Array<number | null | undefined>): number | null => {
-    const known = [...new Set(values.filter((v): v is number => v !== null && v !== undefined))];
+    const known = [...new Set(values.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0))];
     if (known.length > 1) conflicts.add(field);
     return known.length === 1 ? known[0]! : null;
   };
+  const single = <T>(field: PumpModelField, values: T[]): T | null => {
+    const known = [...new Set(values)];
+    if (known.length > 1) conflicts.add(field);
+    return known.length === 1 ? known[0]! : null;
+  };
+  const take = (pattern: RegExp): RegExpMatchArray[] => {
+    const found = [...text.matchAll(pattern)];
+    text = text.replace(pattern, " ");
+    return found;
+  };
+
+  const trims = take(TRIM).map((m) => parseSize(m[1] ?? m[2]!));
+
+  const seriesNamed = new Set<string>();
+  if (text.search(TACO_FI) >= 0) seriesNamed.add("FI");
+  if (E1510.test(text)) seriesNamed.add("e-1510");
+  if (facts.series?.trim()) seriesNamed.add(seriesOf(normalize(facts.series)));
 
   const named = new Set<PumpManufacturer | "UNRECOGNISED">(namedManufacturers(normalize(raw)));
   if (facts.manufacturer?.trim()) {
@@ -61,41 +80,36 @@ export function canonicalizePumpModel(raw: string, facts: PumpModelFacts = {}): 
     if (fromFacts.length) fromFacts.forEach((m) => named.add(m));
     else named.add("UNRECOGNISED");
   }
+  if (named.size) for (const s of seriesNamed) if (SERIES_MANUFACTURER[s]) named.add(SERIES_MANUFACTURER[s]);
   if (named.size > 1) conflicts.add("manufacturer");
   const only = named.size === 1 ? [...named][0]! : null;
   const manufacturer: PumpManufacturer | null = only === "BELL_GOSSETT" || only === "TACO" ? only : null;
 
-  let trim: number | null = null;
-  const trimMatch = TRIM.exec(text);
-  if (trimMatch) {
-    trim = parseSize(trimMatch[1] ?? trimMatch[2]!);
-    text = text.replace(trimMatch[0], " ");
-  }
-
   let series: string | null = null;
   let model: string | null = null;
   let modelDischarge: number | null = null;
-  const fi = TACO_FI.exec(text);
-  const e1510 = /\bE\s*-?\s*1510\b/.test(text);
-  if (fi && manufacturer !== "BELL_GOSSETT") {
+  if (seriesNamed.size > 1) {
+    conflicts.add("series");
+    conflicts.add("model");
+  } else if (seriesNamed.has("FI")) {
     series = "FI";
-    model = `FI${fi[1]}${fi[2]}${fi[3]}`;
-    modelDischarge = TACO_DISCHARGE_IN[fi[1]!] ?? null;
-    text = text.replace(fi[0], " ");
-  } else if (e1510 || manufacturer === "BELL_GOSSETT") {
-    if (e1510) series = "e-1510";
-    const bg = BG_MODEL.exec(text.replace(/\bE\s*-?\s*1510\b/, " "));
-    if (bg) {
-      modelDischarge = parseSize(bg[1]!);
-      model = `${formatSize(modelDischarge)}${bg[2]}`;
-      text = text.replace(bg[0], " ");
-    }
+    model = single("model", take(TACO_FI).map((m) => `FI${m[1]}${m[2]}${m[3]}`));
+    if (model) modelDischarge = TACO_DISCHARGE_IN[model.slice(2, 4)] ?? null;
+  } else if (seriesNamed.has("e-1510") || (seriesNamed.size === 0 && manufacturer === "BELL_GOSSETT")) {
+    if (seriesNamed.has("e-1510")) series = "e-1510";
+    text = text.replace(E1510, " ");
+    const sizes = take(BG_MODEL).map((m) => {
+      const size = parseSize(m[1]!);
+      return size === null ? null : `${formatSize(size)}${m[2]}`;
+    });
+    if (!sizes.includes(null)) model = single("model", sizes as string[]);
+    if (model) modelDischarge = parseSize(model.slice(0, -2));
   }
 
-  const connections = CONNECTIONS.exec(text);
-  const suctionIn = merge("suctionIn", connections ? parseSize(connections[1]!) : null, facts.suctionIn);
-  const dischargeIn = merge("dischargeIn", modelDischarge, connections ? parseSize(connections[2]!) : null, facts.dischargeIn);
-  const impellerIn = merge("impellerIn", trim, facts.impellerIn);
+  const connections = take(CONNECTIONS);
+  const suctionIn = merge("suctionIn", ...connections.map((c) => parseSize(c[1]!)), facts.suctionIn);
+  const dischargeIn = merge("dischargeIn", modelDischarge, ...connections.map((c) => parseSize(c[2]!)), facts.dischargeIn);
+  const impellerIn = merge("impellerIn", ...trims, facts.impellerIn);
 
   const values: Record<PumpModelField, unknown> = { manufacturer, series, model, suctionIn, dischargeIn, impellerIn };
   const unresolved = PUMP_MODEL_FIELDS.filter((f) => values[f] === null);
@@ -126,11 +140,15 @@ function normalize(text: string): string {
     .trim();
 }
 
-/** "1-1/4", "1 1/4" and "1.25" all read as 1.25. */
-function parseSize(token: string): number {
+/** "1-1/4", "1 1/4" and "1.25" all read as 1.25; anything that is not a positive finite size reads as null. */
+function parseSize(token: string): number | null {
   const mixed = /^(\d+)(?:-|\s)(\d+)\/(\d+)$/.exec(token.trim());
-  if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
-  return Number(token);
+  const value = mixed ? Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]) : Number(token);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function seriesOf(text: string): string {
+  return E1510.test(text) ? "e-1510" : /\bFI(?![A-Z])/.test(text) ? "FI" : "UNRECOGNISED";
 }
 
 function formatSize(value: number): string {

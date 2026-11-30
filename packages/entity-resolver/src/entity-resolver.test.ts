@@ -72,6 +72,29 @@ describe("canonicalizePumpModel", () => {
     const m = canonicalizePumpModel("e-1510 1.25BC", { manufacturer: "Bell & Gossett" });
     expect(m).toMatchObject({ manufacturer: "BELL_GOSSETT", series: "e-1510", conflicts: [] });
   });
+
+  it("treats a non-finite or unparseable size as missing, never NaN or Infinity", () => {
+    const fact = canonicalizePumpModel("Taco FI1206D", { impellerIn: Number.NaN, suctionIn: Number.POSITIVE_INFINITY });
+    expect(fact).toMatchObject({ impellerIn: null, suctionIn: null });
+    expect(fact.unresolved).toEqual(["suctionIn", "impellerIn"]);
+    for (const raw of ["B&G e-1510 1.5-1/2BC", "B&G e-1510 1-1/0BC"]) {
+      const m = canonicalizePumpModel(raw);
+      expect(m).toMatchObject({ model: null, dischargeIn: null });
+      expect(m.key).not.toMatch(/NaN|Infinity/);
+    }
+  });
+
+  it("reports a conflict when the named manufacturer contradicts the series, or a fact names another series", () => {
+    expect(canonicalizePumpModel('Taco e-1510 1.25BC 9.5" impeller')).toMatchObject({ manufacturer: null, conflicts: ["manufacturer"] });
+    expect(canonicalizePumpModel("e-1510 1.25BC", { manufacturer: "Grundfos" })).toMatchObject({ manufacturer: null, conflicts: ["manufacturer"] });
+    expect(canonicalizePumpModel("Taco FI1206D", { series: "e-1510" })).toMatchObject({ series: null, conflicts: expect.arrayContaining(["series"]) });
+  });
+
+  it("reports a conflict when one string states two different trims or model numbers", () => {
+    expect(canonicalizePumpModel("Taco FI1206D 6.25 in trim, 6.5 in trim")).toMatchObject({ impellerIn: null, conflicts: ["impellerIn"] });
+    expect(canonicalizePumpModel("Taco FI1206D or FI1506D")).toMatchObject({ model: null, conflicts: expect.arrayContaining(["model"]) });
+    expect(canonicalizePumpModel("Taco FI1206D 6.25 in trim (6.25 in trim)")).toMatchObject({ impellerIn: 6.25, conflicts: [] });
+  });
 });
 
 describe("similarity", () => {
@@ -114,6 +137,12 @@ describe("matchPumpModels", () => {
 
   it("NON_MATCHes a different manufacturer's pump", () => {
     expect(matchPumpModels(fromReference(TACO), bg).decision).toBe("NON_MATCH");
+  });
+
+  it("never MATCHes a record whose own fields contradict each other", () => {
+    const r = matchPumpModels(canonicalizePumpModel('Bell & Gossett e-1510 1.25BC 9.5" impeller', { manufacturer: "Taco" }), bg);
+    expect(r.score).toBeGreaterThanOrEqual(15);
+    expect(r.decision).toBe("POSSIBLE");
   });
 
   it("scores a near-spelling of the model as FUZZY agreement", () => {
@@ -176,5 +205,16 @@ describe("detectConflicts", () => {
     const a = env("lead_time", "A", [assertion("po_line.pl:po_line:po-1.eta", { p50: "2026-12-20", unit: "date" }, "r1")], [ref("r1", "ETA")]);
     const b = env("expediter", "B", [assertion("po_line.pl:po_line:po-1.eta", { unit: "date", p50: "2026-12-20" }, "r2")], [ref("r2", "ETA")]);
     expect(detectConflicts([a, b])).toEqual([]);
+  });
+
+  it("orders two sides from the same specialist run independently of input order", () => {
+    const a = env("lead_time", "A", [assertion(KEY, "x", "r1")], [ref("r1", "x")]);
+    const b = env("lead_time", "A", [assertion(KEY, "y", "r1")], [ref("r1", "y")]);
+    expect(detectConflicts([b, a])).toEqual(detectConflicts([a, b]));
+  });
+
+  it("raises nothing for a single assertion or no results", () => {
+    expect(detectConflicts([])).toEqual([]);
+    expect(detectConflicts([env("lead_time", "A", [assertion(KEY, 1, "r1")], [ref("r1", "x")])])).toEqual([]);
   });
 });
