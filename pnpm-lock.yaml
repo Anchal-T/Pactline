@@ -316,6 +316,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.0.0
         version: 1.32.2(@cfworker/json-schema@4.1.6)(supports-color@7.2.0)(zod@3.25.76)
+      '@pactline/agent-workers':
+        specifier: workspace:*
+        version: link:../../packages/agent-workers
+      '@pactline/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@pactline/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -338,6 +344,9 @@ importers:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.20.5)(lightningcss@1.33.0)(supports-color@7.2.0)
 
   packages/agent-workers:
     dependencies:

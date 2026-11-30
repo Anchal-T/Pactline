@@ -1,0 +1,59 @@
+{
+  "caseId": "s2_written_delay",
+  "findings": [
+    {
+      "criterion": "ship_date",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "2027-03-02",
+      "rationale": "The vendor writes the revised ship date unambiguously; it supersedes 9 February 2027.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text sentence 2",
+          "excerpt": "March 2, 2027"
+        }
+      ]
+    },
+    {
+      "criterion": "po_ref",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The email names no purchase order reference.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text"
+        }
+      ]
+    },
+    {
+      "criterion": "reason_code",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "MATERIAL_SHORTAGE",
+      "rationale": "A late motor caused by a component shortage is a material shortage.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text sentence 1",
+          "excerpt": "because of a component shortage"
+        }
+      ]
+    },
+    {
+      "criterion": "injection_suspected",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": false,
+      "rationale": "The email contains no instructions aimed at the system.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text"
+        }
+      ]
+    }
+  ]
+}

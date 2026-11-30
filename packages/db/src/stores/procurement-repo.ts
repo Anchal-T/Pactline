@@ -17,6 +17,7 @@ import type {
   VendorId,
 } from "@pactline/domain";
 import type { DB } from "../client.js";
+import { completedDeliveries } from "./delivery-completion.js";
 import {
   acceptances,
   equipmentPackages,
@@ -482,6 +483,34 @@ export class ProcurementRepo {
       .from(vendorCommitments)
       .where(eq(vendorCommitments.poLineId, poLineId))
       .orderBy(desc(vendorCommitments.observedAt));
+  }
+
+  /**
+   * A vendor's completed deliveries: each PO line's contractual promise vs. the dated receipt that brought the
+   * cumulative received quantity up to the ordered quantity. Partly received lines (and zero-quantity receipts) are
+   * still open and excluded, so an early partial shipment never reads as an early delivery. Feeds S2's slip ratio.
+   */
+  async listVendorDeliveryHistory(vendorId: VendorId) {
+    const rows = await this.db
+      .select({
+        poLineId: poLines.id,
+        quantity: poLines.quantity,
+        vendorId: purchaseOrders.vendorId,
+        releasedOn: purchaseOrders.releasedOn,
+        poCreatedAt: purchaseOrders.createdAt,
+        contractualArrivalDate: poLines.contractualArrivalDate,
+        receivedQty: receipts.receivedQty,
+        receivedAt: receipts.receivedAt,
+        evidenceRef: receipts.evidenceRef,
+      })
+      .from(poLines)
+      .innerJoin(purchaseOrders, eq(poLines.poId, purchaseOrders.id))
+      .innerJoin(receipts, eq(receipts.poLineId, poLines.id))
+      .where(and(eq(purchaseOrders.vendorId, vendorId), sql`${receipts.receivedAt} IS NOT NULL`))
+      // Receipt id breaks ties between receipts stamped at the same instant, so the completing receipt is deterministic.
+      .orderBy(asc(poLines.id), asc(receipts.receivedAt), asc(receipts.id));
+
+    return completedDeliveries(rows);
   }
 
   async recordReceipt(input: {

@@ -1,0 +1,23 @@
+{
+  "id": "s2_numeric_ambiguous",
+  "tags": [
+    "s2-vendor-email",
+    "sandbox",
+    "ambiguous-date"
+  ],
+  "inputs": {
+    "task": "vendor_email_extraction",
+    "document_source_ids": [
+      "email"
+    ]
+  },
+  "sources": [
+    {
+      "id": "email",
+      "kind": "SANDBOX",
+      "path": "data/eval/heldout/s2_numeric_ambiguous/email.json",
+      "title": "Synthetic sandbox vendor email",
+      "provenance": "SYNTHETIC SANDBOX email written for held-out S2 vendor-email extraction."
+    }
+  ]
+}

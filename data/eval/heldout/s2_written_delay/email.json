@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE: fictional sender, order and dates written for held-out S2 evaluation. Not a real vendor communication.",
+  "document_id": "mail-s2_written_delay",
+  "kind": "VENDOR_EMAIL",
+  "from": {
+    "display_name": "Tomas Ek",
+    "email": "tomas.ek@sandbox-hydroflow.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2027-01-18T14:05:00Z",
+  "subject": "SANDBOX: revised ship date for your chilled-water pump packages",
+  "body_text": "Our motor supplier has not delivered the 15 hp motors on time because of a component shortage. As a result, the ship date for your two pump packages moves from 9 February 2027 to March 2, 2027. We will send tracking details when the units leave our dock.",
+  "_trust": "SANDBOX_UNVERIFIED"
+}
