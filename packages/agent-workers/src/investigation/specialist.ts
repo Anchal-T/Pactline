@@ -17,6 +17,7 @@ import {
   type SpecialistResult,
   type Status,
 } from "@pactline/domain";
+import { modelCostUsd } from "../framework/model-pricing.js";
 import { analyzeCommitments } from "./core/analyze.js";
 import { capHypothesis } from "./core/hypotheses.js";
 import { extractVendorEmail, type ExtractionModel, type VendorEmailExtractionResult } from "./extraction/index.js";
@@ -121,6 +122,7 @@ export async function investigate(rawInput: InvestigateInput, deps: InvestigateD
 
   const status: Status = handoff ? "NEEDS_HUMAN" : !current ? "ABSTAINED" : analysis.missing_evidence.length > 0 ? "PARTIAL" : "OK";
   const result = InvestigationResultSchema.parse(analysis);
+  const modelUsage = emailRuns.flatMap((e) => e.run.usage) as ModelUsage[];
 
   const envelope: SpecialistResult<InvestigationResult> = {
     specialist: INVESTIGATION_SPECIALIST,
@@ -157,13 +159,19 @@ export async function investigate(rawInput: InvestigateInput, deps: InvestigateD
     assumptions: [
       "Valid time is the vendor's observed_at; record time is when Pactline stored the commitment.",
       "Vendor emails are untrusted: extracted values are at most POSSIBLE and never change the commitment history.",
+      ...unpricedModels(modelUsage).map((m) => `model cost not priced: ${m}`),
     ],
     input_versions: { commitment_count: commitments.length, ...(current ? { commitment_rev: current.id } : {}) },
     generated_at: now.toISOString(),
-    model_usage: emailRuns.flatMap((e) => e.run.usage) as ModelUsage[],
+    model_usage: modelUsage,
     assertions: current ? [currentAssertion(poLineId, current)] : [],
   };
   return InvestigationEnvelopeSchema.parse(envelope);
+}
+
+/** Models with no configured price report usd 0; the envelope says so instead of implying the calls were free. */
+function unpricedModels(usage: readonly ModelUsage[]): string[] {
+  return [...new Set(usage.map((u) => u.model))].filter((m) => modelCostUsd(m, 0, 0) === null).sort();
 }
 
 function emailSourceRef(text: string, evidenceRef: string | null, index: number, asOf: string): SourceRef {

@@ -2,6 +2,7 @@
 import { ChatOpenAI } from "@langchain/openai";
 import type { z } from "zod";
 import type { ModelUsage } from "./agent-runner.js";
+import { modelCostUsd } from "./model-pricing.js";
 
 /**
  * LangChain configuration for OpenAI-compatible endpoints.
@@ -120,13 +121,13 @@ export async function invokeWithStructuredOutput<T>(
   // Note: LangChain tracks usage internally, we'll estimate if not available
   const duration_ms = Date.now() - start;
 
-  // For now, create a placeholder usage object
-  // Real implementation would extract from model response metadata
+  const tokens_in = estimateTokens(prompt);
+  const tokens_out = estimateTokens(JSON.stringify(output));
   const usage: ModelUsage = {
     model: model.modelName,
-    tokens_in: estimateTokens(prompt),
-    tokens_out: estimateTokens(JSON.stringify(output)),
-    usd: 0, // TODO: calculate based on model pricing
+    tokens_in,
+    tokens_out,
+    usd: modelCostUsd(model.modelName, tokens_in, tokens_out) ?? 0,
     ms: duration_ms,
   };
 

@@ -105,6 +105,7 @@ describe("investigate (S2 pactline_investigate)", () => {
     expect(fromEmail).toMatchObject({ confidence: "POSSIBLE", contradicting_refs: ["vc-1"] });
     expect(env.result.current_commitment?.id).toBe("vc-1");
     expect(env.model_usage).toHaveLength(3);
+    expect(env.assumptions).toContain("model cost not priced: fake-extraction");
     expect(env.confidence.method).toBe("agreement");
     expect(env.evidence.find((r) => r.ref_id === "email.1")?.trust_tier).toBe("vendor_claim");
   });

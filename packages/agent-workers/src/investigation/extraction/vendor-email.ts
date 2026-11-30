@@ -2,6 +2,7 @@ import { isAIMessage } from "@langchain/core/messages";
 import type { ChatOpenAI } from "@langchain/openai";
 import type { ModelUsage } from "../../framework/agent-runner.js";
 import { createChatModel, loadModelConfig, quarantinePrompt } from "../../framework/langchain-adapter.js";
+import { modelCostUsd } from "../../framework/model-pricing.js";
 import { REASON_CODES, VendorEmailExtractionSchema, type VendorEmailExtraction } from "../types.js";
 import { detectInjection, type InjectionSignal } from "./injection-detector.js";
 import { dateAppearsIn } from "./written-dates.js";
@@ -117,13 +118,15 @@ export function chatExtractionModel(chat: ChatOpenAI = createChatModel(loadModel
       const start = Date.now();
       const { raw, parsed } = await structured.invoke(prompt);
       const tokens = isAIMessage(raw) ? raw.usage_metadata : undefined;
+      const tokens_in = tokens?.input_tokens ?? 0;
+      const tokens_out = tokens?.output_tokens ?? 0;
       return {
         output: parsed ?? null,
         usage: {
           model: chat.modelName,
-          tokens_in: tokens?.input_tokens ?? 0,
-          tokens_out: tokens?.output_tokens ?? 0,
-          usd: 0,
+          tokens_in,
+          tokens_out,
+          usd: modelCostUsd(chat.modelName, tokens_in, tokens_out) ?? 0,
           ms: Date.now() - start,
         },
       };

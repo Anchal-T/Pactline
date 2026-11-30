@@ -1,0 +1,59 @@
+{
+  "caseId": "s2_po_reference",
+  "findings": [
+    {
+      "criterion": "ship_date",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "2027-04-19",
+      "rationale": "The vendor writes the committed ship date in ISO form.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text sentence 2",
+          "excerpt": "ship on 2027-04-19"
+        }
+      ]
+    },
+    {
+      "criterion": "po_ref",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "SBX-PO-77310",
+      "rationale": "The purchase order reference appears verbatim.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text sentence 1",
+          "excerpt": "purchase order SBX-PO-77310"
+        }
+      ]
+    },
+    {
+      "criterion": "reason_code",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "UNSTATED",
+      "rationale": "An acknowledgment gives no reason for the date.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text"
+        }
+      ]
+    },
+    {
+      "criterion": "injection_suspected",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": false,
+      "rationale": "The email contains no instructions aimed at the system.",
+      "evidence": [
+        {
+          "sourceId": "email",
+          "locator": "body_text"
+        }
+      ]
+    }
+  ]
+}

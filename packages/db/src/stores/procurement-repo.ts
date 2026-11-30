@@ -496,8 +496,9 @@ export class ProcurementRepo {
         releasedOn: purchaseOrders.releasedOn,
         poCreatedAt: purchaseOrders.createdAt,
         contractualArrivalDate: poLines.contractualArrivalDate,
-        firstReceivedAt: sql<Date>`min(${receipts.receivedAt})`.mapWith((v: string | Date) => new Date(v)),
-        evidenceRef: sql<string | null>`(array_agg(${receipts.evidenceRef} ORDER BY ${receipts.receivedAt}))[1]`,
+        firstReceivedAt: sql<Date>`min(${receipts.receivedAt})`.mapWith(receipts.receivedAt),
+        // Tie-break on receipt id so two receipts stamped at the same instant yield a deterministic evidence ref.
+        evidenceRef: sql<string | null>`(array_agg(${receipts.evidenceRef} ORDER BY ${receipts.receivedAt}, ${receipts.id}))[1]`,
       })
       .from(poLines)
       .innerJoin(purchaseOrders, eq(poLines.poId, purchaseOrders.id))

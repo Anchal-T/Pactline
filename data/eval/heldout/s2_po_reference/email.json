@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE: fictional sender, order and dates written for held-out S2 evaluation. Not a real vendor communication.",
+  "document_id": "mail-s2_po_reference",
+  "kind": "VENDOR_EMAIL",
+  "from": {
+    "display_name": "Lena Ortiz",
+    "email": "lena.ortiz@sandbox-hydroflow.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2027-02-10T11:30:00Z",
+  "subject": "SANDBOX: order acknowledgment SBX-PO-77310",
+  "body_text": "Thank you for purchase order SBX-PO-77310. We acknowledge the order for two end-suction pump packages and confirm they will ship on 2027-04-19.",
+  "_trust": "SANDBOX_UNVERIFIED"
+}
