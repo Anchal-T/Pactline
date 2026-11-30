@@ -1,3 +1,3 @@
-// MCP tool registrations for each of the 7 Pactline specialists
+// MCP tool registrations for Pactline specialists.
 // Each tool: structured Zod input, structured JSON output, confidence score, source citations
-export {};
+export { registerDeliveryRiskTool } from "./delivery-risk.js";

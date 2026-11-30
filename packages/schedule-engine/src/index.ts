@@ -3,6 +3,9 @@ export { ScheduleError } from "./errors.js";
 export { WEEKDAYS, WorkCalendar, type CalendarSpec, type Weekday } from "./calendar.js";
 export {
   computeSchedule,
+  solve,
+  type Solved,
+  type Timing,
   type Dependency,
   type ForecastFinish,
   type ScheduleActivity,

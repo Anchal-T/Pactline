@@ -13,3 +13,4 @@ export * from "./operator/index.js";
 export * from "./investigation/index.js";
 export * from "./compliance/index.js";
 export * from "./sourcing/index.js";
+export * from "./delivery-risk/index.js";
