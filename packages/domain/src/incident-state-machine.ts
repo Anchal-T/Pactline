@@ -250,16 +250,18 @@ export class IncidentStateMachine {
    * Returns a transition result for audit logging
    *
    * Note: This is a pure function - actual DB update must be done by caller
-   * with optimistic locking (WHERE version = expectedVersion)
+   * with optimistic locking (WHERE version = expectedVersion).
+   * `now` stamps the audit entry; pass the runtime Clock's time so VirtualClock runs stay deterministic.
    */
   static transition(
     state: IncidentState,
-    request: TransitionRequest
+    request: TransitionRequest,
+    now: Date = new Date()
   ): TransitionResult {
     const audit = {
       actor: request.actor,
       reason: request.reason,
-      timestamp: new Date(),
+      timestamp: now,
       metadata: request.metadata,
     };
 
@@ -282,6 +284,27 @@ export class IncidentStateMachine {
       new_version: state.version + 1,
       audit,
     };
+  }
+
+  /**
+   * Re-validate a decided status change against `state` as it stands at commit time. Stores call it inside the
+   * commit transaction with approval flags re-derived at the commit's `now`, so an approval that expired or was
+   * invalidated after the claim cannot carry the transition. Null when the status is unchanged.
+   */
+  static recheckTransition(
+    state: IncidentState,
+    next: Pick<IncidentState, "status" | "owner" | "next_action" | "blocker" | "next_review_at">
+  ): string | null {
+    if (next.status === state.status) return null;
+    return this.validateTransition(state, {
+      to: next.status,
+      actor: "commit-recheck",
+      reason: "Re-validated at commit",
+      owner: next.owner ?? undefined,
+      next_action: next.next_action ?? undefined,
+      blocker: next.blocker ?? undefined,
+      next_review_at: next.next_review_at ?? undefined,
+    });
   }
 
   /**

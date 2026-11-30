@@ -1,24 +1,12 @@
-// IncidentRuntime — Phase 2D (ingestEvent)
+// IncidentRuntime — ingestEvent (Phase 2D) and the durable scheduler ticks (ANC-59)
 // Four stateless ticks driven by injected Clock per AGENTS.md §4
 
-import { EventNormalizer, type NormalizedEvent } from "@pactline/domain";
+import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
+import type { ActionProposal } from "@pactline/execution-gateway";
+import type { Clock } from "./clock.js";
+import { pinsMatch, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord } from "./ports.js";
 
-/**
- * Clock interface for time control
- * Real implementation in production, VirtualClock in tests
- */
-export interface Clock {
-  now(): Date;
-}
-
-/**
- * Real-time clock implementation
- */
-export class RealClock implements Clock {
-  now(): Date {
-    return new Date();
-  }
-}
+export { type Clock, RealClock, VirtualClock } from "./clock.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
 
@@ -70,6 +58,43 @@ export interface IngestionResult {
   error?: string;
 }
 
+export interface SchedulerPolicy {
+  leaseMs: number;
+  batchSize: number;
+  /** Follow-ups sent in one status before the incident escalates. */
+  maxFollowUps: number;
+  /** Consecutive reviews without a valid decision before the incident escalates. */
+  maxReviewFailures: number;
+  maxTaskAttempts: number;
+  retryDelayMs: number;
+  escalationOwner: string;
+  escalationReviewMs: number;
+}
+
+export const DEFAULT_SCHEDULER_POLICY: SchedulerPolicy = {
+  leaseMs: 60_000,
+  batchSize: 10,
+  maxFollowUps: 3,
+  maxReviewFailures: 3,
+  maxTaskAttempts: 3,
+  retryDelayMs: 5 * 60_000,
+  escalationOwner: "PROCUREMENT_MANAGER",
+  escalationReviewMs: 4 * 3_600_000,
+};
+
+export interface SchedulerDeps {
+  /** Lease owner recorded on every claim. Unique per process. */
+  workerId: string;
+  incidents: IncidentQueue;
+  tasks: TaskQueue;
+  outbox: Outbox;
+  receipts: ReceiptReader;
+  audit: AuditSink;
+  decide: Decider;
+  runTask: SpecialistRunner;
+  policy?: Partial<SchedulerPolicy>;
+}
+
 /**
  * Incident Runtime
  *
@@ -80,10 +105,15 @@ export interface IngestionResult {
  * - tickOutbox: flush pending action_receipts via ExecutionGateway
  */
 export class IncidentRuntime {
+  private readonly policy: SchedulerPolicy;
+
   constructor(
     private readonly clock: Clock,
-    private readonly eventStore: EventStore
-  ) {}
+    private readonly eventStore: EventStore,
+    private readonly scheduler: SchedulerDeps | null = null,
+  ) {
+    this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
+  }
 
   /**
    * Ingest a normalized event
@@ -124,29 +154,248 @@ export class IncidentRuntime {
   }
 
   /**
-   * Tick open incidents (Phase 3D)
-   * Dispatches operator decisions for incidents that need attention
+   * Review every due incident (next_review_at <= now) this worker can lease. The decider runs outside any
+   * transaction; its decision is checked against the state machine and invariant 8, then committed only if the
+   * lease is still held and the row unchanged. The commit records the decided actions with the incident update;
+   * they reach the gateway through the drain, which first picks up any a crashed worker committed but never queued.
    */
-  async tickIncidents(): Promise<void> {
-    // TODO: Implement in Phase 3D
-    throw new Error("Not implemented - Phase 3D");
+  async tickIncidents(): Promise<number> {
+    const s = this.requireScheduler();
+    await this.drainActions(s);
+    const reviewed = await this.oneAtATime(() => s.incidents.claimDue(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.review(s, lease));
+    await this.drainActions(s);
+    return reviewed;
   }
 
   /**
-   * Tick specialist tasks (Phase 3A)
-   * Collects completed specialist task results with FOR UPDATE SKIP LOCKED
+   * Run claimed specialist tasks. A result answered against drifted revisions, or committed after the lease was
+   * lost, is kept for audit only.
    */
-  async tickTasks(): Promise<void> {
-    // TODO: Implement in Phase 3A
-    throw new Error("Not implemented - Phase 3A");
+  async tickTasks(): Promise<number> {
+    const s = this.requireScheduler();
+    return this.oneAtATime(() => s.tasks.claim(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.runTask(s, lease));
   }
 
-  /**
-   * Tick outbox (Phase 2E)
-   * Flushes pending action_receipts via ExecutionGateway
-   */
+  /** Dispatch queued actions. The gateway leases each receipt and reconciles a stranded one before any retry. */
   async tickOutbox(): Promise<void> {
-    // TODO: Implement in Phase 2E
-    throw new Error("Not implemented - Phase 2E");
+    await this.requireScheduler().outbox.tickOutbox(this.policy.batchSize);
+  }
+
+  /**
+   * A human's explicit acknowledgement of refused handoffs (keyed by action_id) and UNCERTAIN or FAILED receipts
+   * (keyed by receipt_id:status, so a receipt that worsens is a new issue), so later reviews stop escalating on them. Throws, recording nothing, unless every key
+   * is a current issue of the incident.
+   */
+  async acknowledgeIssues(incidentId: IncidentId, issueKeys: readonly string[], actor: string): Promise<void> {
+    const s = this.requireScheduler();
+    const keys = [...new Set(issueKeys)];
+    if (keys.length === 0) throw new Error("No issues to acknowledge");
+    if (!actor.trim()) throw new Error("Acknowledgement requires an actor");
+    const known = new Set((await this.issues(s, incidentId)).map((i) => i.key));
+    const unknown = keys.filter((k) => !known.has(k));
+    if (unknown.length > 0) throw new Error(`Not issues of ${incidentId}: ${unknown.join(", ")}`);
+    await s.incidents.acknowledgeIssues(incidentId, keys, actor, this.clock.now());
+    await this.audit(s, "ISSUE_ACKNOWLEDGED", incidentId, `${actor} acknowledged ${keys.join(", ")}`);
+  }
+
+  /**
+   * Claim and run up to batchSize items, each leased only when its turn comes so no lease runs out in a queue.
+   * A lost lease means this worker has fallen behind; it stops claiming and leaves the rest to other workers.
+   */
+  private async oneAtATime<T>(claim: () => Promise<Lease<T>[]>, run: (lease: Lease<T>) => Promise<boolean>): Promise<number> {
+    let claimed = 0;
+    while (claimed < this.policy.batchSize) {
+      const [lease] = await claim();
+      if (!lease) break;
+      claimed++;
+      if (!(await run(lease))) break;
+    }
+    return claimed;
+  }
+
+  private requireScheduler(): SchedulerDeps {
+    if (!this.scheduler) throw new Error("IncidentRuntime was built without scheduler dependencies");
+    return this.scheduler;
+  }
+
+  /** False when the lease was lost before the commit. */
+  private async review(s: SchedulerDeps, lease: Lease<IncidentRecord>): Promise<boolean> {
+    const incident = lease.row;
+    const now = this.clock.now();
+    let plan: Plan;
+    const acknowledged = new Set(await s.incidents.acknowledgedIssues(incident.id));
+    const unresolved = (await this.issues(s, incident.id)).filter((i) => !acknowledged.has(i.key)).map((i) => i.detail);
+    if (unresolved.length > 0 && !HELD.includes(incident.status)) {
+      plan = this.escalate(incident, now, unresolved[0]!);
+    } else {
+      try {
+        plan = this.plan(incident, lease.version, await s.decide(structuredClone(incident), now), now);
+      } catch (err) {
+        plan = this.failure(incident, now, `Decider failed: ${errorMessage(err)}`);
+      }
+      plan = await this.preauthorize(s, incident, plan, now);
+    }
+
+    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    if (outcome === "APPROVAL_INVALID") {
+      plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
+      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    }
+    if (outcome !== "COMMITTED") {
+      await this.audit(s, "STALE_COMMIT", incident.id, `Lease ${lease.token} lost before commit; decision discarded`);
+      return false;
+    }
+    for (const [kind, detail] of plan.notes) await this.audit(s, kind, incident.id, detail);
+    return true;
+  }
+
+  /** Everything about the incident's actions that needs a human, acknowledged or not. */
+  private async issues(s: SchedulerDeps, incidentId: IncidentId): Promise<Array<{ key: string; detail: string }>> {
+    return [
+      ...(await s.receipts.unresolved(incidentId)).map((r) => ({ key: `${r.receipt_id}:${r.status}`, detail: `Action ${r.action_type} is ${r.status}: ${r.error ?? "no detail"}` })),
+      ...(await s.incidents.refusedActions(incidentId)).map((r) => ({ key: r.action_id, detail: `Action ${r.action_type} refused at handoff: ${r.error}` })),
+    ];
+  }
+
+  /**
+   * Hand committed actions to the gateway until none are pending. Safe to repeat and to run from several workers:
+   * action_ids are deterministic, so a second enqueue of the same action returns the existing receipt.
+   */
+  private async drainActions(s: SchedulerDeps): Promise<void> {
+    for (;;) {
+      const pending = await s.incidents.pendingActions(this.policy.batchSize);
+      for (const action of pending) {
+        const queued = await s.outbox.enqueue(action);
+        const handoff = { receipt_id: queued.receipt_id ?? null, error: queued.authorized ? null : (queued.error ?? "Rejected") };
+        const first = await s.incidents.markHandedOff(action.action_id, this.clock.now(), handoff);
+        if (first && handoff.error) await this.audit(s, "ACTION_REJECTED", action.incident_id ?? action.action_id, `${action.action_id}: ${handoff.error}`);
+      }
+      if (pending.length < this.policy.batchSize) return;
+    }
+  }
+
+  private plan(incident: IncidentRecord, version: number, decision: Decision, now: Date): Plan {
+    const next = ((): Plan | string => {
+      switch (decision.kind) {
+        case "HOLD":
+          return keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action });
+        case "FOLLOW_UP": {
+          if (incident.follow_ups >= this.policy.maxFollowUps) {
+            return this.escalate(incident, now, `Supplier silent after ${incident.follow_ups} follow-ups`);
+          }
+          const n = incident.follow_ups + 1;
+          return {
+            next: { ...incident, failures: 0, follow_ups: n, next_review_at: decision.next_review_at, next_action: incident.next_action ?? "Await supplier response" },
+            actions: [this.toProposal(incident, `v${version + 1}:follow-up:${n}`, decision.action)],
+            notes: [],
+          };
+        }
+        case "TRANSITION": {
+          const { request } = decision;
+          const result = IncidentStateMachine.transition({ ...incident, version }, request, now);
+          if (!result.success) return result.error ?? "Transition rejected";
+          return {
+            next: {
+              ...incident,
+              status: request.to,
+              owner: request.owner ?? incident.owner,
+              next_action: request.next_action ?? null,
+              blocker: request.blocker ?? null,
+              next_review_at: request.next_review_at ?? null,
+              follow_ups: 0,
+              failures: 0,
+            },
+            actions: (decision.actions ?? []).map((a, i) => this.toProposal(incident, `v${version + 1}:${i}`, a)),
+            notes: [],
+          };
+        }
+      }
+    })();
+    if (typeof next === "string") return this.failure(incident, now, `Rejected decision: ${next}`);
+    const reviewAt = next.next.next_review_at;
+    if (next.next.status !== "CLOSED" && reviewAt && reviewAt.getTime() <= now.getTime()) {
+      return this.failure(incident, now, "Rejected decision: next review must be after the current review");
+    }
+    const violation = IncidentStateMachine.validateInvariant8(next.next);
+    return violation ? this.failure(incident, now, `Rejected decision: ${violation}`) : next;
+  }
+
+  /** Advisory gateway check before commit, so a denied action escalates now instead of being dropped later. */
+  private async preauthorize(s: SchedulerDeps, incident: IncidentRecord, plan: Plan, now: Date): Promise<Plan> {
+    for (const action of plan.actions) {
+      const auth = await s.outbox.authorize(action);
+      if (!auth.authorized) return this.escalate(incident, now, `Action ${action.action_type} denied: ${auth.escalation_reason ?? auth.error}`);
+    }
+    return plan;
+  }
+
+  /** A review that produced nothing usable. Retried after a delay, escalated once the budget is spent. */
+  private failure(incident: IncidentRecord, now: Date, reason: string): Plan {
+    const failures = incident.failures + 1;
+    if (failures >= this.policy.maxReviewFailures) return this.escalate(incident, now, `${failures} failed reviews; last: ${reason}`);
+    return { ...keep({ ...incident, failures, next_review_at: this.after(now, this.policy.retryDelayMs) }), notes: [["DECISION_REJECTED", reason]] };
+  }
+
+  /** Hand the incident to a human: ESCALATED where the state machine allows it, else BLOCKED, else annotate in place. */
+  private escalate(incident: IncidentRecord, now: Date, blocker: string): Plan {
+    const status: IncidentStatus = (["ESCALATED", "BLOCKED"] as const).find((to) => IncidentStateMachine.isValidTransition(incident.status, to)) ?? incident.status;
+    return {
+      next: { ...incident, status, owner: this.policy.escalationOwner, blocker, next_review_at: this.after(now, this.policy.escalationReviewMs), follow_ups: 0, failures: 0 },
+      actions: [],
+      notes: [["ESCALATED", blocker]],
+    };
+  }
+
+  private toProposal(incident: IncidentRecord, suffix: string, action: ProposedAction): ActionProposal {
+    return { ...action, action_id: `${incident.id}:${suffix}`, incident_id: incident.id };
+  }
+
+  /** False when the lease was lost before the completion. */
+  private async runTask(s: SchedulerDeps, lease: Lease<TaskRecord>): Promise<boolean> {
+    const task = lease.row;
+    const retryOrFail = (error: string): TaskOutcome =>
+      task.attempts >= this.policy.maxTaskAttempts
+        ? { kind: "FAILED", error: `${task.attempts} attempts; last: ${error}` }
+        : { kind: "RETRY", error, retry_at: this.after(this.clock.now(), this.policy.retryDelayMs) };
+
+    let outcome: TaskOutcome;
+    if (task.attempts > this.policy.maxTaskAttempts) {
+      outcome = { kind: "FAILED", error: `Retry budget spent after ${task.attempts - 1} attempts` };
+    } else {
+      try {
+        const result = await s.runTask(structuredClone(task));
+        if (result.status === "ERROR") outcome = retryOrFail("Specialist returned ERROR");
+        else if (!pinsMatch(result.input_versions, task.pin)) outcome = { kind: "STALE", result, reason: "Specialist read other revisions than the task pin" };
+        else outcome = { kind: "RESULT", result };
+      } catch (err) {
+        outcome = retryOrFail(errorMessage(err));
+      }
+    }
+
+    const status = await s.tasks.complete(lease, this.clock.now(), outcome);
+    if (status === "LEASE_LOST") await this.audit(s, "STALE_COMMIT", task.id, `Lease ${lease.token} lost; ${outcome.kind} discarded`);
+    else if (status === "STALE") await this.audit(s, "STALE_TASK_RESULT", task.id, "Result kept for audit; input revisions drifted");
+    return status !== "LEASE_LOST";
+  }
+
+  private audit(s: SchedulerDeps, kind: AuditKind, subjectId: string, detail: string): Promise<void> {
+    return s.audit.record({ at: this.clock.now(), worker: s.workerId, kind, subject_id: subjectId, detail });
+  }
+
+  private after(now: Date, ms: number): Date {
+    return new Date(now.getTime() + ms);
   }
 }
+
+/** Statuses already waiting on a human; an unresolved receipt does not re-escalate them. */
+const HELD: readonly IncidentStatus[] = ["ESCALATED", "BLOCKED"];
+
+interface Plan {
+  next: IncidentRecord;
+  actions: ActionProposal[];
+  notes: Array<[AuditKind, string]>;
+}
+
+const keep = (next: IncidentRecord): Plan => ({ next, actions: [], notes: [] });
+
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
