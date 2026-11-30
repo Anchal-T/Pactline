@@ -1,0 +1,26 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE — fictional sender and order; not a real commitment.",
+  "document_id": "mail-ack-pol-pump-001",
+  "kind": "VENDOR_ACKNOWLEDGMENT",
+  "project_id": "proj-hvac-demo-001",
+  "po_line_id": "pol-pump-001",
+  "from": {
+    "display_name": "Nila Rao",
+    "email": "nila.rao@sandbox-pumpworks.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2026-12-10T16:00:00Z",
+  "subject": "SANDBOX PO-4500-1123 acknowledgment",
+  "body_text": "We acknowledge the sandbox order for two chilled-water pump packages. Our current committed arrival date is 28 December 2026. This is a synthetic fixture for workflow evaluation and is not a real supplier promise.",
+  "claims": [
+    {
+      "claim": "promised_arrival_date",
+      "value": "2026-12-28",
+      "evidence_locator": "body_text:sentence-2",
+      "trust": "UNVERIFIED_VENDOR_TEXT"
+    }
+  ],
+  "source_event_id": "msg-sbx-ack-001",
+  "source_version": 1,
+  "_trust": "SANDBOX_UNVERIFIED"
+}

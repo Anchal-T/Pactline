@@ -289,6 +289,22 @@ export class IncidentRepo {
     };
   }
 
+  async scheduleReview(incidentId: IncidentId, nextReviewAt: Date, actor: string, reason: string) {
+    const now = this.clock();
+    if (!(nextReviewAt > now)) throw new Error("The next incident review must be in the future");
+    return this.db.transaction(async (tx) => {
+      const [updated] = await tx.update(incidents)
+        .set({ nextReviewAt, updatedAt: now, version: sql`${incidents.version} + 1` })
+        .where(and(eq(incidents.id, incidentId), ne(incidents.status, "CLOSED")))
+        .returning({ id: incidents.id });
+      if (!updated) throw new Error(`Cannot schedule a review for missing or closed incident ${incidentId}`);
+      await tx.insert(incidentAuditEvents).values({
+        incidentId, eventType: "REVIEW_SCHEDULED", actor, reason, occurredAt: now,
+        metadata: { next_review_at: nextReviewAt.toISOString() },
+      });
+    });
+  }
+
   /**
    * Optimistically transitions an incident via IncidentStateMachine and records an audit event.
    */

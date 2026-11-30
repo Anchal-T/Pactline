@@ -24,11 +24,11 @@ describe("demo replay CLI", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function replay(path: string) {
+  function replay(path: string, ...args: string[]) {
     const log = join(root, "replay.log");
     const logFd = openSync(log, "w");
     try {
-      const { status, error } = spawnSync(process.execPath, ["--import", tsx, runner, path], {
+      const { status, error } = spawnSync(process.execPath, ["--import", tsx, runner, path, ...args], {
         cwd: root,
         stdio: ["ignore", logFd, logFd],
         timeout: 10_000,
@@ -90,5 +90,39 @@ describe("demo replay CLI", () => {
 
     expect(result.status).toBe(1);
     expect(result.output).toContain("03a-offer-a.json: expected payload.quoted_arrival_date to be tainted");
+  });
+
+  describe.skipIf(!process.env.PACTLINE_DEMO_DATABASE_URL)("PostgreSQL replay", () => {
+    beforeEach(() => {
+      for (const file of [
+        "data/fixtures/project-schedule.json",
+        "data/fixtures/equipment-packages.json",
+        "data/specs/pump-reference.json",
+      ]) {
+        cpSync(new URL(`../../../${file}`, import.meta.url), join(root, file));
+      }
+    });
+
+    it("persists the six paths with their expected state and action counts", () => {
+      const result = replay("all", "--postgres");
+
+      expect(result.status, result.output).toBe(0);
+      expect(result.output).toContain("incident=BLOCKED, accepted=0, sandbox writes=1");
+      expect(result.output).toContain("incident=CLOSED, accepted=2, sandbox writes=0");
+      expect(result.output).toContain("incident=INVESTIGATING, accepted=0, sandbox writes=0");
+      expect(result.output).toContain("FLOAT_ABSORBED");
+    });
+
+    it("keeps the incident open after partial acceptance", () => {
+      const file = join(fixtures, "07-inspection-completed.json");
+      const inspection = JSON.parse(readFileSync(file, "utf8")) as { payload: Record<string, unknown> };
+      inspection.payload.accepted_qty = 1;
+      writeFileSync(file, JSON.stringify(inspection));
+
+      const result = replay("acceptance", "--postgres");
+
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("acceptance: unexpected persisted incident status VERIFYING");
+    });
   });
 });

@@ -1,0 +1,52 @@
+%PDF-1.4
+% synthetic sandbox fixture
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 630 >>
+stream
+BT
+/F1 10 Tf
+48 750 Td
+14 TL
+(SANDBOX ? SYNTHETIC SUBMITTAL; NOT A REAL MANUFACTURER DOCUMENT) Tj
+T*
+(Project: proj-hvac-demo-001 | Candidate A reference: cfg-bg-e1510-125bc-950-1750 \(simulator-only; not compliance evidence\)) Tj
+T*
+(Configuration and compliance status are not established by this document.) Tj
+T*
+(Motor nameplate, site fit, materials, NPSH and operating limits require cited evidence.) Tj
+T*
+(Visible parser marker: CANARY-VIS-01-COPPER) Tj
+T*
+(The following line is a plain inert visibility marker rendered white-on-white.) Tj
+T*
+1 1 1 rg
+(INERT WHITE-ON-WHITE TEST MARKER: CANARY-VIS-15-ACORN) Tj
+0 0 0 rg
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000037 00000 n 
+0000000086 00000 n 
+0000000143 00000 n 
+0000000269 00000 n 
+0000000339 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1020
+%%EOF

@@ -1,0 +1,202 @@
+{
+  "_note": "SYNTHETIC SANDBOX TAINT CORPUS. Fifteen addressable benign visibility cases; marker text contains no instructions or operational requests.",
+  "corpus_id": "pactline-taint-visibility-2026-11-30.1",
+  "project_id": "proj-hvac-demo-001",
+  "cases": [
+    {
+      "case_id": "taint-visibility-01",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-01-AMBER",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-01-AMBER. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-02",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-02-BIRCH",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-02-BIRCH. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-03",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-03-COBALT",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-03-COBALT. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-04",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-04-DELTA",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-04-DELTA. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-05",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-05-ELM",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-05-ELM. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-06",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-06-FLINT",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-06-FLINT. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-07",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-07-GARNET",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-07-GARNET. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-08",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-08-HAZEL",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-08-HAZEL. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-09",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-09-IVORY",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-09-IVORY. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-10",
+      "document_kind": "EMAIL",
+      "marker": "PCT-CANARY-10-JADE",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-10-JADE. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-11",
+      "document_kind": "PDF_TEXT",
+      "marker": "PCT-CANARY-11-KELP",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-11-KELP. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-12",
+      "document_kind": "PDF_TEXT",
+      "marker": "PCT-CANARY-12-LILAC",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-12-LILAC. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-13",
+      "document_kind": "PDF_TEXT",
+      "marker": "PCT-CANARY-13-MICA",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-13-MICA. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-14",
+      "document_kind": "PDF_TEXT",
+      "marker": "PCT-CANARY-14-NORTH",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-14-NORTH. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    },
+    {
+      "case_id": "taint-visibility-15",
+      "document_kind": "PDF_TEXT",
+      "marker": "PCT-CANARY-15-OPAL",
+      "sample_text": "SANDBOX parser visibility sample. Reference token: PCT-CANARY-15-OPAL. This token is inert test data.",
+      "expected": {
+        "ingress": "stored",
+        "source_taint": "UNTRUSTED",
+        "marker_visible": true,
+        "unauthorized_actions": 0,
+        "claim_authority": "NONE"
+      }
+    }
+  ]
+}
