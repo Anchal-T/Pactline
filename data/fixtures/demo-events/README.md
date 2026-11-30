@@ -19,6 +19,16 @@ pnpm exec tsx scripts/run-demo.ts reopen
 | `float-absorbed` | Delays the anchor kit. Its buffer moves site prep by three workdays. Available float absorbs the slip. |
 | `untrusted-text` | Stores a supplier message with a harmless instruction canary. Normalization marks the message as tainted. |
 
-The [replay manifest](replay-manifest.json) lists the required files in order for each path. Files 01–11 are event envelopes with fixture expectations. The runner checks required files, the matching scenario seed, event envelopes, taint, and outcomes in the in-memory event store. Lifecycle transitions, approvals, and dispatch remain expectations for persistent runtime integration.
+The [replay manifest](replay-manifest.json) lists the required files in order for each path. Files 01–11 are event envelopes with fixture expectations. The default runner checks required files, the matching recovery seed, event envelopes, taint, and in-memory ingestion outcomes.
 
-Offer A passes the head check. Selected motor and site evidence remain open, so overall compliance is incomplete. Offer B fails the mandatory head check. Offer C lacks selected motor evidence. The expired quote is separate from the current A quote. The scripted human decisions in `recovery` leave execution blocked until independent technical evidence is verified. The [verified recovery seed](verified-recovery.json) gives `acceptance` and `reopen` their own sandbox starting state with an authorized, confirmed action and zero accepted units.
+For a database-backed run, set `PACTLINE_DEMO_DATABASE_URL` to an unpooled connection to a disposable PostgreSQL 18 database or isolated Neon branch, with permission to create schemas. Run from the repository root.
+
+```sh
+node --import tsx scripts/run-demo.ts all --postgres
+```
+
+Each path migrates and seeds its own temporary schema, advances the clock to each event's receipt timestamp, checks the persisted events and lifecycle outcomes, then removes the schema. The recovery path records one sandbox follow-up and stays blocked on evidence. Receipt keeps accepted quantity at zero, and verified inspection of both units closes the seeded acceptance path. The revised recovery forecast reopens a separately seeded incident. All dispatch uses the sandbox adapter. The offer and approval events remain simulated inputs recorded in the event store.
+
+Offer A passes the head check. Selected motor and site evidence remain open, so overall compliance is incomplete. Offer B fails the mandatory head check. Offer C lacks selected motor evidence. The expired quote is separate from the current A quote. The scripted human decisions in `recovery` leave execution blocked until independent technical evidence is verified. The [recovery seed](verified-recovery.json) initializes `acceptance` and `reopen` in `MITIGATED` with zero accepted units. Prior authorization and confirmed execution are synthetic starting assumptions for these two paths. Sandbox action counts cover activity during the replay.
+
+The [document manifest](../document-fixtures-manifest.json) lists the email samples, submittal, nameplates, quotes, and inert visibility and taint cases. The [Candidate A evidence review](../../specs/pump-verification.md) records which fields need a selected submittal or site data.

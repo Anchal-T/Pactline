@@ -1,0 +1,60 @@
+%PDF-1.4
+% synthetic sandbox fixture
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 817 >>
+stream
+BT
+/F1 10 Tf
+48 750 Td
+14 TL
+(SANDBOX ? SYNTHETIC COMMERCIAL QUOTE; NOT A BINDING OFFER) Tj
+T*
+(Offer ID: offer-demo-pump-a) Tj
+T*
+(Sandbox supplier ID: supplier-demo-recovery-a) Tj
+T*
+(Project: proj-hvac-demo-001 | Product config reference: cfg-bg-e1510-125bc-950-1750 | Quantity: 2) Tj
+T*
+(Indicative package amount: USD 8400 \(synthetic test value; taxes not specified\)) Tj
+T*
+(Quoted arrival date: 2026-12-28) Tj
+T*
+(Freight: Freight to site excluded) Tj
+T*
+(Services: Factory testing included; start-up excluded) Tj
+T*
+(Warranty: Warranty 12 months from dispatch) Tj
+T*
+(Fixture validity through: 2026-12-22T16:00:00Z) Tj
+T*
+(Exclusions and terms are synthetic comparison data. No purchase authorization is implied.) Tj
+T*
+(All technical identity and compliance claims require independent cited evidence.) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000037 00000 n 
+0000000086 00000 n 
+0000000143 00000 n 
+0000000269 00000 n 
+0000000339 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1207
+%%EOF
