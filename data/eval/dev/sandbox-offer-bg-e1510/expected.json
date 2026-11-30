@@ -1,0 +1,57 @@
+{
+  "caseId": "sandbox-offer-bg-e1510",
+  "findings": [
+    {
+      "criterion": "offered-configuration-identity",
+      "mandatory": true,
+      "verdict": "PASS",
+      "rationale": "The sandbox offer explicitly names cfg-bg-e1510-125bc-950-1750, and the manufacturer submittal identifies the corresponding e-1510 1.25BC model. This finding covers model identity. The sandbox offer leaves price and availability unasserted.",
+      "evidence": [
+        {
+          "sourceId": "sandbox-offer",
+          "locator": "offer.json, offered_configuration and _note"
+        },
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, model identification"
+        }
+      ]
+    },
+    {
+      "criterion": "head-at-duty",
+      "mandatory": true,
+      "verdict": "PASS",
+      "rationale": "For the exact 9.5-inch trim at 1,750 RPM, the manufacturer curve fixture reads 99.5 ft at 60 US gpm. It exceeds the sandbox derivative's 80 ft minimum by more than the ±2 ft digitization error.",
+      "evidence": [
+        {
+          "sourceId": "bg-e1510-curve",
+          "locator": "PDF p. 10, upper 1.25BC chart, 1,750 RPM, 9.5-inch trim at 60 US gpm, estimated read error ±2 ft"
+        },
+        {
+          "sourceId": "sandbox-project-reqset",
+          "locator": "project-requirements.json, duty_point.head_min_ft, explicitly marked synthetic derivative"
+        }
+      ]
+    },
+    {
+      "criterion": "motor-voltage",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "rationale": "The synthetic offer leaves motor_selection null, while the manufacturer submittal's job-specific motor fields are unfilled. No offered-motor compatibility evidence exists for the derivative's 208 V criterion.",
+      "evidence": [
+        {
+          "sourceId": "sandbox-offer",
+          "locator": "offer.json, motor_selection is null"
+        },
+        {
+          "sourceId": "bg-e1510-submittal",
+          "locator": "PDF p. 1, job-specific motor fields unfilled"
+        },
+        {
+          "sourceId": "sandbox-project-reqset",
+          "locator": "project-requirements.json, motor-voltage criterion"
+        }
+      ]
+    }
+  ]
+}

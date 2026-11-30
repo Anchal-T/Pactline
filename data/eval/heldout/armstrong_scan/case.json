@@ -1,0 +1,38 @@
+{
+  "id": "armstrong_scan",
+  "tags": [
+    "scanned-submittal",
+    "sandbox",
+    "glycol",
+    "60hz"
+  ],
+  "inputs": {
+    "document_path": "data/eval/heldout/armstrong_scan/scanned-submittal.pdf",
+    "document_source_ids": [
+      "sandbox_scan"
+    ],
+    "slot_requests": [
+      "tag",
+      "flow",
+      "head",
+      "motor_rating",
+      "electrical_supply",
+      "fluid",
+      "model",
+      "curve",
+      "impeller_trim",
+      "speed",
+      "NPSH_available"
+    ]
+  },
+  "sources": [
+    {
+      "id": "sandbox_scan",
+      "kind": "SANDBOX",
+      "path": "data/eval/heldout/armstrong_scan/scanned-submittal.pdf",
+      "title": "Synthetic sandbox scanned pump submittal",
+      "format": "one-page raster-only PDF",
+      "provenance": "Synthetic vendor submittal created for this evaluation."
+    }
+  ]
+}

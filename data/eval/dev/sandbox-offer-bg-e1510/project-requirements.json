@@ -1,0 +1,59 @@
+{
+  "_note": "SYNTHETIC SANDBOX requirements for evaluation. Values come from the NPS-derived technical reference in data/specs/pump-reference.json.",
+  "requirement_set_id": "sandbox-reqset-nps-chwp-001",
+  "revision": 1,
+  "source_basis": "data/specs/pump-reference.json#/requirements",
+  "duty_point": {
+    "flow_gpm": 60,
+    "head_min_ft": 80,
+    "fluid": "WATER",
+    "frequency_basis_hz": 60
+  },
+  "criteria": [
+    {
+      "id": "pump-type",
+      "mandatory": true,
+      "predicate": "END_SUCTION"
+    },
+    {
+      "id": "head-at-duty",
+      "mandatory": true,
+      "predicate": "head_at_60_us_gpm >= 80 ft"
+    },
+    {
+      "id": "pump-efficiency-at-duty",
+      "mandatory": true,
+      "predicate": "pump_efficiency_at_60_us_gpm >= 52 %"
+    },
+    {
+      "id": "motor-power",
+      "mandatory": true,
+      "predicate": "motor rated power = 5 hp"
+    },
+    {
+      "id": "motor-voltage",
+      "mandatory": true,
+      "predicate": "compatible supply voltage = 208 V"
+    },
+    {
+      "id": "motor-phase",
+      "mandatory": true,
+      "predicate": "motor phase count = 3"
+    },
+    {
+      "id": "motor-frequency",
+      "mandatory": true,
+      "predicate": "motor frequency = 60 Hz"
+    },
+    {
+      "id": "pump-insulation",
+      "mandatory": true,
+      "predicate": "elastomeric insulation thickness >= 1.5 in"
+    },
+    {
+      "id": "pump-insulation-jacketing",
+      "mandatory": true,
+      "predicate": "insulation jacketing = ALUMINUM"
+    }
+  ]
+}

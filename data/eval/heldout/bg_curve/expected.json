@@ -1,0 +1,115 @@
+{
+  "caseId": "bg_curve",
+  "findings": [
+    {
+      "criterion": "manufacturer",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "Bell & Gossett",
+      "rationale": "The curve-book cover identifies the manufacturer.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 1, cover",
+          "excerpt": "Bell & Gossett"
+        }
+      ]
+    },
+    {
+      "criterion": "series",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "e-1531",
+      "rationale": "The curve-book cover identifies the pump series.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 1, cover",
+          "excerpt": "Series e-1531"
+        }
+      ]
+    },
+    {
+      "criterion": "pump_type",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "close-coupled end-suction centrifugal pump",
+      "rationale": "The manufacturer's product page identifies the e-1531 pump type.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_product",
+          "locator": "manufacturer product page title",
+          "excerpt": "Close Coupled End Suction Pumps"
+        }
+      ]
+    },
+    {
+      "criterion": "frequency_scope",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": "60 Hz",
+      "rationale": "The curve-book cover states its frequency scope.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 1, cover title",
+          "excerpt": "PERFORMANCE CURVES – 60 HZ"
+        }
+      ]
+    },
+    {
+      "criterion": "nominal_speed_sections_rpm",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": [
+        1800,
+        1200,
+        3600
+      ],
+      "rationale": "The table of contents lists separate curve sections by nominal synchronous speed.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "1800 RPM PUMP CURVES"
+        },
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "1200 RPM PUMP CURVES"
+        },
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 2, table of contents",
+          "excerpt": "3600 RPM PUMP CURVES"
+        }
+      ]
+    },
+    {
+      "criterion": "capacity_axis",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": { "quantity": "capacity", "unit": "US gpm" },
+      "rationale": "The horizontal axis of the selection charts gives pump capacity in US gallons per minute.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 3, selection charts, horizontal axis"
+        }
+      ]
+    },
+    {
+      "criterion": "head_axis",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": { "quantity": "total head", "unit": "ft" },
+      "rationale": "The vertical axis of the selection charts gives total head in feet.",
+      "evidence": [
+        {
+          "sourceId": "bg_e1531_curve_book",
+          "locator": "PDF page 3, selection charts, vertical axis"
+        }
+      ]
+    }
+  ]
+}

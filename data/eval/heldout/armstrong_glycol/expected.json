@@ -1,0 +1,95 @@
+{
+  "caseId": "armstrong_glycol",
+  "findings": [
+    {
+      "criterion": "pump_type",
+      "mandatory": true,
+      "verdict": "FAIL",
+      "observed": "vertical in-line",
+      "rationale": "The project requires a horizontal end-suction pump. The manufacturer identifies this family as vertical in-line.",
+      "evidence": [
+        {
+          "sourceId": "armstrong_4300_product",
+          "locator": "manufacturer product page title",
+          "excerpt": "4300 Vertical In-Line Pumps"
+        },
+        {
+          "sourceId": "sandbox_glycol_project",
+          "locator": "/inputs/project_conditions/required_pump_type"
+        }
+      ]
+    },
+    {
+      "criterion": "frequency_hz",
+      "mandatory": true,
+      "verdict": "PASS",
+      "observed": 60,
+      "rationale": "The provided Armstrong curve book is identified as a 60 Hz publication.",
+      "evidence": [
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF page 1, title",
+          "excerpt": "Series 4300 - 60Hz"
+        }
+      ]
+    },
+    {
+      "criterion": "selected_speed_rpm",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The catalog contains multiple speed sections, and no exact size/configuration has been selected to establish the applicable speed.",
+      "evidence": [
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF page 1, speed-section heading",
+          "excerpt": "3600 RPM"
+        },
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF page 1, speed-section heading",
+          "excerpt": "1800 RPM"
+        },
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF page 2, speed-section heading",
+          "excerpt": "1200 RPM"
+        }
+      ]
+    },
+    {
+      "criterion": "curve_applicability_to_fluid",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "The submitted curve document does not establish applicability to the stated glycol solution or provide a glycol correction for the requested duty.",
+      "evidence": [
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF composite-curve sheets for Series 4300, no fluid applicability or glycol correction is stated on the supplied curve sheets"
+        },
+        {
+          "sourceId": "sandbox_glycol_project",
+          "locator": "/inputs/project_conditions/fluid"
+        }
+      ]
+    },
+    {
+      "criterion": "glycol_corrected_head_at_duty",
+      "mandatory": true,
+      "verdict": "UNKNOWN",
+      "observed": null,
+      "rationale": "A catalog selection chart cannot establish corrected head at the specified duty without the selected configuration and applicable glycol performance data.",
+      "evidence": [
+        {
+          "sourceId": "armstrong_4300_60hz",
+          "locator": "PDF pages 1–2, composite selection charts"
+        },
+        {
+          "sourceId": "sandbox_glycol_project",
+          "locator": "/inputs/project_conditions/duty and /inputs/project_conditions/fluid"
+        }
+      ]
+    }
+  ]
+}
