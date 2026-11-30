@@ -1,153 +1,242 @@
 # Deployment Guide
 
-## Vercel Deployment (Frontend)
+## Environment Variables Setup
 
-### Initial Setup
+### Required Variables
 
-1. **Import the repository** to Vercel
-2. **Configure the project settings**:
-   - **Root Directory**: `apps/frontend`
-   - **Framework Preset**: Next.js (auto-detected)
-   - **Build Command**: Uses custom command from `vercel.json`
-   - **Output Directory**: `.next` (auto-detected)
-   - **Install Command**: Handled by build command
-
-### Environment Variables
-
-Configure these in the Vercel project dashboard (Settings → Environment Variables):
-
-#### Required for All Environments
-
+#### Database
 ```bash
-# Database
-DATABASE_URL=postgresql://user:password@ep-xxx.aws.neon.tech/pactline?sslmode=require
+DATABASE_URL="postgresql://user:password@host/database?sslmode=require"
+DATABASE_URL_UNPOOLED="postgresql://user:password@host/database?sslmode=require"
+```
 
-# LLM Gateway (Cloudflare AI Gateway or OpenAI direct)
-LLM_BASE_URL=https://api.openai.com/v1
+#### LLM Configuration
+```bash
+LLM_BASE_URL="https://api.openai.com/v1"  # Or Cloudflare AI Gateway
+LLM_API_KEY="sk-..."
+LLM_MODEL_EXTRACTION="gpt-4o-mini"
+LLM_MODEL_INVESTIGATION="gpt-4o"
+LLM_MODEL_OPERATOR="gpt-4o"
+```
+
+#### App Configuration
+```bash
+NODE_ENV="production"
+
+# IMPORTANT: Set this to your frontend URL(s)
+# Multiple origins: "https://app.example.com,https://preview.example.com"
+WEB_ORIGIN="https://your-frontend-domain.com"
+
+# Frontend uses this to call the API
+NEXT_PUBLIC_API_URL="https://your-api-domain.com"
+
+# Port (usually auto-set by hosting provider)
+PORT=3001
+```
+
+---
+
+## Deployment Scenarios
+
+### 1. Vercel (Frontend) + Railway/Render (Backend)
+
+**Frontend (Vercel):**
+1. Set build command: `pnpm build --filter @pactline/frontend`
+2. Set output directory: `apps/frontend/.next`
+3. Environment variables:
+   ```
+   NEXT_PUBLIC_API_URL=https://your-api.railway.app
+   ```
+
+**Backend (Railway/Render):**
+1. Set build command: `pnpm build --filter @pactline/api`
+2. Set start command: `pnpm --filter @pactline/api start`
+3. Environment variables:
+   ```
+   DATABASE_URL=postgresql://...
+   WEB_ORIGIN=https://your-app.vercel.app
+   PORT=3001
+   LLM_API_KEY=sk-...
+   LLM_BASE_URL=https://api.openai.com/v1
+   ```
+
+### 2. Full Stack on Vercel
+
+Deploy frontend to Vercel, use Vercel Serverless Functions for API, Neon for database.
+
+**Environment variables:**
+```
+DATABASE_URL=postgresql://...
+WEB_ORIGIN=https://your-app.vercel.app
+NEXT_PUBLIC_API_URL=https://your-app.vercel.app/api
 LLM_API_KEY=sk-...
-
-# Model Configuration (role-tiered)
-LLM_MODEL_EXTRACTION=gpt-4o-mini    # cheap/fast: spec extraction, structured parsing
-LLM_MODEL_INVESTIGATION=gpt-4o      # medium: root-cause investigation
-LLM_MODEL_OPERATOR=gpt-4o          # high: operator decisions, recovery planning
 ```
 
-#### Optional
+### 3. Docker Compose (VPS)
+
+Use `docker-compose.yml` with production overrides:
 
 ```bash
-# Test Database (for integration tests in preview deployments)
-TEST_DATABASE_URL=postgresql://user:password@ep-test.aws.neon.tech/pactline_test?sslmode=require
+# Set environment variables in .env.production
+cp .env.production.example .env.production
+# Edit .env.production with your values
 
-# MCP Server (if running separately)
-MCP_SERVER_PORT=3100
-
-# Next.js API URL (defaults to Vercel URL)
-NEXT_PUBLIC_API_URL=https://your-deployment.vercel.app
+# Deploy
+docker compose -f docker-compose.yml --env-file .env.production up -d
 ```
 
-### Deployment Workflow
+---
 
-#### Production Deployments (main branch)
-- Push to `main` branch
-- Vercel automatically deploys
-- Database migrations run on first connection
+## CORS Configuration
 
-#### Preview Deployments (feature branches)
-- Push to any branch
-- Vercel creates a preview deployment
-- Use preview-specific environment variables if needed
+The API uses the `WEB_ORIGIN` environment variable for CORS. This variable:
 
-### Monorepo Build Process
+- **Supports multiple origins** (comma-separated): `"https://app.com,https://preview.app.com"`
+- **Defaults to** `http://localhost:3000` if not set (development fallback)
+- **Is required in production** to allow frontend requests
 
-The `vercel.json` in `apps/frontend/` configures the build:
+### Example CORS Configurations
 
-1. Install dependencies at workspace root using `pnpm install --frozen-lockfile`
-2. Run Turbo to build workspace dependencies: `pnpm turbo build --filter=@pactline/frontend`
-3. Output the Next.js build from `apps/frontend/.next`
-
-This ensures all workspace packages (`@pactline/domain`, `@pactline/db`, etc.) are built before the frontend.
-
-### Database Migrations
-
-Migrations run automatically via `migrate()` in `packages/db`:
-- On application startup, checks `__pl_migrations` table
-- Applies any new migrations in order
-- Skips already-applied migrations (idempotent)
-- Uses advisory locks to prevent concurrent migration conflicts
-
-**For production**: Ensure `DATABASE_URL` points to your production Neon database.
-
-### Troubleshooting
-
-#### "No Next.js version detected" Error
-
-**Cause**: Vercel can't find `package.json` with `next` dependency.
-
-**Solution**: Ensure Root Directory is set to `apps/frontend` in Vercel project settings.
-
-#### Build Fails with "Cannot find module"
-
-**Cause**: Workspace dependencies not built correctly.
-
-**Solution**: 
-1. Verify `pnpm-workspace.yaml` is at repo root
-2. Check `turbo.json` has correct `dependsOn: ["^build"]` configuration
-3. Ensure `vercel.json` runs build from workspace root
-
-#### Database Connection Errors
-
-**Cause**: Missing or invalid `DATABASE_URL`.
-
-**Solution**:
-1. Verify environment variable is set in Vercel dashboard
-2. Check Neon database allows connections from Vercel IPs (should be enabled by default)
-3. Ensure connection string includes `?sslmode=require`
-
-#### LLM API Errors
-
-**Cause**: Missing or invalid LLM credentials.
-
-**Solution**:
-1. Verify `LLM_BASE_URL` and `LLM_API_KEY` are set
-2. Test API key with a curl command
-3. Check rate limits and quotas
-
-## Alternative Deployment Options
-
-### Self-Hosted (Docker)
-
-```dockerfile
-# Dockerfile (not yet implemented)
-FROM node:22-alpine
-WORKDIR /app
-COPY . .
-RUN corepack enable pnpm
-RUN pnpm install --frozen-lockfile
-RUN pnpm turbo build --filter=@pactline/frontend
-WORKDIR /app/apps/frontend
-CMD ["pnpm", "start"]
+**Development:**
+```bash
+WEB_ORIGIN="http://localhost:3000"
 ```
 
-### Cloudflare Pages
+**Production (single domain):**
+```bash
+WEB_ORIGIN="https://pactline.vercel.app"
+```
 
-Cloudflare Pages can deploy Next.js apps but requires Edge Runtime compatibility:
-- Current build uses Node.js APIs (file system, crypto) in `packages/db`
-- Would need to refactor for Edge Runtime or use external database connection pooling
+**Production (multiple domains/previews):**
+```bash
+WEB_ORIGIN="https://pactline.vercel.app,https://pactline-preview.vercel.app,https://staging.pactline.com"
+```
 
-## Monitoring
+---
 
-After deployment, monitor:
-- **Application logs**: Vercel dashboard → Deployments → [deployment] → Logs
-- **Database metrics**: Neon dashboard → Database → Metrics
-- **LLM usage**: OpenAI dashboard or Cloudflare AI Gateway analytics
+## Vercel Deployment
 
-## Rollback
+### Frontend
 
-To rollback a production deployment:
-1. Go to Vercel dashboard → Deployments
-2. Find the previous working deployment
-3. Click "..." → "Promote to Production"
+1. **Import project** to Vercel
+2. **Framework preset:** Next.js
+3. **Root directory:** `apps/frontend`
+4. **Build settings:**
+   - Build command: (auto-detected)
+   - Output directory: (auto-detected)
+   - Install command: `pnpm install`
 
-Database migrations are forward-only. If a migration causes issues:
-1. Deploy a hotfix that handles the new schema
-2. Never rollback migrations in production
+5. **Environment variables:**
+   ```
+   NEXT_PUBLIC_API_URL=https://your-api-url.com
+   ```
+
+### Backend API (if using Vercel Functions)
+
+1. Create `vercel.json` in `apps/api`:
+   ```json
+   {
+     "builds": [
+       {
+         "src": "src/index.ts",
+         "use": "@vercel/node"
+       }
+     ],
+     "routes": [
+       {
+         "src": "/(.*)",
+         "dest": "src/index.ts"
+       }
+     ]
+   }
+   ```
+
+2. Set environment variables in Vercel dashboard
+
+---
+
+## Railway Deployment (Backend)
+
+1. **Create new project** from GitHub repo
+2. **Root directory:** Set to `apps/api` (or use mono repo detection)
+3. **Build command:** `pnpm install && pnpm build --filter @pactline/api`
+4. **Start command:** `pnpm --filter @pactline/api start`
+5. **Environment variables:** Add all required vars from above
+6. Railway will auto-assign a PORT, make sure your code uses `process.env.PORT`
+
+---
+
+## Render Deployment (Backend)
+
+1. **Create new Web Service**
+2. **Build command:** `pnpm install && pnpm build --filter @pactline/api`
+3. **Start command:** `pnpm --filter @pactline/api start`
+4. **Environment variables:** Add all required vars
+5. Set `PORT=3001` (or leave for Render to auto-assign)
+
+---
+
+## Environment Variables Checklist
+
+Before deploying, ensure these are set:
+
+- [ ] `DATABASE_URL` (Neon connection string)
+- [ ] `DATABASE_URL_UNPOOLED` (direct connection)
+- [ ] `LLM_API_KEY` (OpenAI or compatible)
+- [ ] `WEB_ORIGIN` (your frontend URL for CORS)
+- [ ] `NEXT_PUBLIC_API_URL` (your backend URL)
+- [ ] `NODE_ENV=production`
+
+---
+
+## Testing After Deployment
+
+```bash
+# Test API health
+curl https://your-api-url.com/health
+
+# Test CORS (from browser console on your frontend domain)
+fetch('https://your-api-url.com/api/incidents')
+  .then(r => r.json())
+  .then(console.log)
+
+# Should return incident data, not CORS error
+```
+
+---
+
+## Troubleshooting
+
+### "CORS policy: No 'Access-Control-Allow-Origin' header"
+
+**Fix:** Ensure `WEB_ORIGIN` is set to your frontend URL in the backend environment variables.
+
+```bash
+# Backend .env
+WEB_ORIGIN="https://your-frontend.vercel.app"
+```
+
+### "Failed to fetch" / API not reachable
+
+**Fix:** Check `NEXT_PUBLIC_API_URL` in frontend environment variables points to correct backend URL.
+
+```bash
+# Frontend .env
+NEXT_PUBLIC_API_URL="https://your-api.railway.app"
+```
+
+### Database connection fails
+
+**Fix:** Ensure `DATABASE_URL` has `?sslmode=require` for Neon, and check connection string is correct.
+
+---
+
+## Security Checklist
+
+- [ ] Never commit `.env` files (already in `.gitignore`)
+- [ ] Use environment variables, not hardcoded URLs
+- [ ] Set `NODE_ENV=production` in production
+- [ ] Use HTTPS for all production URLs
+- [ ] Restrict `WEB_ORIGIN` to your actual frontend domains only
+- [ ] Rotate API keys if exposed
+- [ ] Use connection pooling (`DATABASE_URL` with `-pooler` for Neon)
