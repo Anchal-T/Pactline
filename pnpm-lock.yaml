@@ -316,6 +316,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.0.0
         version: 1.32.2(@cfworker/json-schema@4.1.6)(supports-color@7.2.0)(zod@3.25.76)
+      '@pactline/agent-workers':
+        specifier: workspace:*
+        version: link:../../packages/agent-workers
+      '@pactline/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@pactline/domain':
         specifier: workspace:*
         version: link:../../packages/domain

@@ -4,15 +4,23 @@
 // Never makes things up — UNKNOWN when evidence is missing
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { worldStoreInvestigationSource } from "@pactline/agent-workers";
+import { ProcurementRepo, getDb } from "@pactline/db";
+import { optionalExtractionModel, registerInvestigateTool } from "./tools/index.js";
 
 const server = new McpServer({
   name: "pactline",
   version: "0.1.0",
 });
 
-// Tools to be registered (each calls into @pactline/incident-runtime):
+registerInvestigateTool(server, () => ({
+  source: worldStoreInvestigationSource(new ProcurementRepo(getDb())),
+  now: () => new Date(),
+  model: optionalExtractionModel(),
+}));
+
+// Tools still to be registered (each calls into @pactline/incident-runtime):
 // server.tool("analyze_schedule_impact",   ...)
-// server.tool("investigate_procurement_issue", ...)
 // server.tool("check_compliance",          ...)
 // server.tool("find_alternatives",         ...)
 // server.tool("evaluate_recovery_options", ...)

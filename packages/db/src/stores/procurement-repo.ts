@@ -484,6 +484,29 @@ export class ProcurementRepo {
       .orderBy(desc(vendorCommitments.observedAt));
   }
 
+  /**
+   * A vendor's closed deliveries: each PO line's contractual promise vs. its first receipt. Lines with no dated
+   * receipt are still open and excluded. Feeds S2's promise-vs-actual slip ratio.
+   */
+  async listVendorDeliveryHistory(vendorId: VendorId) {
+    return this.db
+      .select({
+        poLineId: poLines.id,
+        vendorId: purchaseOrders.vendorId,
+        releasedOn: purchaseOrders.releasedOn,
+        poCreatedAt: purchaseOrders.createdAt,
+        contractualArrivalDate: poLines.contractualArrivalDate,
+        firstReceivedAt: sql<Date>`min(${receipts.receivedAt})`.mapWith((v: string | Date) => new Date(v)),
+        evidenceRef: sql<string | null>`(array_agg(${receipts.evidenceRef} ORDER BY ${receipts.receivedAt}))[1]`,
+      })
+      .from(poLines)
+      .innerJoin(purchaseOrders, eq(poLines.poId, purchaseOrders.id))
+      .innerJoin(receipts, eq(receipts.poLineId, poLines.id))
+      .where(and(eq(purchaseOrders.vendorId, vendorId), sql`${receipts.receivedAt} IS NOT NULL`))
+      .groupBy(poLines.id, purchaseOrders.id)
+      .orderBy(asc(poLines.id));
+  }
+
   async recordReceipt(input: {
     id: ReceiptId;
     poLineId: POLineId;

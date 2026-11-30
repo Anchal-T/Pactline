@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "@pactline/agent-workers": "workspace:*",
+    "@pactline/db": "workspace:*",
     "@pactline/domain": "workspace:*",
     "@pactline/incident-runtime": "workspace:*",
     "zod": "^3.23.0"
