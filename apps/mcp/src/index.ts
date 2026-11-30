@@ -4,17 +4,23 @@
 // Never makes things up — UNKNOWN when evidence is missing
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { worldStoreInvestigationSource } from "@pactline/agent-workers";
+import { loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
 import { ProcurementRepo, getDb } from "@pactline/db";
-import { optionalExtractionModel, registerInvestigateTool } from "./tools/index.js";
+import { optionalExtractionModel, registerForecastLeadTimeTool, registerInvestigateTool } from "./tools/index.js";
 
 const server = new McpServer({
   name: "pactline",
   version: "0.1.0",
 });
 
-registerInvestigateTool(server, () => ({
-  source: worldStoreInvestigationSource(new ProcurementRepo(getDb())),
+const worldStore = () => worldStoreInvestigationSource(new ProcurementRepo(getDb()));
+const leadTimeData = loadLeadTimeData();
+
+registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
+registerForecastLeadTimeTool(server, () => ({
+  data: leadTimeData,
+  // Connects only when a po_line_id asks for vendor history.
+  history: { listVendorDeliveries: (poLineId) => worldStore().listVendorDeliveries(poLineId) },
   now: () => new Date(),
   model: optionalExtractionModel(),
 }));

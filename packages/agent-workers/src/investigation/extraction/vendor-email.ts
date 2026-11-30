@@ -1,16 +1,12 @@
-import { isAIMessage } from "@langchain/core/messages";
 import type { ChatOpenAI } from "@langchain/openai";
 import type { ModelUsage } from "../../framework/agent-runner.js";
+import { runExtractions, structuredExtractionModel, unanimous, type ExtractionModel } from "../../framework/k-run-extraction.js";
 import { createChatModel, loadModelConfig, quarantinePrompt } from "../../framework/langchain-adapter.js";
-import { modelCostUsd } from "../../framework/model-pricing.js";
 import { REASON_CODES, VendorEmailExtractionSchema, type VendorEmailExtraction } from "../types.js";
 import { detectInjection, type InjectionSignal } from "./injection-detector.js";
 import { dateAppearsIn } from "./written-dates.js";
 
-/** Minimal read-only model seam: one structured call per prompt. Output is unvalidated. */
-export interface ExtractionModel {
-  invoke(prompt: string): Promise<{ output: unknown; usage: ModelUsage }>;
-}
+export type { ExtractionModel };
 
 export interface VendorEmail {
   readonly text: string;
@@ -56,39 +52,24 @@ export async function extractVendorEmail(
   opts: ExtractVendorEmailOptions = {},
 ): Promise<VendorEmailExtractionResult> {
   const k = opts.k ?? 3;
-  if (!Number.isInteger(k) || k < 1) throw new RangeError(`k must be a positive integer, got ${k}`);
-
   const prompt = quarantinePrompt(email.text, VENDOR_EMAIL_INSTRUCTION);
-  const usage: ModelUsage[] = [];
-  const outputs: (VendorEmailExtraction | null)[] = [];
-  for (let run = 0; run < k; run++) {
-    const result = await model.invoke(prompt);
-    usage.push(result.usage);
-    const parsed = VendorEmailExtractionSchema.safeParse(result.output);
-    outputs.push(parsed.success ? parsed.data : null);
-  }
-
-  const unanimous = <F extends ExtractionField>(field: F): { value: VendorEmailExtraction[F] } | null => {
-    const first = outputs[0];
-    if (!first || !outputs.every((o) => o !== null && o[field] === first[field])) return null;
-    return { value: first[field] };
-  };
+  const { outputs, usage } = await runExtractions(model, VendorEmailExtractionSchema, prompt, k);
 
   const extraction: Partial<VendorEmailExtraction> = {};
   const unknown: ExtractionField[] = [];
   let agreed = 0;
 
-  const shipDate = unanimous("ship_date");
+  const shipDate = unanimous(outputs, "ship_date");
   if (shipDate) agreed++;
   if (shipDate && (shipDate.value === null || dateAppearsIn(shipDate.value, email.text))) extraction.ship_date = shipDate.value;
   else unknown.push("ship_date");
 
-  const poRef = unanimous("po_ref");
+  const poRef = unanimous(outputs, "po_ref");
   if (poRef) agreed++;
   if (poRef && (poRef.value === null || email.text.includes(poRef.value))) extraction.po_ref = poRef.value;
   else unknown.push("po_ref");
 
-  const reason = unanimous("reason_code");
+  const reason = unanimous(outputs, "reason_code");
   if (reason) {
     agreed++;
     extraction.reason_code = reason.value;
@@ -109,27 +90,5 @@ export async function extractVendorEmail(
 
 /** Real extraction-tier model. Parse failures come back as `output: null` so they count as disagreement. */
 export function chatExtractionModel(chat: ChatOpenAI = createChatModel(loadModelConfig().extraction)): ExtractionModel {
-  const structured = chat.withStructuredOutput(VendorEmailExtractionSchema, {
-    name: "vendor_email_extraction",
-    includeRaw: true,
-  });
-  return {
-    async invoke(prompt) {
-      const start = Date.now();
-      const { raw, parsed } = await structured.invoke(prompt);
-      const tokens = isAIMessage(raw) ? raw.usage_metadata : undefined;
-      const tokens_in = tokens?.input_tokens ?? 0;
-      const tokens_out = tokens?.output_tokens ?? 0;
-      return {
-        output: parsed ?? null,
-        usage: {
-          model: chat.modelName,
-          tokens_in,
-          tokens_out,
-          usd: modelCostUsd(chat.modelName, tokens_in, tokens_out) ?? 0,
-          ms: Date.now() - start,
-        },
-      };
-    },
-  };
+  return structuredExtractionModel(chat, VendorEmailExtractionSchema, "vendor_email_extraction");
 }

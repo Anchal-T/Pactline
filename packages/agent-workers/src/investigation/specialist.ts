@@ -17,7 +17,7 @@ import {
   type SpecialistResult,
   type Status,
 } from "@pactline/domain";
-import { modelCostUsd } from "../framework/model-pricing.js";
+import { unpricedModels } from "../framework/model-pricing.js";
 import { analyzeCommitments } from "./core/analyze.js";
 import { capHypothesis } from "./core/hypotheses.js";
 import { extractVendorEmail, type ExtractionModel, type VendorEmailExtractionResult } from "./extraction/index.js";
@@ -167,11 +167,6 @@ export async function investigate(rawInput: InvestigateInput, deps: InvestigateD
     assertions: current ? [currentAssertion(poLineId, current)] : [],
   };
   return InvestigationEnvelopeSchema.parse(envelope);
-}
-
-/** Models with no configured price report usd 0; the envelope says so instead of implying the calls were free. */
-function unpricedModels(usage: readonly ModelUsage[]): string[] {
-  return [...new Set(usage.map((u) => u.model))].filter((m) => modelCostUsd(m, 0, 0) === null).sort();
 }
 
 function emailSourceRef(text: string, evidenceRef: string | null, index: number, asOf: string): SourceRef {

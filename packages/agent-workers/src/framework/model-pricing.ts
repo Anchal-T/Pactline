@@ -38,3 +38,8 @@ export function modelCostUsd(model: string, tokens_in: number, tokens_out: numbe
   if (!price) return null;
   return (tokens_in * price.input_per_mtok + tokens_out * price.output_per_mtok) / 1_000_000;
 }
+
+/** Models with no configured price report usd 0; envelopes say so instead of implying the calls were free. */
+export function unpricedModels(usage: ReadonlyArray<{ model: string }>): string[] {
+  return [...new Set(usage.map((u) => u.model))].filter((model) => modelCostUsd(model, 0, 0) === null).sort();
+}
