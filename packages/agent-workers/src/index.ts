@@ -11,5 +11,6 @@ export * from "./document-pipeline/index.js";
 // Specialists (scaffolds)
 export * from "./operator/index.js";
 export * from "./investigation/index.js";
+export * from "./lead-time/index.js";
 export * from "./compliance/index.js";
 export * from "./sourcing/index.js";

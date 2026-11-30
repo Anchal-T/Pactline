@@ -19,13 +19,14 @@ export interface DisagreementRaised {
 /**
  * Joins every specialist assertion on `claim_key` and raises one disagreement per pair of assertions whose
  * values differ (by canonical JSON). Agreement raises nothing. Output is ordered by claim key, then by
- * (specialist, run_id, assertion index) of each side, independent of input order.
+ * (specialist, run_id, assertion index, value) of each side, independent of input order.
  */
 export function detectConflicts(results: readonly SpecialistResult[]): DisagreementRaised[] {
   const byClaim = new Map<string, Array<{ order: string; value: string; witness: AssertionWitness }>>();
   for (const env of results) {
     env.assertions.forEach((assertion, index) => {
-      const entry = { order: `${env.specialist}\u0000${env.run_id}\u0000${String(index).padStart(6, "0")}`, value: canonicalJson(assertion.value), witness: witness(env, assertion) };
+      const value = canonicalJson(assertion.value);
+      const entry = { order: `${env.specialist}\u0000${env.run_id}\u0000${String(index).padStart(6, "0")}\u0000${value}`, value, witness: witness(env, assertion) };
       byClaim.set(assertion.claim_key, [...(byClaim.get(assertion.claim_key) ?? []), entry]);
     });
   }

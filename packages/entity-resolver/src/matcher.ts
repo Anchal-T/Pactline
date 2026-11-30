@@ -78,7 +78,8 @@ export function matchPumpModels(left: CanonicalPumpModel, right: CanonicalPumpMo
     return { field, level, left: a, right: b, weight, ...(similarity === undefined ? {} : { similarity }) };
   });
   const score = contributions.reduce((sum, c) => sum + c.weight, 0);
-  const decision = score >= config.thresholds.match ? "MATCH" : score >= config.thresholds.possible ? "POSSIBLE" : "NON_MATCH";
+  const contradicted = left.conflicts.length > 0 || right.conflicts.length > 0;
+  const decision = score >= config.thresholds.match && !contradicted ? "MATCH" : score >= config.thresholds.possible ? "POSSIBLE" : "NON_MATCH";
   return { score, decision, contributions };
 }
 

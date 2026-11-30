@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE: fictional sender, order and dates written for held-out S2 evaluation. Not a real vendor communication.",
+  "document_id": "mail-s2_numeric_ambiguous",
+  "kind": "VENDOR_EMAIL",
+  "from": {
+    "display_name": "Priya Natarajan",
+    "email": "priya.n@sandbox-coolpumps.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2027-01-22T08:40:00Z",
+  "subject": "SANDBOX: casing rework on your pump order",
+  "body_text": "One of the volute casings failed our hydrostatic test and is on quality hold for rework. We now expect to ship the order on 03/04/2027 once the casing passes re-inspection.",
+  "_trust": "SANDBOX_UNVERIFIED"
+}

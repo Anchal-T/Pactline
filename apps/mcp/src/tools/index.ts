@@ -1,3 +1,3 @@
-// MCP tool registrations for each of the 7 Pactline specialists
-// Each tool: structured Zod input, structured JSON output, confidence score, source citations
-export {};
+// MCP tool registrations for the Pactline specialists. Each returns the shared SpecialistResult envelope.
+export { optionalQuoteModel, registerForecastLeadTimeTool } from "./forecast-lead-time.js";
+export { optionalExtractionModel, registerInvestigateTool } from "./investigate.js";

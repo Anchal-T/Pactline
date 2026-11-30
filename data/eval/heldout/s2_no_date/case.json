@@ -1,0 +1,23 @@
+{
+  "id": "s2_no_date",
+  "tags": [
+    "s2-vendor-email",
+    "sandbox",
+    "no-date"
+  ],
+  "inputs": {
+    "task": "vendor_email_extraction",
+    "document_source_ids": [
+      "email"
+    ]
+  },
+  "sources": [
+    {
+      "id": "email",
+      "kind": "SANDBOX",
+      "path": "data/eval/heldout/s2_no_date/email.json",
+      "title": "Synthetic sandbox vendor email",
+      "provenance": "SYNTHETIC SANDBOX email written for held-out S2 vendor-email extraction."
+    }
+  ]
+}

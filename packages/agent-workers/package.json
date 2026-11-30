@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:s2": "node --import tsx scripts/eval-s2.ts"
   },
   "dependencies": {
     "@langchain/core": "^0.3.0",
