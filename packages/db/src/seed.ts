@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import type { DB } from "./client.js";
 import * as t from "./schema/index.js";
+import { seedIncidents } from "./seed-incidents.js";
 
 /*
  * Loads data/fixtures + data/specs into the world store. Idempotent: re-running inserts nothing new
@@ -21,6 +22,7 @@ export interface SeedSummary {
   productConfigurations: number;
   requirementSet: string;
   documents: number;
+  incidents: number;
 }
 
 /** Schedule fixture → schedule-engine ScheduleNetwork (camelCase). */
@@ -322,6 +324,9 @@ export async function seed(db: DB, root: string): Promise<SeedSummary> {
         .onConflictDoNothing();
     }
 
+    // Seed sample incidents for dashboard
+    const incidentCount = await seedIncidents(tx, projectId);
+
     return {
       project: projectId,
       scheduleRevision: currentId,
@@ -329,6 +334,7 @@ export async function seed(db: DB, root: string): Promise<SeedSummary> {
       productConfigurations: configs.length,
       requirementSet: `${req.id}@${req.revision}`,
       documents: docs.length,
+      incidents: incidentCount,
     };
   });
 }
