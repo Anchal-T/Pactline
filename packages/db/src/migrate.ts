@@ -18,6 +18,18 @@ const ident = (s: string) => {
   return `"${s}"`;
 };
 
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/**
+ * Reads a migration with line endings normalised to LF, so a Windows checkout (core.autocrlf) and a
+ * Linux one hash the same file identically. `legacySha` is the CRLF hash that runs before this
+ * normalisation recorded on Windows; it is still accepted and rewritten to the LF hash.
+ */
+function readMigration(file: string) {
+  const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8").replace(/\r\n/g, "\n");
+  return { text, sha: sha256(text), legacySha: sha256(text.replace(/\n/g, "\r\n")) };
+}
+
 export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[]> {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
   const client = await pool.connect();
@@ -47,8 +59,7 @@ export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[
         await client.query("BEGIN");
         try {
           for (const file of files.slice(0, priorCount)) {
-            const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-            const sha = createHash("sha256").update(text).digest("hex");
+            const { sha } = readMigration(file);
             await client.query(
               "INSERT INTO __pl_migrations (name, sha256) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
               [file, sha],
@@ -64,11 +75,14 @@ export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[
     }
 
     for (const file of files) {
-      const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-      const sha = createHash("sha256").update(text).digest("hex");
+      const { text, sha, legacySha } = readMigration(file);
       const prior = done.get(file);
       if (prior) {
-        if (prior !== sha) throw new Error(`migration ${file} changed after it was applied`);
+        if (prior === legacySha) {
+          await client.query("UPDATE __pl_migrations SET sha256 = $2 WHERE name = $1", [file, sha]);
+        } else if (prior !== sha) {
+          throw new Error(`migration ${file} changed after it was applied`);
+        }
         continue;
       }
       const body = text.replaceAll('"public".', `${ident(schema)}.`);

@@ -32,12 +32,15 @@ import {
   PostgresEventStore,
   PostgresGatewayStore,
   PostgresResultCache,
+  seed,
   WorldStore,
   type DB,
   type PgPool,
 } from "../index.js";
 import { AllocationExceededError } from "../stores/procurement-repo.js";
-import { seedDatabase } from "../../../../scripts/seed-db.js";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const TEST_URL = process.env.TEST_DATABASE_URL;
 
@@ -109,6 +112,8 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         specialist_result_cache,
         entity_record_history,
         specialist_tasks,
+        incident_issue_acks,
+        incident_action_proposals,
         action_receipts,
         event_series_versions,
         domain_events,
@@ -946,9 +951,9 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     }
   });
 
-  it("seedDatabase is idempotent across repeated executions", async () => {
-    await seedDatabase(TEST_URL!);
-    await seedDatabase(TEST_URL!);
+  it("seed is idempotent across repeated executions", async () => {
+    await seed(db, REPO_ROOT);
+    await seed(db, REPO_ROOT);
 
     const proj = await world.schedule.getProject(ids.demoProject);
     expect(proj?.name).toContain("Commercial HVAC");
@@ -965,5 +970,28 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     expect(reqSet?.id).toBe("req-pump-chw-001");
     const reqs = await world.engineering.listRequirements(asId<RequirementSetId>(reqSet!.id));
     expect(reqs).toHaveLength(9);
+  }, 90_000);
+
+  it("seeds dashboard sample incidents only on request, once, on real material needs", async () => {
+    const count = async (q: ReturnType<typeof sql>) =>
+      Number(((await db.execute(q)).rows[0] as { n: string }).n);
+    const sampleIds = sql`('inc-demo-001', 'inc-demo-002', 'inc-demo-003')`;
+
+    expect((await seed(db, REPO_ROOT)).incidents).toBe(0);
+    expect(await count(sql`SELECT count(*) AS n FROM incidents`)).toBe(0);
+
+    // Foreign keys reject sample incidents that point at unknown material needs, so this fails if they regress.
+    expect((await seed(db, REPO_ROOT, { sampleIncidents: true })).incidents).toBe(3);
+    expect((await seed(db, REPO_ROOT, { sampleIncidents: true })).incidents).toBe(0);
+
+    expect(await count(sql`SELECT count(*) AS n FROM incidents WHERE id IN ${sampleIds}`)).toBe(3);
+    expect(
+      await count(sql`
+        SELECT count(*) AS n FROM incidents i
+        JOIN material_needs m ON m.id = i.material_need_id AND m.package_id = i.package_id
+        WHERE i.id IN ${sampleIds}`),
+    ).toBe(3);
+    // INCIDENT_CREATED + STATUS_CHANGED per incident, written once.
+    expect(await count(sql`SELECT count(*) AS n FROM incident_audit_events WHERE incident_id IN ${sampleIds}`)).toBe(6);
   }, 90_000);
 });

@@ -238,7 +238,7 @@ class PersistentDemoReplay {
     const result = await this.gateway.enqueue({
       action_id: event.event_id, action_type: "send_vendor_email", incident_id: incidentId,
       actor: OPERATOR, reason: "One sandbox supplier follow-up", recipient: RECIPIENT,
-      template_id: "sandbox-confirm-forecast", arguments: {},
+      template_id: "supplier-follow-up-v1", arguments: {},
     });
     check(result.authorized, result.error ?? "Sandbox follow-up was refused");
     await this.gateway.tickOutbox();
