@@ -1,5 +1,7 @@
 FROM node:24-alpine AS base
 
+RUN apk add --no-cache poppler-utils
+
 # Install pnpm
 RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
 
@@ -13,6 +15,7 @@ COPY .npmrc* ./
 COPY packages ./packages
 COPY apps ./apps
 COPY scripts ./scripts
+COPY data ./data
 
 # Install all dependencies
 RUN pnpm install --frozen-lockfile

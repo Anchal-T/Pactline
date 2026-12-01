@@ -6,6 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
 import { ProcurementRepo, getDb } from "@pactline/db";
+import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { optionalExtractionModel, optionalQuoteModel, registerForecastLeadTimeTool, registerInvestigateTool } from "./tools/index.js";
 
 const server = new McpServer({
@@ -16,6 +17,7 @@ const server = new McpServer({
 const worldStore = () => worldStoreInvestigationSource(new ProcurementRepo(getDb()));
 const leadTimeData = loadLeadTimeData();
 
+registerLevelQuotesTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
   data: leadTimeData,

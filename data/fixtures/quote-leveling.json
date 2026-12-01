@@ -1,0 +1,25 @@
+{
+  "retrieved_at": "2026-11-30T00:00:00Z",
+  "trust_tier": "synthetic",
+  "documents": {
+    "offer-demo-pump-a": { "path": "quotes/offer-demo-pump-a.pdf", "uri": "sandbox://quotes/offer-demo-pump-a/v1" },
+    "offer-demo-pump-b": { "path": "quotes/offer-demo-pump-b.pdf", "uri": "sandbox://quotes/offer-demo-pump-b/v1" },
+    "offer-demo-pump-c": { "path": "quotes/offer-demo-pump-c.pdf", "uri": "sandbox://quotes/offer-demo-pump-c/v1" }
+  },
+  "scopes": {
+    "req-pump-chw-001": {
+      "basis": "Synthetic sandbox procurement allowance sheet for two pumps. Landed totals cover freight to site and the listed package costs, before taxes. The allowances are test values.",
+      "items": ["motor", "vfd", "base_frame", "anchor_bolts", "coupling_guard", "factory_testing", "freight", "startup"],
+      "allowances": [
+        { "item": "motor", "currency": "USD", "quantity": 2, "amount_minor": 140000, "basis": "Synthetic allowance of USD 1,400 for the two specified motors." },
+        { "item": "vfd", "currency": "USD", "quantity": 2, "amount_minor": 120000, "basis": "Synthetic allowance of USD 1,200 for the two VFDs." },
+        { "item": "base_frame", "currency": "USD", "quantity": 2, "amount_minor": 45000, "basis": "Synthetic allowance of USD 450 for the two base frames." },
+        { "item": "anchor_bolts", "currency": "USD", "quantity": 2, "amount_minor": 15000, "basis": "Synthetic allowance of USD 150 for the two anchor-bolt sets." },
+        { "item": "coupling_guard", "currency": "USD", "quantity": 2, "amount_minor": 10000, "basis": "Synthetic allowance of USD 100 for the two coupling and guard sets." },
+        { "item": "factory_testing", "currency": "USD", "quantity": 2, "amount_minor": 30000, "basis": "Synthetic allowance of USD 300 for testing two pumps." },
+        { "item": "freight", "currency": "USD", "quantity": 2, "amount_minor": 45000, "basis": "Synthetic allowance of USD 450 to deliver two pumps to site." },
+        { "item": "startup", "currency": "USD", "quantity": 2, "amount_minor": 90000, "basis": "Synthetic allowance of USD 900 for starting up two pumps." }
+      ]
+    }
+  }
+}
