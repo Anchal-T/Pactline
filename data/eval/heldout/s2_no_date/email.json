@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC SANDBOX VENDOR MESSAGE: fictional sender, order and dates written for held-out S2 evaluation. Not a real vendor communication.",
+  "document_id": "mail-s2_no_date",
+  "kind": "VENDOR_EMAIL",
+  "from": {
+    "display_name": "Gareth Lowe",
+    "email": "g.lowe@sandbox-pumpline.invalid"
+  },
+  "to": "procurement@demo-project.invalid",
+  "sent_at": "2027-02-03T16:15:00Z",
+  "subject": "SANDBOX: production status for your pump packages",
+  "body_text": "Our assembly line is running about three weeks behind because of a backlog of orders ahead of yours. We will confirm a new ship date for your pump packages as soon as they are scheduled.",
+  "_trust": "SANDBOX_UNVERIFIED"
+}

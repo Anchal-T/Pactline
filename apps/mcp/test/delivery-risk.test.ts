@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { asId, type ActivityId, type MaterialNeedId } from "@pactline/domain";
 import type { DeliveryRiskInput, DeliveryRiskSnapshot } from "@pactline/agent-workers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

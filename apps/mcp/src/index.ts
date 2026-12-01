@@ -4,14 +4,41 @@
 // Never makes things up — UNKNOWN when evidence is missing
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { registerDeliveryRiskTool } from "./tools/index.js";
+import { loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
+import { ProcurementRepo, getDb } from "@pactline/db";
+import {
+  optionalExtractionModel,
+  optionalQuoteModel,
+  registerDeliveryRiskTool,
+  registerForecastLeadTimeTool,
+  registerInvestigateTool,
+} from "./tools/index.js";
 
 const server = new McpServer({
   name: "pactline",
   version: "0.1.0",
 });
 
+const worldStore = () => worldStoreInvestigationSource(new ProcurementRepo(getDb()));
+const leadTimeData = loadLeadTimeData();
+
 registerDeliveryRiskTool(server);
+registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
+registerForecastLeadTimeTool(server, () => ({
+  data: leadTimeData,
+  // Connects only when a po_line_id asks for vendor history.
+  history: { listVendorDeliveries: (poLineId) => worldStore().listVendorDeliveries(poLineId) },
+  now: () => new Date(),
+  model: optionalQuoteModel(),
+}));
+
+// Tools still to be registered (each calls into @pactline/incident-runtime):
+// server.tool("analyze_schedule_impact",   ...)
+// server.tool("check_compliance",          ...)
+// server.tool("find_alternatives",         ...)
+// server.tool("evaluate_recovery_options", ...)
+// server.tool("get_incident_status",       ...)
+// server.tool("submit_approval",           ...)
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

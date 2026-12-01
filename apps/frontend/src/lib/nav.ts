@@ -11,7 +11,7 @@ export interface AppRoute {
 }
 
 export const APP_ROUTES: AppRoute[] = [
-  { href: "/dashboard", label: "Dashboard", icon: SquaresFour, endpoint: "GET /api/incidents", summary: "Every open and closed incident, ranked by how close it is to the required-on-site date." },
+  { href: "/dashboard", label: "Dashboard", icon: SquaresFour, endpoint: "GET /api/incidents", summary: "Every open and closed incident, ranked by how close it is to the required on-site date." },
   { href: "/schedule", label: "Schedule", icon: CalendarDots, endpoint: "GET /api/schedule/impact/{incident_id}", summary: "How a late delivery moves activities, float and the critical path." },
   { href: "/compliance", label: "Compliance", icon: Ruler, endpoint: "GET /api/compliance/{package_id}", summary: "Each requirement against each candidate product, with its evidence." },
   { href: "/approvals", label: "Approvals", icon: SealCheck, endpoint: "GET /api/approvals", summary: "Plans waiting for a named person to approve an exact revision." },

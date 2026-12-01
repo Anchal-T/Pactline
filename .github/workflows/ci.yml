@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Deterministic kernel: typecheck, unit tests and the 12-scenario eval. No database; Postgres-gated
+  # tests skip themselves and scenario 11 reports PENDING (which does not fail the eval).
+  kernel:
+    name: Typecheck, unit tests, eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm -r --no-bail typecheck
+      - name: Unit tests
+        run: pnpm -r --no-bail test
+      - name: 12-scenario eval
+        run: pnpm --filter @pactline/eval-harness eval
+
+  # Postgres-gated suites against the isolated Neon branch in the TEST_DATABASE_URL secret: world store,
+  # scheduler, gateway store, eval scenario 11 and the persisted demo replay. Skipped when the secret is
+  # absent (e.g. PRs from forks).
+  postgres:
+    name: Postgres integration (Neon test branch)
+    needs: kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # These suites reset tables on one shared test branch, so never run two at once.
+    concurrency:
+      group: neon-test-branch
+      cancel-in-progress: false
+    env:
+      TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+      PACTLINE_DEMO_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+    steps:
+      - name: Check for test database
+        id: db
+        run: |
+          if [ -z "$TEST_DATABASE_URL" ]; then
+            echo "::notice::TEST_DATABASE_URL secret not set; skipping Postgres integration suites."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Shape checks only; never print the value.
+          case "$TEST_DATABASE_URL" in
+            postgresql://*|postgres://*) ;;
+            *) echo "::error::TEST_DATABASE_URL must start with postgresql:// (no quotes or leading spaces)"; exit 1 ;;
+          esac
+          case "$TEST_DATABASE_URL" in
+            *[[:space:]]*|*\"*|*\'*) echo "::error::TEST_DATABASE_URL contains whitespace or quotes; paste the bare URL"; exit 1 ;;
+          esac
+          case "$TEST_DATABASE_URL" in
+            *-pooler.*) echo "::error::TEST_DATABASE_URL must be the unpooled Neon host (no -pooler)"; exit 1 ;;
+          esac
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.db.outputs.enabled == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.db.outputs.enabled == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.db.outputs.enabled == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.db.outputs.enabled == 'true'
+      - name: 12-scenario eval (scenario 11 on Postgres)
+        if: steps.db.outputs.enabled == 'true'
+        run: |
+          set -o pipefail
+          pnpm --filter @pactline/eval-harness eval 2>&1 | tee eval.log || {
+            # Surface failing scenarios and errors as annotations so they show on the PR.
+            grep -E "FAILED|PENDING|Error|error:|✗|blocked by:" eval.log | head -20 | while IFS= read -r line; do echo "::error title=eval::$line"; done
+            exit 1
+          }
+      - name: Postgres-gated tests (one package at a time)
+        if: steps.db.outputs.enabled == 'true'
+        run: |
+          set -o pipefail
+          pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness test 2>&1 | tee pg-tests.log || {
+            # Surface failing tests and errors as annotations so they show on the PR.
+            grep -E " FAIL |×|Error:|error:|AssertionError|expected" pg-tests.log | head -30 | while IFS= read -r line; do echo "::error title=postgres tests::$line"; done
+            exit 1
+          }

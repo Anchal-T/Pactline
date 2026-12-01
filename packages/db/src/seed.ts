@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import type { DB } from "./client.js";
 import * as t from "./schema/index.js";
+import { seedIncidents } from "./seed-incidents.js";
 
 /*
  * Loads data/fixtures + data/specs into the world store. Idempotent: re-running inserts nothing new
@@ -21,6 +22,7 @@ export interface SeedSummary {
   productConfigurations: number;
   requirementSet: string;
   documents: number;
+  incidents: number;
 }
 
 /** Schedule fixture → schedule-engine ScheduleNetwork (camelCase). */
@@ -57,7 +59,11 @@ export function transcriptionDocuments(reference: Json): Array<{ document: typeo
   }));
 }
 
-export async function seed(db: DB, root: string): Promise<SeedSummary> {
+/**
+ * `sampleIncidents` adds the dashboard sample incidents. Off by default: the demo replay, eval scenarios and
+ * integration tests need the canonical world with no pre-existing incidents.
+ */
+export async function seed(db: DB, root: string, opts: { sampleIncidents?: boolean } = {}): Promise<SeedSummary> {
   const schedule = read(root, "data/fixtures/project-schedule.json");
   const procurement = read(root, "data/fixtures/equipment-packages.json");
   const reference = read(root, "data/specs/pump-reference.json");
@@ -322,6 +328,9 @@ export async function seed(db: DB, root: string): Promise<SeedSummary> {
         .onConflictDoNothing();
     }
 
+    // Sample incidents for the dashboard (opt-in, see above)
+    const incidentCount = opts.sampleIncidents ? await seedIncidents(tx, projectId) : 0;
+
     return {
       project: projectId,
       scheduleRevision: currentId,
@@ -329,6 +338,7 @@ export async function seed(db: DB, root: string): Promise<SeedSummary> {
       productConfigurations: configs.length,
       requirementSet: `${req.id}@${req.revision}`,
       documents: docs.length,
+      incidents: incidentCount,
     };
   });
 }

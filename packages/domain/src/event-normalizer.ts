@@ -43,33 +43,34 @@ export interface NormalizationResult {
 }
 
 /**
- * Configuration for untrusted field patterns by event type
+ * Structural payload fields an untrusted source may set without taint, per event type: identifiers the kernel
+ * resolves against its own records. Every other payload field from an untrusted source is tainted, and so is a
+ * listed field whose value is not identifier-shaped. Unknown event types have no trusted fields.
  */
-const UNTRUSTED_FIELD_PATTERNS: Record<string, string[]> = {
-  VendorCommitmentChanged: [
-    "payload.revised_arrival_date",
-    "payload.reason",
-    "payload.vendor_contact",
-  ],
-  SupplierResponseReceived: [
-    "payload.message",
-    "payload.quoted_price",
-    "payload.quoted_lead_time",
-    "payload.stock_status",
-  ],
-  OfferReceived: [
-    "payload.price",
-    "payload.lead_time",
-    "payload.quoted_arrival_date",
-    "payload.stock_status",
-    "payload.technical_notes",
-  ],
-  SubmittalReceived: [
-    "payload.manufacturer_name",
-    "payload.model_number",
-    "payload.technical_data",
-  ],
+const TRUSTED_PAYLOAD_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  VendorCommitmentChanged: ["payload.po_line_id"],
+  SupplierResponseReceived: ["payload.rfq_id", "payload.supplier_id"],
+  OfferReceived: ["payload.supplier_id", "payload.product_config_id"],
+  SubmittalReceived: ["payload.submittal_id"],
+  ShipmentReceived: ["payload.po_line_id"],
 };
+
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** Deepest payload nesting accepted; deeper payloads are rejected before the recursive taint walk runs. */
+export const MAX_PAYLOAD_DEPTH = 32;
+
+/** True when `value` nests objects/arrays deeper than `max` levels. Iterative, so hostile depth cannot overflow the stack. */
+function exceedsDepth(value: unknown, max: number): boolean {
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop()!;
+    if (!node || typeof node !== "object") continue;
+    if (depth >= max) return true;
+    for (const child of Object.values(node)) stack.push([child, depth + 1]);
+  }
+  return false;
+}
 
 export interface NormalizeOptions {
   /**
@@ -105,6 +106,10 @@ export class EventNormalizer {
     }
 
     const envelope = parseResult.data;
+
+    if (exceedsDepth(envelope.payload, MAX_PAYLOAD_DEPTH)) {
+      return { success: false, error: `Payload nesting exceeds ${MAX_PAYLOAD_DEPTH} levels` };
+    }
 
     // Parse datetime strings
     let occurredAt: Date;
@@ -171,37 +176,15 @@ export class EventNormalizer {
     // Default to untrusted: only a source the caller explicitly vouches for is exempt.
     if (trustedSources.includes(envelope.source)) return [];
 
-    // Get untrusted field patterns for this event type
-    const patterns = UNTRUSTED_FIELD_PATTERNS[envelope.type] || [];
-
-    // Check which patterns exist in the envelope
-    const taintedFields: string[] = [];
-    for (const pattern of patterns) {
-      if (this.fieldExists(envelope, pattern)) {
-        taintedFields.push(pattern);
-      }
-    }
-
-    return taintedFields;
-  }
-
-  /**
-   * Check if a nested field exists in an object
-   * Example: fieldExists(obj, "payload.revised_arrival_date")
-   */
-  private static fieldExists(obj: Record<string, unknown>, path: string): boolean {
-    const parts = path.split(".");
-    let current: any = obj;
-
-    for (const part of parts) {
-      if (current && typeof current === "object" && part in current) {
-        current = current[part];
-      } else {
-        return false;
-      }
-    }
-
-    return current !== undefined;
+    const trusted = TRUSTED_PAYLOAD_FIELDS[envelope.type] ?? [];
+    const tainted: string[] = [];
+    const walk = (value: unknown, path: string) => {
+      if (trusted.includes(path) && typeof value === "string" && IDENTIFIER.test(value)) return;
+      tainted.push(path);
+      if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, `${path}.${k}`);
+    };
+    for (const [k, v] of Object.entries(envelope.payload)) walk(v, `payload.${k}`);
+    return tainted;
   }
 
   /**

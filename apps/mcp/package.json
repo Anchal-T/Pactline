@@ -6,14 +6,15 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "test": "node --import tsx --test test/delivery-risk.test.ts",
     "start": "node --import tsx dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "@pactline/domain": "workspace:*",
     "@pactline/agent-workers": "workspace:*",
+    "@pactline/db": "workspace:*",
+    "@pactline/domain": "workspace:*",
     "@pactline/incident-runtime": "workspace:*",
     "tsx": "^4.19.0",
     "zod": "^3.23.0"
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@pactline/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.9"
   }
 }
