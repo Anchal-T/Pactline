@@ -93,4 +93,10 @@ jobs:
           }
       - name: Postgres-gated tests (one package at a time)
         if: steps.db.outputs.enabled == 'true'
-        run: pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness test
+        run: |
+          set -o pipefail
+          pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness test 2>&1 | tee pg-tests.log || {
+            # Surface failing tests and errors as annotations so they show on the PR.
+            grep -E " FAIL |×|Error:|error:|AssertionError|expected" pg-tests.log | head -30 | while IFS= read -r line; do echo "::error title=postgres tests::$line"; done
+            exit 1
+          }

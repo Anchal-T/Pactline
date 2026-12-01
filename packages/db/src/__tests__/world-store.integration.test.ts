@@ -971,4 +971,27 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     const reqs = await world.engineering.listRequirements(asId<RequirementSetId>(reqSet!.id));
     expect(reqs).toHaveLength(9);
   }, 90_000);
+
+  it("seeds dashboard sample incidents only on request, once, on real material needs", async () => {
+    const count = async (q: ReturnType<typeof sql>) =>
+      Number(((await db.execute(q)).rows[0] as { n: string }).n);
+    const sampleIds = sql`('inc-demo-001', 'inc-demo-002', 'inc-demo-003')`;
+
+    expect((await seed(db, REPO_ROOT)).incidents).toBe(0);
+    expect(await count(sql`SELECT count(*) AS n FROM incidents`)).toBe(0);
+
+    // Foreign keys reject sample incidents that point at unknown material needs, so this fails if they regress.
+    expect((await seed(db, REPO_ROOT, { sampleIncidents: true })).incidents).toBe(3);
+    expect((await seed(db, REPO_ROOT, { sampleIncidents: true })).incidents).toBe(0);
+
+    expect(await count(sql`SELECT count(*) AS n FROM incidents WHERE id IN ${sampleIds}`)).toBe(3);
+    expect(
+      await count(sql`
+        SELECT count(*) AS n FROM incidents i
+        JOIN material_needs m ON m.id = i.material_need_id AND m.package_id = i.package_id
+        WHERE i.id IN ${sampleIds}`),
+    ).toBe(3);
+    // INCIDENT_CREATED + STATUS_CHANGED per incident, written once.
+    expect(await count(sql`SELECT count(*) AS n FROM incident_audit_events WHERE incident_id IN ${sampleIds}`)).toBe(6);
+  }, 90_000);
 });
