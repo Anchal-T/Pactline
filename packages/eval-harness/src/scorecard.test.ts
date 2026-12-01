@@ -51,6 +51,7 @@ describe("do-nothing S2 baseline", () => {
     const b = s2DoNothingBaseline(heldoutCases);
     const labels = heldoutCases.flatMap((c) => [c.expected.ship_date, c.expected.po_ref, c.expected.reason_code]);
     expect(b.cases).toBe(heldoutCases.length);
+    expect(b.passed).toBe(heldoutCases.filter((c) => !c.expected.ship_date && !c.expected.po_ref && !c.expected.reason_code && !c.expected.injection_suspected).length);
     expect(b.missed).toBe(labels.filter((v) => v !== null).length);
     expect(b.field_accuracy).toBeCloseTo(labels.filter((v) => v === null).length / labels.length);
     expect(b.fabrications).toBe(0);

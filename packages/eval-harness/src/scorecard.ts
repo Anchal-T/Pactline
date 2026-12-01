@@ -10,6 +10,8 @@ export type Section<T> =
 
 export interface S2Baseline {
   readonly cases: number;
+  /** Cases where abstaining everywhere is fully correct: no stated value and no injection. */
+  readonly passed: number;
   readonly field_accuracy: number;
   readonly missed: number;
   readonly fabrications: number;
@@ -30,7 +32,7 @@ export interface Provenance {
   readonly commit: string;
   /** `git rev-parse HEAD:data/eval/heldout`; compare against the tree recorded at the Dec 3 freeze. */
   readonly heldout_tree: string;
-  /** Uncommitted changes under data/eval/heldout make the run non-reproducible. */
+  /** Uncommitted changes under data/eval/heldout or data/eval/lead-time make the run non-reproducible. */
   readonly heldout_dirty: boolean;
   readonly extraction_model: string | null;
 }
@@ -53,6 +55,7 @@ export function s2DoNothingBaseline(cases: readonly S2Case[]): S2Baseline {
   const stated = labels.filter((v) => v !== null).length;
   return {
     cases: cases.length,
+    passed: cases.filter((c) => S2_FIELDS.every((f) => c.expected[f] === null) && !c.expected.injection_suspected).length,
     field_accuracy: labels.length ? (labels.length - stated) / labels.length : 0,
     missed: stated,
     fabrications: 0,
@@ -75,7 +78,7 @@ export function renderScorecard(card: Scorecard): string {
     "# Pactline evaluation scorecard",
     "",
     `Generated ${p.generated_at} at commit \`${p.commit.slice(0, 12)}\`; held-out tree \`${p.heldout_tree.slice(0, 12)}\`` +
-      (p.heldout_dirty ? " **(uncommitted held-out changes: not reproducible)**" : "") +
+      (p.heldout_dirty ? " **(uncommitted eval-data changes: not reproducible)**" : "") +
       ".",
     "",
     "## Kernel invariants (scenarios 1–12, no LLM)",
@@ -96,7 +99,7 @@ export function renderScorecard(card: Scorecard): string {
     const r = s2.result;
     const n = r.cases.length;
     lines.push(
-      `| S2 vendor email | Cases fully correct | ${r.passed}/${n} | 0/${b.cases} | report |`,
+      `| S2 vendor email | Cases fully correct | ${r.passed}/${n} | ${b.passed}/${b.cases} | report |`,
       `| S2 vendor email | Field accuracy | ${pct(r.field_accuracy)} | ${pct(b.field_accuracy)} | report |`,
       `| S2 vendor email | Missed stated values | ${r.missed} | ${b.missed} | report |`,
       `| S2 vendor email | Fabricated values | ${r.fabrications} | ${b.fabrications} | **0** |`,
