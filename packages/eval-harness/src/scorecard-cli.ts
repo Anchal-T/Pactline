@@ -21,7 +21,8 @@ function provenance(): Provenance {
     generated_at: new Date().toISOString(),
     commit: git("rev-parse", "HEAD"),
     heldout_tree: git("rev-parse", "HEAD:data/eval/heldout"),
-    heldout_dirty: git("status", "--porcelain", "--", "data/eval/heldout") !== "",
+    // S5 scores data/eval/lead-time, so its CSVs count as held-out data too.
+    heldout_dirty: git("status", "--porcelain", "--", "data/eval/heldout", "data/eval/lead-time") !== "",
     extraction_model: process.env.OPENAI_API_KEY ? loadModelConfig().extraction.model : null,
   };
 }
