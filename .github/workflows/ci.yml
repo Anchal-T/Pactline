@@ -57,9 +57,20 @@ jobs:
           if [ -z "$TEST_DATABASE_URL" ]; then
             echo "::notice::TEST_DATABASE_URL secret not set; skipping Postgres integration suites."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # Shape checks only; never print the value.
+          case "$TEST_DATABASE_URL" in
+            postgresql://*|postgres://*) ;;
+            *) echo "::error::TEST_DATABASE_URL must start with postgresql:// (no quotes or leading spaces)"; exit 1 ;;
+          esac
+          case "$TEST_DATABASE_URL" in
+            *[[:space:]]*|*\"*|*\'*) echo "::error::TEST_DATABASE_URL contains whitespace or quotes; paste the bare URL"; exit 1 ;;
+          esac
+          case "$TEST_DATABASE_URL" in
+            *-pooler.*) echo "::error::TEST_DATABASE_URL must be the unpooled Neon host (no -pooler)"; exit 1 ;;
+          esac
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.db.outputs.enabled == 'true'
       - uses: pnpm/action-setup@v4
@@ -73,7 +84,13 @@ jobs:
         if: steps.db.outputs.enabled == 'true'
       - name: 12-scenario eval (scenario 11 on Postgres)
         if: steps.db.outputs.enabled == 'true'
-        run: pnpm --filter @pactline/eval-harness eval
+        run: |
+          set -o pipefail
+          pnpm --filter @pactline/eval-harness eval 2>&1 | tee eval.log || {
+            # Surface failing scenarios and errors as annotations so they show on the PR.
+            grep -E "FAILED|PENDING|Error|error:|✗|blocked by:" eval.log | head -20 | while IFS= read -r line; do echo "::error title=eval::$line"; done
+            exit 1
+          }
       - name: Postgres-gated tests (one package at a time)
         if: steps.db.outputs.enabled == 'true'
         run: pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness test
