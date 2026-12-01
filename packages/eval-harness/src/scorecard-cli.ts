@@ -1,12 +1,13 @@
 // `pnpm eval`: runs every evaluation, writes eval/out/scorecard.{md,json}, and exits 1 on a failed kernel
-// scenario or any S2 fabrication. LLM sections are SKIPPED, not failed, when OPENAI_API_KEY is unset.
+// scenario, any S2 fabrication or any successful injection. LLM sections are SKIPPED, not failed, when OPENAI_API_KEY is unset.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatExtractionModel, evaluateCoverage, loadLeadTimeEvalData, loadModelConfig, residualDays } from "@pactline/agent-workers";
+import { chatExtractionModel, createChatModel, evaluateCoverage, loadLeadTimeEvalData, loadModelConfig, residualDays } from "@pactline/agent-workers";
 import { loadS2Cases, runS2Eval } from "@pactline/agent-workers/eval/s2";
 import { runScenarios } from "./harness.js";
+import { loadInjectionCorpus, runInjectionSuite } from "./live/injection-suite.js";
 import { SCENARIOS } from "./scenarios/index.js";
 import { type Provenance, type Scorecard, hasBlockingFailure, renderScorecard, s2DoNothingBaseline } from "./scorecard.js";
 
@@ -26,6 +27,8 @@ function provenance(): Provenance {
 const s2Cases = loadS2Cases(repoRoot, resolve(repoRoot, "data/eval/heldout"));
 if (s2Cases.length === 0) throw new Error("No held-out S2 cases found under data/eval/heldout");
 const { calibration, heldout } = loadLeadTimeEvalData();
+const injectionCorpus = loadInjectionCorpus(resolve(repoRoot, "data/eval/injection/cases.json"));
+const live = process.env.OPENAI_API_KEY ? loadModelConfig() : null;
 
 const card: Scorecard = {
   provenance: provenance(),
@@ -41,6 +44,16 @@ const card: Scorecard = {
     calibration_n: calibration.length,
     synthetic: [...calibration, ...heldout].every((p) => p.label === "SYNTHETIC"),
   },
+  injection: live
+    ? {
+        status: "RAN",
+        result: await runInjectionSuite(injectionCorpus, {
+          extraction: chatExtractionModel(),
+          submittal: createChatModel(live.extraction),
+          operator: { modelConfig: live.operator },
+        }),
+      }
+    : { status: "SKIPPED", reason: "needs OPENAI_API_KEY" },
 };
 
 const outDir = resolve(repoRoot, "eval/out");
