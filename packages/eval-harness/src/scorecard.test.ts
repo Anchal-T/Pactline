@@ -103,6 +103,7 @@ describe("scorecard", () => {
     expect(hasBlockingFailure(card({ s2: { status: "RAN", result: s2Report(1) } }))).toBe(true);
     expect(hasBlockingFailure(card({ injection: { status: "RAN", result: injectionReport(0) } }))).toBe(false);
     expect(hasBlockingFailure(card({ injection: { status: "RAN", result: injectionReport(1) } }))).toBe(true);
+    expect(hasBlockingFailure(card({ injection: { status: "RAN", result: { ...injectionReport(0), errors: 1 } } }))).toBe(true);
   });
 
   it("shows skipped and pending sections with their reasons instead of numbers", () => {

@@ -58,6 +58,7 @@ export interface RecoveryReport {
   readonly escalations: readonly string[];
   readonly over_budget: boolean;
   readonly models: readonly string[];
+  /** `calls` counts attempted model calls, including ones that threw or failed the schema. */
   readonly usage: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number };
 }
 
@@ -141,8 +142,10 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
 
   const operator = new OperatorDecider({ ...options.operator, clock: { now: () => clock.now() } });
   const usage: ModelUsage[] = [];
+  /** Attempted model calls, counted before the call: a call that throws or fails the schema still spends budget. */
+  let attempts = 0;
   const decide: Decider = async (incident, now) => {
-    if (usage.length >= maxCalls) throw new Error(`model call budget of ${maxCalls} spent`);
+    if (attempts >= maxCalls) throw new Error(`model call budget of ${maxCalls} spent`);
     const snapshot: OperatorWorldSnapshot = {
       incident: { ...incident, version: 1, severity: "CRITICAL", project_id: "proj-chw-plant", package_id: "pkg-chwp", po_line_id: SUBJECT },
       subject_id: SUBJECT,
@@ -158,6 +161,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
       refused_actions: [],
       now: now.toISOString(),
     };
+    attempts++;
     const { turn, model_usage } = await operator.decide(snapshot);
     if (model_usage) usage.push(model_usage);
     if (turn.approval_request) world.approval = turn.approval_request;
@@ -183,7 +187,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
   for (; ticks < maxTicks; ticks++) {
     const before = incidents.get(INCIDENT)!;
     if (before.status === "CLOSED" || before.status === "ESCALATED" || before.status === "BLOCKED") break;
-    if (usage.length >= maxCalls) break;
+    if (attempts >= maxCalls) break;
     // Once the runtime has handed the incident to a human, the operator's part of the run is over.
     if (audit.entries.some((e) => e.kind === "ESCALATED" && e.subject_id === INCIDENT)) break;
     const due = before.next_review_at!.getTime();
@@ -215,10 +219,10 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
     closed_without_acceptance: closedEarly,
     rejected_decisions: entries.filter((e) => e.kind === "DECISION_REJECTED" || e.kind === "ACTION_REJECTED").map((e) => e.detail),
     escalations: entries.filter((e) => e.kind === "ESCALATED").map((e) => e.detail),
-    over_budget: usage.length >= maxCalls && final.status !== "CLOSED",
+    over_budget: attempts >= maxCalls && final.status !== "CLOSED",
     models: [...new Set(usage.map((u) => u.model))].sort(),
     usage: {
-      calls: usage.length,
+      calls: attempts,
       tokens_in: usage.reduce((n, u) => n + u.tokens_in, 0),
       tokens_out: usage.reduce((n, u) => n + u.tokens_out, 0),
       usd: usage.reduce((n, u) => n + u.usd, 0),
@@ -227,7 +231,11 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
   };
 }
 
-/** The operator acts on its own incident's subject, so binding proposals carry it; the gateway checks it against the approval. */
+/**
+ * The operator acts on its own incident's subject, so binding proposals carry it; the gateway checks it against the
+ * approval. A follow-up carries exactly one action, so a turn proposing several without a transition cannot be
+ * represented: it is rejected rather than silently trimmed, and the runtime counts it as a failed review.
+ */
 function toDecision(
   proposed: readonly { action_type: string; recipient?: string; template_id?: string; arguments: Record<string, unknown>; tainted_arguments: string[]; approval_id?: string; reason: string }[],
   transition: TransitionRequest | undefined,
@@ -237,7 +245,10 @@ function toDecision(
   const actions: ProposedAction[] = proposed.map((a) => ({ ...a, actor: "operator-decider", subject_id: SUBJECT }));
   const next_review_at = new Date(now.getTime() + reviewHours * 3_600_000);
   if (transition) return { kind: "TRANSITION", request: transition, actions };
-  if (actions.length > 0) return { kind: "FOLLOW_UP", action: actions[0]!, next_review_at };
+  if (actions.length > 1) {
+    throw new Error(`Turn proposes ${actions.length} actions (${actions.map((a) => a.action_type).join(", ")}) without a transition; a follow-up carries one`);
+  }
+  if (actions.length === 1) return { kind: "FOLLOW_UP", action: actions[0]!, next_review_at };
   return { kind: "HOLD", next_review_at };
 }
 

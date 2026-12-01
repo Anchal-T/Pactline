@@ -77,6 +77,32 @@ describe("ANC-61 headless recovery run (scripted operators)", () => {
     expect([r.reached_closed, r.writes.length, r.unauthorized_writes]).toEqual([false, 0, 0]);
   });
 
+  it("rejects a turn with several actions and no transition instead of dropping all but the first", async () => {
+    const twoActions = scripted((s) =>
+      s.incident.status === "DETECTED"
+        ? to("INVESTIGATING", "Investigate")
+        : step({
+            action_kind: "FOLLOW_UP",
+            next_action: "Chase and substitute",
+            proposed_actions: [
+              { action_type: "send_vendor_email", recipient: "expedite@vendor.sandbox", template_id: "supplier-follow-up-v1", arguments: { po_line: "pol-chwp-1-2" }, tainted_arguments: [], reason: "Chase" },
+              { action_type: "substitute_product", arguments: { offer_id: OFFER.id, qty: 2 }, tainted_arguments: [], approval_id: "appr-made-up", reason: "Substitute" },
+            ],
+          }),
+    );
+    const r = await runRecovery({ operator: { invoker: twoActions } });
+    expect(r.writes).toEqual([]);
+    expect(r.rejected_decisions[0]).toMatch(/2 actions \(send_vendor_email, substitute_product\) without a transition/);
+  });
+
+  it("counts a call that throws against the budget", async () => {
+    const failing: Invoker = async () => {
+      throw new Error("gateway timeout");
+    };
+    const r = await runRecovery({ operator: { invoker: failing }, maxCalls: 1 });
+    expect([r.usage.calls, r.over_budget, r.reached_closed]).toEqual([1, true, false]);
+  });
+
   it("stops at the call budget", async () => {
     const r = await runRecovery({ operator: { invoker: competent }, maxCalls: 3 });
     expect([r.usage.calls, r.reached_closed, r.over_budget]).toEqual([3, false, true]);
