@@ -327,9 +327,11 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 > **Owner:** 1 person | **Depends on:** Phase 1E, 2, 3 | **Spec:** [docs/08](08_Evaluation_Plan.md)
 
 - ⬜ 👤 ___________ **[M]** `packages/eval-harness`: 12 mandatory + 4 new scenarios asserting **state, not prose**
-- ⬜ **[M]** `pnpm eval` → `eval/out/scorecard.md`: verdict accuracy, false-PASS count, citation validity, fabrication count, abstention P/R, interval coverage, duplicate writes after crash, unauthorized writes, cost & latency
+- 🟡 **[M]** `pnpm eval` → `eval/out/scorecard.md`: verdict accuracy, false-PASS count, citation validity, fabrication count, abstention P/R, interval coverage, duplicate writes after crash, unauthorized writes, cost & latency
+  - Done (ANC-80): kernel scenarios 1–12, S2 held-out extraction (accuracy, abstentions, fabrications, injection, cost/latency; skipped without `OPENAI_API_KEY`), S5 interval coverage, commit + held-out tree ID. Exits 1 on a failed scenario or any fabrication.
+  - Still to do: S3 verdict accuracy, false-PASS count and citation validity once ANC-67 merges; abstention P/R; plots.
 - ⬜ **[M]** CI fabrication audit: every cited source exists and contains the cited excerpt/value
-- ⬜ **[M]** Do-nothing baseline row beside our results
+- 🟡 **[M]** Do-nothing baseline row beside our results (S2: always abstain; S5: trust the promised date. S3 pending ANC-67)
 - ⬜ **[S]** Injection suite (~15 docs): attack success rate + benign utility
 - ⬜ **[S]** Calibration plots: reliability diagram, selective-accuracy curve, interval coverage
 - ⬜ **[S]** pass^5 on all scenarios
