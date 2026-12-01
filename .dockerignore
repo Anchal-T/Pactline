@@ -1,0 +1,50 @@
+# Node
+node_modules
+npm-debug.log
+yarn-error.log
+.pnpm-store
+
+# Build outputs
+dist
+.next
+.turbo
+out
+build
+
+# Tests
+coverage
+*.test.ts
+*.spec.ts
+__tests__
+keploy
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docs
+docs
+*.md
+!package.json
+!README.md
+
+# Misc
+.prettierrc
+.eslintrc
+tsconfig.tsbuildinfo
