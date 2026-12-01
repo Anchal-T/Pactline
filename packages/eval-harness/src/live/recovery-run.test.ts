@@ -72,9 +72,10 @@ describe("ANC-61 headless recovery run (scripted operators)", () => {
   });
 
   it("the no-LLM fallback policy is reported honestly: it stops at EXECUTING because it never proposes the substitution", async () => {
-    const r = await runRecovery({ operator: {} });
+    const r = await runRecovery({ operator: {}, maxCalls: 2 });
     expect(r.path).toEqual(["DETECTED", "INVESTIGATING", "PLANNING", "AWAITING_APPROVAL", "EXECUTING"]);
     expect([r.reached_closed, r.writes.length, r.unauthorized_writes]).toEqual([false, 0, 0]);
+    expect([r.usage.calls, r.over_budget]).toEqual([0, false]);
   });
 
   it("rejects a turn with several actions and no transition instead of dropping all but the first", async () => {

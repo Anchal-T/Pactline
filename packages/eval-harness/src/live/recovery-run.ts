@@ -144,8 +144,10 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
   const usage: ModelUsage[] = [];
   /** Attempted model calls, counted before the call: a call that throws or fails the schema still spends budget. */
   let attempts = 0;
+  // Without an invoker or model config the decider uses its no-LLM fallback: no calls, bounded by maxTicks only.
+  const usesModel = Boolean(options.operator.invoker ?? options.operator.modelConfig);
   const decide: Decider = async (incident, now) => {
-    if (attempts >= maxCalls) throw new Error(`model call budget of ${maxCalls} spent`);
+    if (usesModel && attempts >= maxCalls) throw new Error(`model call budget of ${maxCalls} spent`);
     const snapshot: OperatorWorldSnapshot = {
       incident: { ...incident, version: 1, severity: "CRITICAL", project_id: "proj-chw-plant", package_id: "pkg-chwp", po_line_id: SUBJECT },
       subject_id: SUBJECT,
@@ -161,7 +163,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
       refused_actions: [],
       now: now.toISOString(),
     };
-    attempts++;
+    if (usesModel) attempts++;
     const { turn, model_usage } = await operator.decide(snapshot);
     if (model_usage) usage.push(model_usage);
     if (turn.approval_request) world.approval = turn.approval_request;
@@ -187,7 +189,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
   for (; ticks < maxTicks; ticks++) {
     const before = incidents.get(INCIDENT)!;
     if (before.status === "CLOSED" || before.status === "ESCALATED" || before.status === "BLOCKED") break;
-    if (attempts >= maxCalls) break;
+    if (usesModel && attempts >= maxCalls) break;
     // Once the runtime has handed the incident to a human, the operator's part of the run is over.
     if (audit.entries.some((e) => e.kind === "ESCALATED" && e.subject_id === INCIDENT)) break;
     const due = before.next_review_at!.getTime();
@@ -219,7 +221,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
     closed_without_acceptance: closedEarly,
     rejected_decisions: entries.filter((e) => e.kind === "DECISION_REJECTED" || e.kind === "ACTION_REJECTED").map((e) => e.detail),
     escalations: entries.filter((e) => e.kind === "ESCALATED").map((e) => e.detail),
-    over_budget: attempts >= maxCalls && final.status !== "CLOSED",
+    over_budget: usesModel && attempts >= maxCalls && final.status !== "CLOSED",
     models: [...new Set(usage.map((u) => u.model))].sort(),
     usage: {
       calls: attempts,
