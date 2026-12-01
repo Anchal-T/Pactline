@@ -213,7 +213,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ### 3G — Pre-UI Verification
 - ✅ Implement the 12 required scenarios. All 12 mandatory scenarios are implemented in [Scenario suite](../packages/eval-harness/src/scenarios/index.ts), plus `operator-e2e.test.ts`.
-- 🟡 Pass all 12 scenarios against an isolated Neon branch using `VirtualClock` and a fault-injecting `SandboxExternalAdapter` (11/12 pass locally; scenario 11 passes once `TEST_DATABASE_URL` points to an isolated Neon branch). [Verification targets](../AGENTS.md#6-verification-target-12-mandatory-scenarios)
+- ✅ Pass all 12 scenarios against an isolated Neon branch using `VirtualClock` and a fault-injecting `SandboxExternalAdapter`. 12/12 pass on the Neon `test-eval` branch, and GitHub Actions runs them on every PR (`.github/workflows/ci.yml`, `postgres` job, `TEST_DATABASE_URL` secret). The first green run was on PR #22 (ANC-60). [Verification targets](../AGENTS.md#6-verification-target-12-mandatory-scenarios)
 
 ---
 

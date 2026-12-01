@@ -305,11 +305,12 @@ ws.on('message', (data) => console.log('Update:', JSON.parse(data)));
 
 ### Why Seed Incidents in `seed.ts` Instead of Separate Script?
 
-**Chosen**: Inline in `seed()` transaction  
+**Chosen**: Inside the `seed()` transaction, but **opt-in**: `seed(db, root, { sampleIncidents: true })`  
 **Reasoning**:
 1. **Idempotency**: Seed runs multiple times (dev setup, CI, test isolation)
 2. **Referential integrity**: Incidents reference packages/needs → must exist first
-3. **Single command**: `pnpm db:seed` does everything
+3. **Single command**: `pnpm db:seed` (`scripts/seed-db.ts`) passes `sampleIncidents: true`, so it still does everything for the dashboard
+4. **Off by default** (PR #22): the demo replay, eval scenarios and integration tests need the canonical world with no existing incidents. With the samples always on, the persisted replay found 4 incidents instead of 1 and failed.
 
 ---
 

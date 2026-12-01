@@ -247,6 +247,8 @@ approvalRequest = buildApprovalRequest({
 { packageId: "pkg-pump-tie-in-001", materialNeedId: "need-piping-tie-in-chw" },
 ```
 
+**Correction (PR #22):** these three material need IDs don't exist in `data/fixtures/equipment-packages.json`. The foreign key made every `seed()` roll back, including `pnpm db:seed`. The incidents now use the fixture IDs for each package: `need-pump-chw-001`, `need-pump-anchor-001` and `need-pump-tie-in-001`. A test in `world-store.integration.test.ts` checks that each incident's material need belongs to its package.
+
 ---
 
 ### 14. ✅ Closed pages reconnect
