@@ -2,6 +2,11 @@ import type { MatchDecision } from "./matcher.js";
 import { jaroWinkler } from "./similarity.js";
 
 export const VENDOR_REGISTRY_IDS = ["gstin", "cin", "sam_uei"] as const;
+export const VENDOR_REGISTRY_ID_FORMATS = {
+  gstin: /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i,
+  cin: /^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/i,
+  sam_uei: /^[A-Z0-9]{12}$/i,
+};
 
 export interface VendorIdentity {
   name: string;
@@ -17,10 +22,13 @@ export function matchVendorIdentity(
   jurisdiction: "IN" | "US",
 ): { decision: MatchDecision; confidence: number } {
   const identifiers = jurisdiction === "IN" ? (["gstin", "cin"] as const) : (["sam_uei"] as const);
-  const comparable = identifiers.filter((key) => vendor[key]?.trim() && registryVendor[key]?.trim());
-  if (comparable.some((key) => vendor[key]?.trim().toUpperCase() !== registryVendor[key]?.trim().toUpperCase())) {
-    return { decision: "NON_MATCH", confidence: 0 };
-  }
+  const comparable = identifiers.flatMap((key) => {
+    const requested = vendor[key]?.trim().toUpperCase() ?? "";
+    const recorded = registryVendor[key]?.trim().toUpperCase() ?? "";
+    const format = VENDOR_REGISTRY_ID_FORMATS[key];
+    return format.test(requested) && format.test(recorded) ? [requested === recorded] : [];
+  });
+  if (comparable.includes(false)) return { decision: "NON_MATCH", confidence: 0 };
   if (comparable.length) return { decision: "MATCH", confidence: 1 };
 
   const name = normalizeName(vendor.name);

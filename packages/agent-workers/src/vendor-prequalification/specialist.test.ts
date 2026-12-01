@@ -51,13 +51,13 @@ describe("vendor pre-qualification", () => {
     expect(possible.evidence).toEqual([]);
     expect(possible.handoff?.reason_code).toBe("LOW_CONFIDENCE");
     expect(possible.result.scorecard.every((row) => row.status === "UNKNOWN")).toBe(true);
-    const contradictory = await prequalifyVendor({ ...request, vendor: { ...vendor, gstin: "00YYYYY0000Y0Y0" } }, { registry, now });
+    const contradictory = await prequalifyVendor({ ...request, vendor: { ...vendor, gstin: "00YYYYY0000Y0Z0" } }, { registry, now });
     expect(contradictory.result.possible_matches).toEqual([]);
     expect(contradictory.result.overall).toBe("UNKNOWN");
   });
 
   it("uses the canonical vendor for EntityRef inputs and emits a cited debarment assertion", async () => {
-    const result = await prequalifyVendor({ ...request, vendor: { type: "vendor", id: "pl:vendor:ven-002", external_ids: { gstin: "00YYYYY0000Y0Y0" } } }, {
+    const result = await prequalifyVendor({ ...request, vendor: { type: "vendor", id: "pl:vendor:ven-002", external_ids: { gstin: "00YYYYY0000Y0Z0" } } }, {
       registry: [record()], now,
       getVendorIdentity: async (id) => id === "ven-002" ? vendor : null,
     });
@@ -79,6 +79,19 @@ describe("vendor pre-qualification", () => {
   });
 
   it("rejects a cache entry that assigns a record to an ID absent from its citation", () => {
-    expect(VendorRegistryCacheSchema.safeParse([record({ record_text: "00YYYYY0000Y0Y0 | Active debarment" })]).success).toBe(false);
+    expect(VendorRegistryCacheSchema.safeParse([record({ record_text: "00YYYYY0000Y0Z0 | Active debarment" })]).success).toBe(false);
+  });
+
+  it("matches US registry records by UEI and rejects incomplete registration IDs", async () => {
+    const usVendor = { name: "Sandbox US Pump Supply", sam_uei: "A1B2C3D4E5F6" };
+    const registry = VendorRegistryCacheSchema.parse([record({
+      vendor: usVendor, jurisdiction: "US", dimension: "registration", observation: "inactive",
+      record_text: "Sandbox US Pump Supply | A1B2C3D4E5F6 | Inactive registration",
+    })]);
+    const result = await prequalifyVendor({ vendor: usVendor, jurisdiction: "US", scope: "install" }, { registry, now });
+    expect(result.result).toMatchObject({ overall: "FAIL", match_confidence: 1 });
+    expect(VendorRegistryCacheSchema.safeParse([record({
+      vendor: { ...vendor, gstin: "000" }, record_text: "000 | Active debarment",
+    })]).success).toBe(false);
   });
 });

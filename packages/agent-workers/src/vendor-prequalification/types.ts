@@ -1,5 +1,5 @@
 import { ConfidenceSchema, EntityRefSchema, EXCERPT_MAX, LocatorSchema } from "@pactline/domain";
-import { VENDOR_REGISTRY_IDS } from "@pactline/entity-resolver";
+import { VENDOR_REGISTRY_IDS, VENDOR_REGISTRY_ID_FORMATS } from "@pactline/entity-resolver";
 import { z } from "zod";
 
 const jurisdiction = z.enum(["IN", "US"]);
@@ -19,12 +19,12 @@ export const registryRules: Record<(typeof registryDimensions)[number], Readonly
   performance_history: { satisfactory: "PASS", adverse: "FLAG" },
 };
 
-const registryId = z.string().trim().regex(/^[A-Za-z0-9]+$/).max(32).optional();
+const registryId = (key: (typeof VENDOR_REGISTRY_IDS)[number]) => z.string().trim().regex(VENDOR_REGISTRY_ID_FORMATS[key], `Invalid ${key} format`).optional();
 export const NamedVendorSchema = z.object({
   name: z.string().trim().min(1).max(256),
-  gstin: registryId,
-  cin: registryId,
-  sam_uei: registryId,
+  gstin: registryId("gstin"),
+  cin: registryId("cin"),
+  sam_uei: registryId("sam_uei"),
   website: z.string().url().optional(),
 }).strict();
 
