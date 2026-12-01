@@ -152,6 +152,8 @@ export interface OperatorWorldSnapshot {
   };
   readonly subject_id: string;
   readonly pins: RevisionPins;
+  /** Granted approval for the current pins, if any. The state machine re-checks it on AWAITING_APPROVAL -> EXECUTING. */
+  readonly approval_id?: string;
   readonly active_plan: OperatorPlan | null;
   readonly specialist_results: readonly {
     readonly specialist: OperatorSpecialist;

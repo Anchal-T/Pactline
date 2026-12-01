@@ -31,7 +31,8 @@ describe("demo replay CLI", () => {
       const { status, error } = spawnSync(process.execPath, ["--import", tsx, runner, path, ...args], {
         cwd: root,
         stdio: ["ignore", logFd, logFd],
-        timeout: 10_000,
+        // The persisted replay makes Neon round trips for every event (80-200+ s for all six paths, depending on latency).
+        timeout: args.includes("--postgres") ? 540_000 : 10_000,
       });
       if (error) throw error;
       return { status, output: readFileSync(log, "utf8") };

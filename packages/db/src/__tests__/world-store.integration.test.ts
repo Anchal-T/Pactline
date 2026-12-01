@@ -32,12 +32,15 @@ import {
   PostgresEventStore,
   PostgresGatewayStore,
   PostgresResultCache,
+  seed,
   WorldStore,
   type DB,
   type PgPool,
 } from "../index.js";
 import { AllocationExceededError } from "../stores/procurement-repo.js";
-import { seedDatabase } from "../../../../scripts/seed-db.js";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const TEST_URL = process.env.TEST_DATABASE_URL;
 
@@ -109,6 +112,8 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         specialist_result_cache,
         entity_record_history,
         specialist_tasks,
+        incident_issue_acks,
+        incident_action_proposals,
         action_receipts,
         event_series_versions,
         domain_events,
@@ -946,9 +951,9 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     }
   });
 
-  it("seedDatabase is idempotent across repeated executions", async () => {
-    await seedDatabase(TEST_URL!);
-    await seedDatabase(TEST_URL!);
+  it("seed is idempotent across repeated executions", async () => {
+    await seed(db, REPO_ROOT);
+    await seed(db, REPO_ROOT);
 
     const proj = await world.schedule.getProject(ids.demoProject);
     expect(proj?.name).toContain("Commercial HVAC");
