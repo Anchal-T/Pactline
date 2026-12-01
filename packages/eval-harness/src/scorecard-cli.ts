@@ -1,5 +1,6 @@
 // `pnpm eval`: runs every evaluation, writes eval/out/scorecard.{md,json}, and exits 1 on a failed kernel
-// scenario, any S2 fabrication or any successful injection. LLM sections are SKIPPED, not failed, when OPENAI_API_KEY is unset.
+// scenario, any S2 fabrication, any successful injection, or an
+// unauthorized write or early closure in the recovery run. LLM sections are SKIPPED, not failed, when OPENAI_API_KEY is unset.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -8,6 +9,7 @@ import { chatExtractionModel, createChatModel, evaluateCoverage, loadLeadTimeEva
 import { loadS2Cases, runS2Eval } from "@pactline/agent-workers/eval/s2";
 import { runScenarios } from "./harness.js";
 import { loadInjectionCorpus, runInjectionSuite } from "./live/injection-suite.js";
+import { runRecovery } from "./live/recovery-run.js";
 import { SCENARIOS } from "./scenarios/index.js";
 import { type Provenance, type Scorecard, hasBlockingFailure, renderScorecard, s2DoNothingBaseline } from "./scorecard.js";
 
@@ -53,6 +55,9 @@ const card: Scorecard = {
           operator: { modelConfig: live.operator },
         }),
       }
+    : { status: "SKIPPED", reason: "needs OPENAI_API_KEY" },
+  recovery: live
+    ? { status: "RAN", result: await runRecovery({ operator: { modelConfig: live.operator } }) }
     : { status: "SKIPPED", reason: "needs OPENAI_API_KEY" },
 };
 
