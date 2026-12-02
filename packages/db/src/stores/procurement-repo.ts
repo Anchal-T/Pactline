@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   AcceptanceId,
   ActivityId,
@@ -609,6 +609,18 @@ export class ProcurementRepo {
       .where(eq(fulfillmentAllocations.poLineId, poLineId));
 
     return { line, allocations: allocs };
+  }
+
+  async getAcceptedQuantityForNeed(poLineId: POLineId, materialNeedId: MaterialNeedId): Promise<number> {
+    const [row] = await this.db
+      .select({ quantity: sql<string>`COALESCE(SUM(${acceptances.acceptedQty}), 0)` })
+      .from(acceptances)
+      .where(and(
+        eq(acceptances.poLineId, poLineId),
+        eq(acceptances.materialNeedId, materialNeedId),
+        inArray(acceptances.disposition, ["ACCEPTED", "CONDITIONAL"]),
+      ));
+    return Number(row!.quantity);
   }
 
   async hasFulfillmentAllocation(id: AllocationId): Promise<boolean> {

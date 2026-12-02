@@ -67,6 +67,14 @@ This is a **pnpm workspace monorepo** with:
 - **apps/mcp** — MCP server for Kaya integration
 - **packages/** — Shared libraries (see [AGENTS.md](AGENTS.md) for module boundaries)
 
+## Evaluation
+
+```bash
+pnpm eval   # scorecard -> eval/out/scorecard.md
+```
+
+Runs kernel scenarios 1–12 and the held-out specialist evals, with a do-nothing baseline beside each result. Set `OPENAI_API_KEY` to include S2 extraction and `TEST_DATABASE_URL` (an isolated Neon branch) to include scenario 11. See [docs/08](docs/08_Evaluation_Plan.md).
+
 ## Documentation
 
 See [docs/README.md](docs/README.md) for the full specification index.

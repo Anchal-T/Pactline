@@ -150,6 +150,7 @@ function headAtFlow(requirement: HeadAtFlowRequirement, curve: ValidatedCurve): 
     explanation: `Head at ${requirement.flowM3h} m³/h is ${round(head.value)} m; required ≥ ${requirement.minHeadM} m${toleranceNote}`,
     evidenceRefs: refs,
     observed: round(head.value),
+    margin: head.value - threshold,
   };
 }
 
@@ -181,6 +182,7 @@ function efficiencyAtDuty(
     explanation: `${label} at ${requirement.flowM3h} m³/h is ${round(efficiency, 1)}%; required ≥ ${requirement.minEfficiencyPct}%`,
     evidenceRefs: refs,
     observed: round(efficiency, 2),
+    margin: efficiency - requirement.minEfficiencyPct,
   };
 }
 
@@ -200,6 +202,7 @@ function npshMargin(requirement: NpshMarginRequirement, curve: ValidatedCurve): 
     explanation: `NPSHr at ${requirement.flowM3h} m³/h is ${round(npshr.value, 2)} m; margin to NPSHa ${requirement.npshAvailableM} m is ${round(margin, 2)} m; required ≥ ${requirement.minMarginM} m`,
     evidenceRefs: refs,
     observed: round(margin, 3),
+    margin: margin - requirement.minMarginM,
   };
 }
 
