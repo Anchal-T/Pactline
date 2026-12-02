@@ -78,6 +78,49 @@ describe("vendor pre-qualification", () => {
     expect(replay.idempotency_key).toBe(result.idempotency_key);
   });
 
+  it("does not clear a separate exclusion at another locator on the same registry page", async () => {
+    const active = record();
+    const cleared = record({
+      observation: "clear",
+      record_text: "00ZZZZZ0000Z0Z0 | Order B cleared",
+      source: { ...active.source, locator: { row: 2 }, retrieved_at: "2026-12-01T05:00:00Z" },
+    });
+    const result = await prequalifyVendor(request, { registry: [active, cleared], now });
+
+    expect(result.result.scorecard.find((row) => row.dimension === "debarment")?.status).toBe("FAIL");
+    expect(result.evidence.map((ref) => ref.excerpt)).toContain(active.record_text);
+  });
+
+  it("requests a refresh when an older primary snapshot has no explicit validity date", async () => {
+    const active = record();
+    const registry = [record({
+      source: { ...active.source, retrieved_at: "2025-12-01T10:00:00Z", trust_tier: "primary" },
+    })];
+    const result = await prequalifyVendor(request, { registry, now });
+
+    expect(result.result.scorecard.find((row) => row.dimension === "debarment")).toMatchObject({
+      status: "UNKNOWN", confidence: { tier: "INSUFFICIENT_EVIDENCE" }, evidence: [],
+    });
+    expect(result.handoff).toMatchObject({ reason_code: "MISSING_EVIDENCE", question: expect.stringContaining("debarment") });
+    const documented = { ...registry[0]!, source: { ...registry[0]!.source, expires_at: "2026-12-02T00:00:00Z" } };
+    const current = await prequalifyVendor(request, { registry: [documented], now });
+    expect(current.result.scorecard.find((row) => row.dimension === "debarment")?.status).toBe("FAIL");
+  });
+
+  it("updates the same registry order by stable ID when its locator changes", async () => {
+    const active = record({ record_id: "order-A" });
+    const cleared = record({
+      record_id: active.record_id,
+      observation: "clear",
+      record_text: "00ZZZZZ0000Z0Z0 | Order A cleared",
+      source: { ...active.source, locator: { row: 2 }, retrieved_at: "2026-12-01T05:00:00Z" },
+    });
+    const result = await prequalifyVendor(request, { registry: VendorRegistryCacheSchema.parse([active, cleared]), now });
+
+    expect(result.result.scorecard.find((row) => row.dimension === "debarment")?.status).toBe("PASS");
+    expect(result.evidence).toMatchObject([{ excerpt: cleared.record_text, expires_at: "2027-03-01T05:00:00.000Z" }]);
+  });
+
   it("rejects a cache entry that assigns a record to an ID absent from its citation", () => {
     expect(VendorRegistryCacheSchema.safeParse([record({ record_text: "00YYYYY0000Y0Z0 | Active debarment" })]).success).toBe(false);
   });

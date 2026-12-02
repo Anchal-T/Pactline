@@ -41,6 +41,7 @@ const RegistrySnapshotSchema = z.object({
   jurisdiction,
   scope: z.enum(["both", ...scope.options]).default("both"),
   dimension: z.enum(registryDimensions),
+  record_id: z.string().trim().min(1).max(160).optional(),
   observation: z.string().min(1),
   source: z.object({
     kind: z.enum(["public_registry", "po"]).default("public_registry"),

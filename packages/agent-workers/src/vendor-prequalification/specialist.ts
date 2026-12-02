@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { AssertionSchema, specialistResultSchema, type Confidence, type Finding, type HumanHandoff, type SourceRef, type SpecialistResult } from "@pactline/domain";
+import { AssertionSchema, canonicalJson, specialistResultSchema, type Confidence, type Finding, type HumanHandoff, type SourceRef, type SpecialistResult } from "@pactline/domain";
 import { idempotencyKey, sha256Hex } from "@pactline/domain/server";
 import { matchVendorIdentity, type VendorIdentity } from "@pactline/entity-resolver";
 import { contentDigest } from "../framework/content-digest.js";
@@ -20,6 +20,8 @@ const specialist = "vendor_prequalification";
 const version = "1.0.0";
 const envelopeSchema = specialistResultSchema(PrequalScorecardSchema);
 const priority = { PASS: 0, FLAG: 1, FAIL: 2 };
+const DAY_MS = 86_400_000;
+const DEFAULT_VALIDITY_DAYS = 90;
 
 export interface PrequalifyVendorDeps {
   registry: readonly RegistrySnapshot[];
@@ -75,7 +77,7 @@ export async function prequalifyVendor(rawInput: PrequalifyVendorInput, deps: Pr
       : "Can procurement review the flagged vendor criteria before qualification?",
     options: [{ id: "review_vendor_evidence", label: "Review vendor evidence", effect: "Verify the vendor's identity, registry records and supporting documents." }],
     required_role: "PROCUREMENT_MANAGER",
-    due_by: new Date(now.getTime() + 86_400_000).toISOString(),
+    due_by: new Date(now.getTime() + DAY_MS).toISOString(),
     blocking: true,
     context_refs: evidence.map((ref) => ref.ref_id),
   } : null;
@@ -133,25 +135,37 @@ export async function prequalifyVendor(rawInput: PrequalifyVendorInput, deps: Pr
   });
 }
 
+function expiresAt(snapshot: RegistrySnapshot): number {
+  const { expires_at, retrieved_at } = snapshot.source;
+  return expires_at ? Date.parse(expires_at) : Date.parse(retrieved_at) + DEFAULT_VALIDITY_DAYS * DAY_MS;
+}
+
 function isCurrent(snapshot: RegistrySnapshot, now: Date): boolean {
-  return !snapshot.source.expires_at || Date.parse(snapshot.source.expires_at) > now.getTime();
+  return expiresAt(snapshot) > now.getTime();
+}
+
+function recordKey(snapshot: RegistrySnapshot): string {
+  const { uri, locator } = snapshot.source;
+  const identity = snapshot.record_id ? { id: snapshot.record_id }
+    : Object.keys(locator).length ? { locator } : { excerpt: snapshot.record_text };
+  return canonicalJson([uri, snapshot.dimension, snapshot.scope, identity]);
 }
 
 function currentRecords(snapshots: RegistrySnapshot[], now: Date): CitedSnapshot[] {
-  const sourceKey = (snapshot: RegistrySnapshot) => JSON.stringify([snapshot.source.uri, snapshot.dimension, snapshot.scope]);
   const newest = new Map<string, number>();
   for (const snapshot of snapshots) {
-    const key = sourceKey(snapshot);
+    const key = recordKey(snapshot);
     newest.set(key, Math.max(newest.get(key) ?? -Infinity, Date.parse(snapshot.source.retrieved_at)));
   }
   const records = new Map<string, CitedSnapshot>();
   for (const snapshot of snapshots) {
-    if (newest.get(sourceKey(snapshot)) !== Date.parse(snapshot.source.retrieved_at) || !isCurrent(snapshot, now)) continue;
+    if (newest.get(recordKey(snapshot)) !== Date.parse(snapshot.source.retrieved_at) || !isCurrent(snapshot, now)) continue;
     const ref: SourceRef = {
       ...snapshot.source,
       ref_id: `s7.registry.${contentDigest([snapshot]).slice("sha256:".length)}`,
       content_hash: `sha256:${sha256Hex(snapshot.record_text)}`,
       excerpt: snapshot.record_text,
+      expires_at: snapshot.source.expires_at ?? new Date(expiresAt(snapshot)).toISOString(),
     };
     records.set(ref.ref_id, { snapshot, ref });
   }
