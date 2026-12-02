@@ -51,6 +51,31 @@ describe("assessDeliveryRisk", () => {
     expect(result.p_on_time).toBe(1);
   });
 
+  it("counts predecessor slip for each downstream need linked to the same PO line", () => {
+    const { snapshot } = fixture({ forecast: "2027-01-05" });
+    const assessed = assessDeliveryRisk(input({ target_date: "2027-01-11", iterations: 100 }), {
+      ...snapshot,
+      needs: [...snapshot.needs, {
+        id: asId<MaterialNeedId>("need-commission"),
+        activityId: asId<ActivityId>("commission"),
+        requiredUsableDate: "2027-01-07",
+        readinessBufferDays: 0,
+      }],
+    }, fixedNow);
+
+    expect(assessed.status).toBe("OK");
+    expect(assessed.result.affected_activities).toContainEqual(expect.objectContaining({
+      activity_id: "commission", baseline_start: "2027-01-07", projected_start: "2027-01-08",
+    }));
+    expect(assessed.result.needs[1]).toMatchObject({
+      material_need_id: "need-commission",
+      forecast_usable_date: "2027-01-05",
+      impact_class: "WARNING",
+      float_workdays: 1,
+      float_consumed_workdays: 1,
+    });
+  });
+
   it("compares recovery scenarios against the same fixed project deadline", () => {
     const { snapshot } = fixture({ forecast: "2027-01-12", needDate: "2027-01-07" });
     const assessed = assessDeliveryRisk(input({

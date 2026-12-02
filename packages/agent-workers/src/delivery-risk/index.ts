@@ -123,7 +123,7 @@ export function assessDeliveryRisk(
     const needResults = snapshot.needs.map((need) => {
       const usableDate = usableByNeed.get(need.id)!;
       const before = baseline.timings.get(need.activityId)!;
-      const projectedStart = Math.max(before.es, calendar.indexOnOrAfter(usableDate));
+      const projectedStart = projectedSchedule.timings.get(need.activityId)!.es;
       const startSlip = projectedStart - before.es;
       const remainingFloat = before.ls - projectedStart;
       const impactClass: "NONE" | "FLOAT_ABSORBED" | "WARNING" | "CRITICAL" = startSlip === 0 ? "NONE" : remainingFloat < 0 ? "CRITICAL" : remainingFloat <= 2 ? "WARNING" : "FLOAT_ABSORBED";
