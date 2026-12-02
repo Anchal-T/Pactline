@@ -176,6 +176,13 @@ export class ScheduleRepo {
       .orderBy(asc(activities.activityId));
   }
 
+  async getScheduleRevisionById(projectId: ProjectId, scheduleRevisionId: ScheduleRevisionId) {
+    const [revision] = await this.db.select().from(scheduleRevisions)
+      .where(and(eq(scheduleRevisions.projectId, projectId), eq(scheduleRevisions.id, scheduleRevisionId)))
+      .limit(1);
+    return revision ?? null;
+  }
+
   async getActivity(scheduleRevisionId: ScheduleRevisionId, activityId: ActivityId) {
     const [row] = await this.db
       .select()

@@ -2,6 +2,8 @@
 // All use .withStructuredOutput(zodSchema) — no free-text returns
 // Workers are read-only: zero external credentials, zero direct world-state writes
 
+export * from "./recovery/index.js";
+
 // Core framework
 export * from "./framework/index.js";
 

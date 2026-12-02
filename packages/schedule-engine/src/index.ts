@@ -6,6 +6,7 @@ export {
   solve,
   type Solved,
   type Timing,
+  type ActualFinish,
   type Dependency,
   type ForecastFinish,
   type ScheduleActivity,
