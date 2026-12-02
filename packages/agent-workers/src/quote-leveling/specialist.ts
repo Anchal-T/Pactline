@@ -6,7 +6,7 @@ import type { ExtractionModel } from "../framework/k-run-extraction.js";
 import { unpricedModels } from "../framework/model-pricing.js";
 import { newRunId } from "../investigation/specialist.js";
 import { inspectQuote, quoteItemLabel, type InspectedQuote } from "./extract.js";
-import { LevelQuotesInputSchema, QuoteLevelingResultSchema, pumpQuoteItems, type LevelQuotesInput, type PumpQuoteItem, type QuoteLevelingDocument, type QuoteLevelingResult, type QuoteLevelingScope, type QuoteMoney } from "./types.js";
+import { LevelQuotesInputSchema, QuoteLevelingResultSchema, QuoteMoneySchema, pumpQuoteItems, type LevelQuotesInput, type PumpQuoteItem, type QuoteLevelingDocument, type QuoteLevelingResult, type QuoteLevelingScope, type QuoteMoney } from "./types.js";
 
 const specialist = "quote_leveling";
 const version = "1.0.0";
@@ -93,7 +93,7 @@ export async function levelQuotes(rawInput: LevelQuotesInput, deps: LevelQuotesD
         continue;
       }
       const label = quoteItemLabel(item);
-      const adder = inspection.adders.get(item);
+      const adder = normalisedAdder(inspection, item, input.quantity);
       const hasComparableAdder = base && adder && adder.value.currency === base.value.currency;
       if (cell.status === "SILENT" || cell.status === "CLARIFY") {
         ask("Please confirm whether " + label + " is included for " + input.quantity + " units, and quote it separately if excluded.", item, refs);
@@ -101,7 +101,7 @@ export async function levelQuotes(rawInput: LevelQuotesInput, deps: LevelQuotesD
         ask("The quote excludes " + label + ". Please provide a separate price for " + input.quantity + " units.", item, refs);
       }
       if (cell.status !== "CLARIFY" && hasComparableAdder) {
-        bid.adders.push({ item, ...adder.value, evidence: cite([adder.ref, ...cell.refs]) });
+        bid.adders.push({ item, ...adder.value, evidence: cite([...adder.refs, ...cell.refs]) });
         continue;
       }
       const plug = cell.status !== "CLARIFY" && base
@@ -185,6 +185,15 @@ export async function levelQuotes(rawInput: LevelQuotesInput, deps: LevelQuotesD
   });
 }
 
+function normalisedAdder(quote: InspectedQuote, item: PumpQuoteItem, quantity: number) {
+  const adder = quote.adders.get(item);
+  if (!adder || quote.quantity?.value !== quantity) return null;
+  const { currency, amount_minor, basis } = adder.value;
+  const value = QuoteMoneySchema.safeParse({ currency, amount_minor: basis === "unit" ? amount_minor * quantity : amount_minor });
+  const refs = basis === "unit" ? [adder.ref, quote.quantity.ref] : [adder.ref];
+  return value.success ? { value: value.data, refs } : null;
+}
+
 function plugValue(
   item: PumpQuoteItem, currency: QuoteMoney["currency"], quantity: number, quoteRef: string,
   scope: QuoteLevelingScope, quotes: Quote[], now: Date,
@@ -192,14 +201,14 @@ function plugValue(
   const allowance = scope.allowances.find((entry) => entry.item === item && entry.currency === currency && entry.quantity === quantity);
   if (allowance) return { money: { currency, amount_minor: allowance.amount_minor }, basis: "documented_allowance", refs: [allowance.source] };
   const match = quotes.flatMap(({ ref, inspected }) => {
-    if (ref === quoteRef || !inspected || inspected.injectionSuspected || inspected.quantity?.value !== quantity
+    if (ref === quoteRef || !inspected || inspected.injectionSuspected || inspected.cells.get(item)?.status === "CLARIFY"
       || inspected.base?.value.currency !== currency || !inspected.validity || Date.parse(inspected.validity.value) <= now.getTime()) return [];
-    const adder = inspected.adders.get(item);
+    const adder = normalisedAdder(inspected, item, quantity);
     return adder?.value.currency === currency ? [adder] : [];
   }).sort((a, b) => a.value.amount_minor - b.value.amount_minor);
   if (match.length < 2) return null;
   const middle = Math.floor(match.length / 2);
   const amount = match.length % 2 === 1 ? match[middle]!.value.amount_minor
     : Math.round((match[middle - 1]!.value.amount_minor + match[middle]!.value.amount_minor) / 2);
-  return { money: { currency, amount_minor: amount }, basis: "median_quoted_adders", refs: match.map(({ ref }) => ref) };
+  return { money: { currency, amount_minor: amount }, basis: "median_quoted_adders", refs: match.flatMap(({ refs }) => refs) };
 }

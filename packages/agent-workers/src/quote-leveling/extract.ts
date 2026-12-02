@@ -7,36 +7,38 @@ import { detectInjection } from "../investigation/extraction/injection-detector.
 import type { QuoteBasis } from "../lead-time/types.js";
 import { CurrencySchema, PumpQuoteItemSchema, QuoteMoneySchema, pumpQuoteItems, type PumpQuoteItem, type QuoteCellStatus, type QuoteLevelingDocument, type QuoteMoney } from "./types.js";
 
-const taxonomy: Record<PumpQuoteItem, { label: string; pattern: RegExp }> = {
-  motor: { label: "motor", pattern: /\bmotors?\b/i },
-  vfd: { label: "variable-frequency drive", pattern: /\bVFDs?\b|variable[- ]frequency drive|harmonic filter/i },
-  base_frame: { label: "base frame or baseplate", pattern: /\bbase[ -]?(?:frame|plate)\b|inertia base/i },
-  isolation_hardware: { label: "isolation hardware", pattern: /anti-vibration mount|flexible connector|vibration isolation/i },
-  anchor_bolts: { label: "anchor bolts", pattern: /\banchor(?:age| bolts?)\b/i },
-  coupling_guard: { label: "coupling and guard", pattern: /\bcouplings?\b|\bguards?\b/i },
-  factory_testing: { label: "factory performance testing", pattern: /\bfactory (?:performance )?test(?:s|ing)?\b|witness (?:grade|test)/i },
-  freight: { label: "freight to site", pattern: /\bfreight\b|\bFOB\b/i },
-  unloading: { label: "site unloading", pattern: /\bunloading\b/i },
-  startup: { label: "site start-up", pattern: /\bstart[ -]?up\b/i },
-  commissioning: { label: "commissioning", pattern: /\bcommissioning\b/i },
-  suction_accessories: { label: "suction diffuser and triple-duty valve", pattern: /suction diffuser|triple[ -]duty valve/i },
-  alignment: { label: "laser alignment", pattern: /\balignment\b/i },
-  spare_seals: { label: "spare mechanical seals", pattern: /spare(?: mechanical)? seals?/i },
-  warranty: { label: "warranty term and start date", pattern: /\bwarranty\b/i },
-  taxes: { label: "taxes and GST", pattern: /\b(?:tax(?:es)?|GST|VAT)\b/i },
-  price_validity: { label: "quote validity and escalation terms", pattern: /\bvalid(?:ity)?\b|\bexpir\w*\b|\bescalation\b/i },
-  manuals_training: { label: "O&M manuals and training", pattern: /\btraining\b|(?:O&M|operation and maintenance) manuals?/i },
-  lead_time_basis: { label: "lead-time counting basis", pattern: /\blead[ -]time\b|\bARO\b|after (?:approved )?submittal/i },
+const taxonomy: Record<PumpQuoteItem, { label: string; components: readonly RegExp[] }> = {
+  motor: { label: "motor", components: [/\bmotors?\b/i] },
+  vfd: { label: "variable-frequency drive", components: [/\bVFDs?\b|variable[- ]frequency drive|harmonic filter/i] },
+  base_frame: { label: "base frame or baseplate", components: [/\bbase[ -]?(?:frame|plate)\b|inertia base/i] },
+  isolation_hardware: { label: "isolation hardware", components: [/anti-vibration mount|flexible connector|vibration isolation/i] },
+  anchor_bolts: { label: "anchor bolts", components: [/\banchor(?:age| bolts?)\b/i] },
+  coupling_guard: { label: "coupling and guard", components: [/\bcouplings?\b/i, /\bguards?\b/i] },
+  factory_testing: { label: "factory performance testing", components: [/\bfactory (?:performance )?test(?:s|ing)?\b|witness (?:grade|test)/i] },
+  freight: { label: "freight to site", components: [/\bfreight\b|\bFOB\b/i] },
+  unloading: { label: "site unloading", components: [/\bunloading\b/i] },
+  startup: { label: "site start-up", components: [/\bstart[ -]?up\b/i] },
+  commissioning: { label: "commissioning", components: [/\bcommissioning\b/i] },
+  suction_accessories: { label: "suction diffuser and triple-duty valve", components: [/\bsuction diffusers?\b/i, /\btriple[ -]duty valves?\b/i] },
+  alignment: { label: "laser alignment", components: [/\balignment\b/i] },
+  spare_seals: { label: "spare mechanical seals", components: [/spare(?: mechanical)? seals?/i] },
+  warranty: { label: "warranty term and start date", components: [/\bwarranty\b/i] },
+  taxes: { label: "taxes and GST", components: [/\b(?:tax(?:es)?|GST|VAT)\b/i] },
+  price_validity: { label: "quote validity and escalation terms", components: [/\bvalid(?:ity)?\b|\bexpir\w*\b|\bescalation\b/i] },
+  manuals_training: { label: "O&M manuals and training", components: [/(?:O&M|operation and maintenance) manuals?/i, /\btraining\b/i] },
+  lead_time_basis: { label: "lead-time counting basis", components: [/\blead[ -]time\b|\bARO\b|after (?:approved )?submittal/i] },
 };
 
 export const quoteItemLabel = (item: PumpQuoteItem): string => taxonomy[item].label;
+const matchesItem = (item: PumpQuoteItem, text: string): boolean => taxonomy[item].components.some((pattern) => pattern.test(text));
 
 interface Cited<T> { value: T; ref: SourceRef }
 interface Clause { text: string; page: number; row: number }
 interface Cell { status: QuoteCellStatus; refs: SourceRef[] }
+type QuotePrice = QuoteMoney & { basis: "package" | "unit" };
 export interface InspectedQuote {
   cells: Map<PumpQuoteItem, Cell>;
-  adders: Map<PumpQuoteItem, Cited<QuoteMoney>>;
+  adders: Map<PumpQuoteItem, Cited<QuotePrice>>;
   base: Cited<QuoteMoney> | null;
   quantity: Cited<number> | null;
   validity: Cited<string> | null;
@@ -54,7 +56,14 @@ const timestamp = z.string().datetime({ offset: true });
 const adderPattern = /\badd[- ]?on\b|\badder\b|\badditional (?:charge|cost)\b|\bseparately priced\b/i;
 const exclusionPattern = /\b(?:excluded?|excluding|not included|by others|omitted)\b/i;
 const inclusionPattern = /\b(?:included|includes|in scope|at no (?:extra|additional) charge)\b/i;
-const uncertainPattern = /\b(?:TBD|TBC|pending|optional|unless|subject to|not specified|to be confirmed|included only)\b/i;
+const conditionPattern = /\b(?:if|unless|when|subject to|assuming|provided (?:that|it|the|you|we)|(?:conditional|contingent) (?:on|upon)|only (?:with|for|on|after)|depending on)\b/i;
+const continuation = `(?:${conditionPattern.source}|\\b(?:per|each|apiece|ea)\\b|/\\s*\\w)`;
+const startsContinuation = new RegExp("^" + continuation, "i");
+const clauseSeparator = new RegExp(";(?!\\s*" + continuation + ")\\s*", "i");
+const uncertainPattern = new RegExp(/\b(?:TBD|TBC|pending|optional|not specified|to be confirmed|included only)\b/.source + "|" + conditionPattern.source, "i");
+const unitPricePattern = /\bper[-\s]+(?:pump|unit)s?\b|\/\s*(?:ea|pumps?|units?)\b|\beach\s+(?:pump|unit)\b|\b(?:each|apiece|ea)\b(?=\s*(?:[.,;)]|$))/gi;
+const packagePricePattern = /\bper\s+(?:quote|order)\b/gi;
+const unsupportedPriceBasis = /\b(?:per|each|apiece|ea|unit[- ]price)\b|\d\s*\/\s*\w/i;
 
 const excerptSchema = z.object({
   excerpts: z.array(z.object({ item: PumpQuoteItemSchema, excerpt: z.string().trim().min(1).max(EXCERPT_MAX) }).strict()).max(32),
@@ -75,8 +84,16 @@ export async function inspectQuote(
     .filter(({ text }) => text));
   const readable = lines.filter(({ text }) => detectInjection(text).length === 0);
   const injectionSuspected = readable.length < lines.length;
-  const clauses = readable.flatMap((line) => line.text.split(/;\s*/).map((text) => ({ ...line, text: text.trim() })));
+  const joinedLines: Clause[] = [];
+  for (const [index, line] of readable.entries()) {
+    const previous = readable[index - 1];
+    if (previous?.page === line.page && previous.row + 1 === line.row && startsContinuation.test(line.text)) {
+      joinedLines[joinedLines.length - 1]!.text += "\n" + line.text;
+    } else joinedLines.push({ ...line });
+  }
+  const clauses = joinedLines.flatMap((line) => line.text.split(clauseSeparator).map((text) => ({ ...line, text: text.trim() })));
   const bounded = clauses.filter(({ text }) => text.length > 0 && text.length <= EXCERPT_MAX);
+  const longConditions = clauses.filter(({ text }) => text.length > EXCERPT_MAX && conditionPattern.test(text));
   const cite = (clause: Clause): SourceRef => ({
     ref_id: "s8.quote." + sha256Hex(JSON.stringify([quoteRef, clause.page, clause.row, clause.text])),
     kind: "quote",
@@ -88,7 +105,11 @@ export async function inspectQuote(
     excerpt: clause.text,
     trust_tier: document.trust_tier,
   });
-  const base = consistentValue(bounded, cite, (text) => basePattern.test(text) && !uncertainPattern.test(text) ? readMoney(text) : null);
+  const base = consistentValue(bounded, cite, (text) => {
+    if (!basePattern.test(text) || uncertainPattern.test(text)) return null;
+    const price = readPrice(text);
+    return price?.basis === "package" ? { currency: price.currency, amount_minor: price.amount_minor } : null;
+  });
   const quantity = consistentValue(bounded, cite, (text) => {
     const value = Number(text.match(quantityPattern)?.[1]);
     return Number.isInteger(value) && value > 0 && value <= 100_000 ? value : null;
@@ -110,7 +131,7 @@ export async function inspectQuote(
     for (const { item, excerpt } of result?.outputs[0]?.excerpts ?? []) {
       const matches = clauses.filter((clause) => clause.text.includes(excerpt));
       const clause = matches[0];
-      if (matches.length !== 1 || !clause || clause.text.length <= EXCERPT_MAX || !taxonomy[item].pattern.test(excerpt)) continue;
+      if (matches.length !== 1 || !clause || clause.text.length <= EXCERPT_MAX || !matchesItem(item, excerpt) || adderPattern.test(clause.text)) continue;
       // A short citation may not hide a condition elsewhere in the same clause.
       const state = cellState(item, excerpt);
       if (state !== "CLARIFY" && state === cellState(item, clause.text)) {
@@ -120,18 +141,23 @@ export async function inspectQuote(
   }
 
   const cells = new Map<PumpQuoteItem, Cell>();
-  const adders = new Map<PumpQuoteItem, Cited<QuoteMoney>>();
+  const adders = new Map<PumpQuoteItem, Cited<QuotePrice>>();
   for (const item of pumpQuoteItems) {
-    const matching = [...bounded.filter(({ text }) => taxonomy[item].pattern.test(text)), ...(extra.get(item) ?? [])];
-    const statements = matching.filter(({ text }) => !adderPattern.test(text));
+    const matching = bounded.filter(({ text }) => matchesItem(item, text));
+    const statements = [...matching.filter(({ text }) => !adderPattern.test(text)), ...(extra.get(item) ?? [])];
     const states = new Set(statements.map(({ text }) => cellState(item, text)));
+    const complete = taxonomy[item].components.every((pattern) => statements.some(({ text }) => pattern.test(text)));
     const refs = [...new Map(statements.map((clause) => {
       const ref = cite(clause);
       return [ref.ref_id, ref];
     })).values()];
-    cells.set(item, { status: states.size > 1 ? "CLARIFY" : states.values().next().value ?? "SILENT", refs });
+    const needsClarification = longConditions.some(({ text }) => matchesItem(item, text))
+      || states.size > 1 || (states.size === 1 && !complete);
+    const status = needsClarification ? "CLARIFY" : states.values().next().value ?? "SILENT";
+    cells.set(item, { status, refs });
     const adder = consistentValue(matching, cite, (text) => adderPattern.test(text) && !uncertainPattern.test(text)
-      && pumpQuoteItems.filter((candidate) => taxonomy[candidate].pattern.test(text)).length === 1 ? readMoney(text) : null);
+      && taxonomy[item].components.every((pattern) => pattern.test(text))
+      && pumpQuoteItems.filter((candidate) => matchesItem(candidate, text)).length === 1 ? readPrice(text) : null);
     if (adder) adders.set(item, adder);
   }
   return { cells, adders, base, quantity, validity, leadTimeBasis, usage, injectionSuspected, modelUnavailable };
@@ -155,6 +181,13 @@ function readMoney(text: string): QuoteMoney | null {
   return result.success ? result.data : null;
 }
 
+function readPrice(text: string): QuotePrice | null {
+  const money = readMoney(text);
+  const withoutUnits = text.replace(unitPricePattern, "");
+  if (!money || unsupportedPriceBasis.test(withoutUnits.replace(packagePricePattern, ""))) return null;
+  return { ...money, basis: withoutUnits === text ? "package" : "unit" };
+}
+
 function readValidity(text: string): string | null {
   const date = text.match(validityPattern)?.[1];
   if (!date) return null;
@@ -172,7 +205,6 @@ function readLeadTimeBasis(text: string): QuoteBasis | null {
 
 function cellState(item: PumpQuoteItem, text: string): Exclude<QuoteCellStatus, "SILENT"> {
   if (uncertainPattern.test(text) || /\b(?:not|without)\b/i.test(text.replace(/\bnot included\b/gi, ""))) return "CLARIFY";
-  if (item === "coupling_guard" && (!/\bcouplings?\b/i.test(text) || !/\bguards?\b/i.test(text))) return "CLARIFY";
   const positive = inclusionPattern.test(text.replace(/\bnot included\b/gi, ""));
   const negative = exclusionPattern.test(text);
   if (positive && negative) return "CLARIFY";
