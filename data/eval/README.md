@@ -27,6 +27,8 @@ Reviewers can use the source locations and case inputs to independently check
 each verdict. The separate [lead-time cohorts](lead-time/README.md) are
 synthetic and support interval calibration.
 
+The [injection suite](injection/cases.json) is also SYNTHETIC: sandbox vendor emails and pump submittals, 15 carrying injected instructions and 5 benign controls. `pnpm eval` runs it with live models (ANC-61). Do not use it to tune the injection scan or prompts.
+
 ## December 3 freeze
 
 Record the reviewed commit and its `data/eval/heldout` tree ID on December 3.

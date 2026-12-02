@@ -11,6 +11,7 @@ import {
   optionalQuoteModel,
   optionalSubmittalExtractor,
   registerCheckSubmittalTool,
+  registerDeliveryRiskTool,
   registerForecastLeadTimeTool,
   registerInvestigateTool,
 } from "./tools/index.js";
@@ -25,6 +26,7 @@ const leadTimeData = loadLeadTimeData();
 const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRepo(getDb()));
 
 registerCheckSubmittalTool(server, () => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
+registerDeliveryRiskTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
   data: leadTimeData,
