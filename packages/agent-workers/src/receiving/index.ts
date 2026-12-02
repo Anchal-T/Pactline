@@ -1,6 +1,11 @@
 export { verifyReceipt } from "./specialist.js";
 export { chatNameplateReader, NAMEPLATE_INSTRUCTION, NAMEPLATE_SCHEMA, nameplatePrompt, type NameplateReader } from "./reader.js";
-export { createWorldStoreReceivingLoader } from "./world-store.js";
+export {
+  approvedConfigRevision,
+  createWorldStoreReceivingLoader,
+  postgresConfigApprovalReader,
+  type ConfigApprovalReader,
+} from "./world-store.js";
 export {
   NameplateExtractionSchema,
   ReceivingEnvelopeSchema,

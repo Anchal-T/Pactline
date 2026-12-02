@@ -18,7 +18,7 @@ function snapshot(overrides: Partial<ReceivingSnapshot> = {}): ReceivingSnapshot
   const sub = (value: string | number, required = false) => ({ value, source_ref: "submittal:cfg", required });
   return {
     po_line: { id: "pol-pump-001", quantity: 2, revision: 3 },
-    approved_config: { id: "cfg-bg-e1510-125bc-950-1750", revision: 2 },
+    approved_config: { id: "cfg-bg-e1510-125bc-950-1750", revision: 2, approved_revision: 2 },
     expected: {
       manufacturer: sub("Bell & Gossett (Xylem)"),
       model: sub("1.25BC"),

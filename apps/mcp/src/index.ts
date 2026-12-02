@@ -18,7 +18,7 @@ import {
 } from "./tools/index.js";
 import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
-import { createWorldStoreReceivingLoader } from "@pactline/agent-workers";
+import { createWorldStoreReceivingLoader, postgresConfigApprovalReader } from "@pactline/agent-workers";
 import { optionalNameplateReader, registerVerifyReceiptTool } from "./tools/verify-receipt.js";
 
 const server = new McpServer({
@@ -51,7 +51,11 @@ registerPrequalifyVendorTool(server, vendorPrequalificationDeps(process.env.PACT
 
 registerPlanRecoveryTool(server);
 registerVerifyReceiptTool(server, () => ({
-  load: createWorldStoreReceivingLoader(() => new ProcurementRepo(getDb()), () => new EngineeringRepo(getDb())),
+  load: createWorldStoreReceivingLoader(
+    () => new ProcurementRepo(getDb()),
+    () => new EngineeringRepo(getDb()),
+    () => postgresConfigApprovalReader(getDb()),
+  ),
   reader: optionalNameplateReader(),
 }));
 const transport = new StdioServerTransport();

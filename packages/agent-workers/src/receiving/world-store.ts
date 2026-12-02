@@ -1,4 +1,5 @@
-import type { EngineeringRepo, ProcurementRepo } from "@pactline/db";
+import { approvals, type DB, type EngineeringRepo, type ProcurementRepo } from "@pactline/db";
+import { like } from "drizzle-orm";
 import { asId, canonicalJson, EXCERPT_MAX, type POLineId, type ProductConfigId, type SourceRef } from "@pactline/domain";
 import { sha256Hex } from "@pactline/domain/server";
 import { convert, EFFICIENCY_CLASSES } from "@pactline/equipment-module";
@@ -27,16 +28,49 @@ const specsSchema = z.object({
   }).nullish(),
 }).passthrough();
 
+/** Approval rows whose `config_rev` pin names a configuration, as `<config_id>@<revision>`. */
+export interface ConfigApprovalReader {
+  listConfigApprovals(configId: string): Promise<ReadonlyArray<{
+    configRev: string | null;
+    outcome: string;
+    grantedRole: string;
+    invalidatedAt: Date | null;
+  }>>;
+}
+
+/** Postgres reader over `approvals`. Read-only. */
+export function postgresConfigApprovalReader(db: DB): ConfigApprovalReader {
+  return {
+    listConfigApprovals: (configId) => db
+      .select({ configRev: approvals.configRev, outcome: approvals.outcome, grantedRole: approvals.grantedRole, invalidatedAt: approvals.invalidatedAt })
+      .from(approvals)
+      .where(like(approvals.configRev, `${configId.replace(/[\\%_]/g, "\\$&")}@%`)),
+  };
+}
+
 /**
- * Expected nameplate values from the PO line and the product configuration it orders, which is the approved
- * submittal configuration. Supply values the record omits stay missing, so the specialist reports them UNKNOWN.
+ * The latest configuration revision an Engineer of Record granted and that no revision bump has invalidated.
+ * Expiry is not checked: it bounds the authority to execute the approved action, not which revision was approved.
  */
-export function createWorldStoreReceivingLoader(procurement: () => PoReader, engineering: () => ConfigReader) {
+export function approvedConfigRevision(configId: string, rows: Awaited<ReturnType<ConfigApprovalReader["listConfigApprovals"]>>): number | null {
+  const revisions = rows
+    .filter((row) => row.outcome === "GRANTED" && row.grantedRole === "ENGINEER_OF_RECORD" && row.invalidatedAt === null)
+    .map((row) => row.configRev?.startsWith(`${configId}@`) ? Number(row.configRev.slice(configId.length + 1)) : NaN)
+    .filter((revision) => Number.isInteger(revision) && revision > 0);
+  return revisions.length ? Math.max(...revisions) : null;
+}
+
+/**
+ * Expected nameplate values from the PO line and the product configuration it orders, with the revision an
+ * Engineer of Record approved. Supply values the record omits stay missing, so the specialist reports them UNKNOWN.
+ */
+export function createWorldStoreReceivingLoader(procurement: () => PoReader, engineering: () => ConfigReader, approvalReader: () => ConfigApprovalReader) {
   return async (poLineId: string): Promise<ReceivingSnapshot | null> => {
     const line = await procurement().getPoLine(asId<POLineId>(poLineId));
     if (!line?.productConfigId) return null;
     const config = await engineering().getProductConfiguration(asId<ProductConfigId>(line.productConfigId));
     if (!config) return null;
+    const approvedRevision = approvedConfigRevision(config.id, await approvalReader().listConfigApprovals(config.id));
     const specs = specsSchema.safeParse(config.specs);
     const data = specs.success ? specs.data : {};
     const motor = data.motor ?? undefined;
@@ -75,7 +109,7 @@ export function createWorldStoreReceivingLoader(procurement: () => PoReader, eng
     }
     return {
       po_line: { id: line.id, quantity: poRecord.quantity, revision: line.version },
-      approved_config: { id: config.id, revision: config.revision },
+      approved_config: { id: config.id, revision: config.revision, approved_revision: approvedRevision },
       expected,
       sources: [po, submittal],
     };

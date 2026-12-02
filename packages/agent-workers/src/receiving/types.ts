@@ -116,7 +116,13 @@ export interface ExpectedValue {
 
 export interface ReceivingSnapshot {
   readonly po_line: { readonly id: string; readonly quantity: number; readonly revision: number };
-  readonly approved_config: { readonly id: string; readonly revision: number };
+  readonly approved_config: {
+    readonly id: string;
+    /** The configuration revision the expected values describe. */
+    readonly revision: number;
+    /** The latest revision an Engineer of Record approval pins and that was not invalidated; null when none does. */
+    readonly approved_revision: number | null;
+  };
   readonly expected: Readonly<Partial<Record<ComparedField, ExpectedValue>>>;
   readonly sources: readonly SourceRef[];
 }

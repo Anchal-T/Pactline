@@ -85,8 +85,12 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
   const now = deps.now?.() ?? new Date();
   const loaded = await deps.load(input.po_line_id);
   const snapshot = loaded?.po_line.id === input.po_line_id ? loaded : null;
-  const stalePin = snapshot !== null && input.approved_config_rev !== undefined
-    && input.approved_config_rev !== snapshot.approved_config.revision;
+  // The delivery is verified only against a revision an Engineer of Record approved, and only when the expected
+  // values describe that exact revision. A caller's pin, when given, must agree with it too.
+  const approved = snapshot?.approved_config.approved_revision ?? null;
+  const unapproved = snapshot !== null && approved === null;
+  const stalePin = snapshot !== null && !unapproved && (approved !== snapshot.approved_config.revision
+    || (input.approved_config_rev !== undefined && input.approved_config_rev !== snapshot.approved_config.revision));
   const subject: EntityRef = { type: "po_line", id: `pl:po_line:${input.po_line_id.replace(/[^A-Za-z0-9._~-]/g, "_")}` };
   const base = {
     specialist: SPECIALIST,
@@ -118,17 +122,21 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
     next_suggested: [],
   };
 
-  if (!snapshot || stalePin) {
+  if (!snapshot || unapproved || stalePin) {
+    const pinned = input.approved_config_rev !== undefined && input.approved_config_rev !== snapshot?.approved_config.revision
+      ? input.approved_config_rev : approved;
     const question = !snapshot
       ? `Provide the PO line ${input.po_line_id} and the approved configuration it was ordered against.`
-      : `The approval pinned configuration revision ${input.approved_config_rev}, but revision ${snapshot.approved_config.revision} is current. Re-approve the configuration before receiving against it.`;
+      : unapproved
+        ? `No Engineer of Record approval pins configuration ${snapshot.approved_config.id}. Approve the configuration before receiving against it.`
+        : `The approval pinned configuration revision ${pinned}, but revision ${snapshot.approved_config.revision} is current. Re-approve the configuration before receiving against it.`;
     return ReceivingEnvelopeSchema.parse({
       ...base,
       status: "ABSTAINED",
       result: {
         po_line_id: input.po_line_id,
         product_config_id: snapshot?.approved_config.id ?? null,
-        approved_config_rev: snapshot?.approved_config.revision ?? null,
+        approved_config_rev: approved,
         units: [],
         quantity: quantity(snapshot?.po_line.quantity ?? 0, input.units.length, 0),
         disposition_recommendation: "HOLD",

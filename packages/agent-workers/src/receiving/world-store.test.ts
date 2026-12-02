@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NAMEPLATE_SCHEMA } from "./reader.js";
 import { verifyReceipt } from "./specialist.js";
-import { createWorldStoreReceivingLoader } from "./world-store.js";
+import { approvedConfigRevision, createWorldStoreReceivingLoader, type ConfigApprovalReader } from "./world-store.js";
 
 const at = new Date("2026-12-01T00:00:00Z");
 const line = { id: "pol-pump-001", productConfigId: "cfg-bg-e1510-125bc-950-1750", quantity: "2.000", version: 4, updatedAt: at };
@@ -11,16 +11,23 @@ const config = {
   specs: { impeller_diameter_in: 9.5, curve_speed_rpm: 1750, market_frequency_hz: 60, motor: { voltageV: 208, phases: 3, ratedPowerKw: 3.73 } },
 };
 type Repos = Parameters<typeof createWorldStoreReceivingLoader>;
-const loader = (poLine: unknown, cfg: unknown) => createWorldStoreReceivingLoader(
+type ApprovalRow = Awaited<ReturnType<ConfigApprovalReader["listConfigApprovals"]>>[number];
+const grant = (configRev: string, overrides: Partial<ApprovalRow> = {}): ApprovalRow =>
+  ({ configRev, outcome: "GRANTED", grantedRole: "ENGINEER_OF_RECORD", invalidatedAt: null, ...overrides });
+/** By default an Engineer of Record approval pins the configuration's current revision. */
+const loader = (poLine: unknown, cfg: unknown, rows?: ApprovalRow[]) => createWorldStoreReceivingLoader(
   () => ({ getPoLine: async () => poLine }) as unknown as ReturnType<Repos[0]>,
   () => ({ getProductConfiguration: async () => cfg }) as unknown as ReturnType<Repos[1]>,
+  () => ({
+    listConfigApprovals: async () => rows ?? (cfg ? [grant(`${(cfg as typeof config).id}@${(cfg as typeof config).revision}`)] : []),
+  }),
 );
 
 describe("world-store receiving loader", () => {
   it("derives expected nameplate values from the PO line and its configuration, citing both records", async () => {
     const snap = await loader(line, config)("pol-pump-001");
     expect(snap?.po_line).toEqual({ id: "pol-pump-001", quantity: 2, revision: 4 });
-    expect(snap?.approved_config).toEqual({ id: config.id, revision: 2 });
+    expect(snap?.approved_config).toEqual({ id: config.id, revision: 2, approved_revision: 2 });
     expect(snap?.expected.impeller_diameter?.value).toBeCloseTo(241.3);
     expect(snap?.expected).toMatchObject({ voltage: { value: 208, required: true }, frequency: { value: 60, required: true }, speed: { value: 1750, required: false } });
     expect(snap?.expected.efficiency_class).toBeUndefined();
@@ -57,6 +64,42 @@ describe("world-store receiving loader", () => {
     });
     expect(result.result.units[0]!.matches.find((m) => m.field === "model")).toMatchObject({ verdict: "MATCH", expected: "1.25BC" });
     expect(result.result.units[0]!.identity_established).toBe(true);
+  });
+
+  it("takes the approved revision only from granted, uninvalidated Engineer of Record approvals of this configuration", () => {
+    const id = config.id;
+    expect(approvedConfigRevision(id, [grant(`${id}@1`), grant(`${id}@3`)])).toBe(3);
+    expect(approvedConfigRevision(id, [])).toBeNull();
+    expect(approvedConfigRevision(id, [grant(`${id}@2`, { invalidatedAt: at })])).toBeNull();
+    expect(approvedConfigRevision(id, [grant(`${id}@2`, { outcome: "REJECTED" })])).toBeNull();
+    expect(approvedConfigRevision(id, [grant(`${id}@2`, { grantedRole: "PROCUREMENT_MANAGER" })])).toBeNull();
+    expect(approvedConfigRevision(id, [grant(`${id}-alt@2`), grant(null as unknown as string), grant(`${id}@x`)])).toBeNull();
+  });
+
+  it("does not verify against a configuration revision the engineer never approved, even without a caller pin", async () => {
+    const output = {
+      legible: true, manufacturer: null, model: null, impeller_diameter: null, speed: null, efficiency_class: null,
+      rated_flow: null, rated_head: null, motor_power: { value: 5, unit: "hp", excerpt: "Motor: 5 hp" }, config_reference: { value: config.id, excerpt: `Configuration reference: ${config.id}` },
+      serial: { value: "SBX-1", excerpt: "Serial: SBX-1" }, voltage: { value: 208, unit: "V", excerpt: "Voltage: 208 V" },
+      phases: { value: 3, unit: "ph", excerpt: "Phase: 3 ph" }, frequency: { value: 60, unit: "Hz", excerpt: "Frequency: 60 Hz" },
+    };
+    const transcript = `Configuration reference: ${config.id}\nMotor: 5 hp\nSerial: SBX-1\nVoltage: 208 V\nPhase: 3 ph\nFrequency: 60 Hz`;
+    const run = (rows: ApprovalRow[]) => verifyReceipt({
+      po_line_id: "pol-pump-001",
+      units: [{ unit_id: "u1", photos: [{ evidence_ref: "p1", uri: "sandbox://p1.png", content_hash: `sha256:${"c".repeat(64)}`, captured_at: "2026-12-28T10:00:00Z", transcript }] }],
+    }, {
+      load: loader({ ...line, quantity: "1" }, config, rows),
+      reader: { schema: NAMEPLATE_SCHEMA, invoke: async () => ({ output, usage: { model: "sandbox-vision", tokens_in: 1, tokens_out: 1, usd: 0, ms: 1 } }) },
+    });
+    // Approval pins revision 1; the configuration has since moved to revision 2 (the approval row was not invalidated).
+    const drifted = await run([grant(`${config.id}@1`)]);
+    expect(drifted).toMatchObject({ status: "ABSTAINED", handoff: { reason_code: "CONFLICTING_SOURCES" }, result: { disposition_recommendation: "HOLD", approved_config_rev: 1 } });
+    expect(drifted.handoff?.question).toMatch(/pinned configuration revision 1, but revision 2 is current/);
+    const none = await run([grant(`${config.id}@2`, { invalidatedAt: at })]);
+    expect(none).toMatchObject({ status: "ABSTAINED", handoff: { reason_code: "MISSING_EVIDENCE" }, result: { approved_config_rev: null } });
+    expect(none.model_usage).toEqual([]);
+    const approved = await run([grant(`${config.id}@1`), grant(`${config.id}@2`)]);
+    expect(approved).toMatchObject({ status: "OK", result: { disposition_recommendation: "ACCEPT", approved_config_rev: 2 } });
   });
 
   it("returns nothing for an unknown PO line or one without a configuration", async () => {

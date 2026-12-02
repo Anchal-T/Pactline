@@ -9,7 +9,7 @@ import { optionalNameplateReader, registerVerifyReceiptTool } from "./verify-rec
 const HASH = `sha256:${"b".repeat(64)}`;
 const snapshot: ReceivingSnapshot = {
   po_line: { id: "pol-pump-001", quantity: 1, revision: 1 },
-  approved_config: { id: "cfg-bg-e1510-125bc-950-1750", revision: 1 },
+  approved_config: { id: "cfg-bg-e1510-125bc-950-1750", revision: 1, approved_revision: 1 },
   expected: {
     config_reference: { value: "cfg-bg-e1510-125bc-950-1750", source_ref: "po:1", required: false },
     voltage: { value: 208, source_ref: "po:1", required: true },
