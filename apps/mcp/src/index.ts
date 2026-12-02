@@ -4,11 +4,13 @@
 // Never makes things up — UNKNOWN when evidence is missing
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
-import { ProcurementRepo, getDb } from "@pactline/db";
+import { createWorldStoreComplianceLoader, loadLeadTimeData, worldStoreInvestigationSource } from "@pactline/agent-workers";
+import { EngineeringRepo, ProcurementRepo, getDb } from "@pactline/db";
 import {
   optionalExtractionModel,
   optionalQuoteModel,
+  optionalSubmittalExtractor,
+  registerCheckSubmittalTool,
   registerDeliveryRiskTool,
   registerForecastLeadTimeTool,
   registerInvestigateTool,
@@ -21,7 +23,9 @@ const server = new McpServer({
 
 const worldStore = () => worldStoreInvestigationSource(new ProcurementRepo(getDb()));
 const leadTimeData = loadLeadTimeData();
+const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRepo(getDb()));
 
+registerCheckSubmittalTool(server, () => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
 registerDeliveryRiskTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
@@ -34,7 +38,6 @@ registerForecastLeadTimeTool(server, () => ({
 
 // Tools still to be registered (each calls into @pactline/incident-runtime):
 // server.tool("analyze_schedule_impact",   ...)
-// server.tool("check_compliance",          ...)
 // server.tool("find_alternatives",         ...)
 // server.tool("evaluate_recovery_options", ...)
 // server.tool("get_incident_status",       ...)

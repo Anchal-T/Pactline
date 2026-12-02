@@ -74,6 +74,8 @@ export interface ComplianceFinding {
   readonly evidenceRefs: readonly string[];
   /** The evaluated quantity (e.g. interpolated head), when one was computed. */
   readonly observed?: AttributeValue;
+  /** Signed distance from the governing numerical limit, in the observed unit. */
+  readonly margin?: number;
   readonly source: RequirementSource;
 }
 
@@ -106,4 +108,6 @@ export interface Verdict {
   readonly explanation: string;
   readonly evidenceRefs: readonly string[];
   readonly observed?: AttributeValue;
+  /** Signed distance from the governing numerical limit, in the observed unit. */
+  readonly margin?: number;
 }
