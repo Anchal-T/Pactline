@@ -268,6 +268,7 @@ describe("S3 spec and submittal compliance", () => {
     const parsed = parsedSubmittal("unseen-test-layout", Buffer.alloc(0), blocks);
     const layout: DocumentLayout = {
       ...parsed,
+      source_validity: { retrieved_at: "2026-11-30T09:00:00.000Z", expires_at: "2026-12-05T09:00:00.000Z" },
       metadata: {
         ...parsed.metadata,
         size_bytes: 1170,
@@ -287,6 +288,8 @@ describe("S3 spec and submittal compliance", () => {
     expect(ref).toMatchObject({
       locator: { page: 3, bbox: [0.117647, 0.383061, 0.379216, 0.397076] },
       excerpt: block.text,
+      retrieved_at: "2026-11-30T09:00:00.000Z",
+      expires_at: "2026-12-05T09:00:00.000Z",
     });
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).not.toBe(prompts[1]);
@@ -373,6 +376,58 @@ describe("S3 spec and submittal compliance", () => {
 
     expect(result.result).toMatchObject({ substitution_blocked: true, checks: [{ verdict: "UNKNOWN" }] });
   });
+
+  it.each([
+    { text: "Motor supply: 460 V.", secondExcerpt: "Unlocated 460 V line." },
+    { text: "Motor supply: 1208 V.", secondExcerpt: "Motor supply: 1208 V." },
+  ])("withholds a stored voltage PASS when agreeing extractions cannot verify the reading in $text", async ({ text, secondExcerpt }) => {
+    const evidence = snapshot([HEAD, MOTOR_VOLTAGE]);
+    const stored = source("stored-motor-voltage", "submittal", 2, "Motor supply: 208 V.");
+    const layout = parsedSubmittal("unsupported-voltage", Buffer.from(text), [
+      { page: 1, bbox: { x0: 0.1, y0: 0.3, x1: 0.9, y1: 0.4 }, text },
+    ]);
+    const revised = {
+      ...evidence,
+      configuration: { ...evidence.configuration, attributes: { motor_voltage_v: { value: 208, unit: "V", evidenceRef: stored.ref_id } } },
+      submittalSources: { ...evidence.submittalSources, [stored.ref_id]: stored },
+    };
+    expect((await check(revised)).result.checks[1]?.verdict).toBe("PASS");
+    const reading = (excerpt: string) => ({ values: { motor_voltage_v: { value: "460", unit: "V", excerpt } } });
+    const result = await check({ ...revised, layouts: [layout] }, extractor(reading(text), reading(secondExcerpt)).extraction);
+    expect(result.result.checks.map((check) => check.verdict)).toEqual(["PASS", "UNKNOWN"]);
+    expect(result.result.substitution_blocked).toBe(true);
+    expect(result.handoff?.reason_code).toBe("MISSING_EVIDENCE");
+  });
+
+  it.each([["1000", "PASS"], ["1002", "UNKNOWN"]])(
+    "compares stored 1 m with a submitted %s mm in the requirement unit",
+    async (length, verdict) => {
+      const rule: PumpRequirement = {
+        ...MOTOR_VOLTAGE, property: "skid_length", unit: "mm", comparison: { op: "EQ", value: 1000 },
+      };
+      const evidence = snapshot([rule]);
+      const stored = source("stored-skid-length", "submittal", 1, "Base length: 1 m.");
+      const text = "Base length: " + length + " mm.";
+      const layout = parsedSubmittal("verified-skid-length", Buffer.from(text), [
+        { page: 1, bbox: { x0: 0.1, y0: 0.3, x1: 0.9, y1: 0.4 }, text },
+      ]);
+      const response = { values: { skid_length: { value: length, unit: "mm", excerpt: text } } };
+      const result = await check({
+        ...evidence,
+        configuration: { ...evidence.configuration, attributes: { skid_length: { value: 1, unit: "m", evidenceRef: stored.ref_id } } },
+        specSources: { [rule.id]: source("spec-skid", "spec_section", 1, "Base length shall be 1000 mm.") },
+        submittalSources: { [stored.ref_id]: stored },
+        layouts: [layout],
+      }, extractor(response, response).extraction);
+      expect(result.result.checks[0]?.verdict).toBe(verdict);
+      if (verdict === "PASS") {
+        expect(result.result.checks[0]).toMatchObject({ measured: 1000, unit: "mm" });
+        expect(result.evidence.some((ref) => ref.uri === "doc://verified-skid-length")).toBe(true);
+      } else {
+        expect(result.handoff?.reason_code).toBe("CONFLICTING_SOURCES");
+      }
+    },
+  );
 
   it("withholds catalog approval when a required dual extraction call fails", async () => {
     const evidence = snapshot([HEAD]);

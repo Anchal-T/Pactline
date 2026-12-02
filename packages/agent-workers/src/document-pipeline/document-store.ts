@@ -80,6 +80,8 @@ export interface DocumentLayout {
   readonly doc_id: string;
   /** Metadata */
   readonly metadata: DocumentMetadata;
+  /** Validity recorded by the evidence store when associating this layout. */
+  readonly source_validity?: { readonly retrieved_at?: string; readonly expires_at?: string };
   /** All text blocks in reading order */
   readonly blocks: readonly TextBlock[];
   /** Full text concatenation (for search) */

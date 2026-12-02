@@ -17,6 +17,7 @@ export interface SourceRef {
   readonly title: string;
   readonly publisher: string;
   readonly retrieved_at: string;
+  readonly expires_at?: string;
   readonly content_hash: string;
   readonly locator?: {
     page?: number;
@@ -219,6 +220,7 @@ export class SubmittalExtractor {
     values: SubmittalValue[];
     model_usage: ModelUsage[];
     conflicts: Array<{ field: string; values: string[]; sources?: SourceRef[] }>;
+    unverified_fields?: string[];
     incomplete?: boolean;
   }> {
     const submittalSchema = z.object({
@@ -256,6 +258,7 @@ Start by locating the verbatim passage on a single equipment configuration. Then
 
     const values: SubmittalValue[] = [];
     const conflicts: Array<{ field: string; values: string[]; sources?: SourceRef[] }> = [];
+    const unverifiedFields: string[] = [];
 
     for (const field of fields) {
       const val1 = Object.hasOwn(run1.output.values, field) ? run1.output.values[field] : undefined;
@@ -272,10 +275,12 @@ Start by locating the verbatim passage on a single equipment configuration. Then
       }
       if (sources.length === 2) {
         values.push({ field, value: val1.value, unit: val1.unit, source: sources[0]!, corroboratingSource: sources[1]! });
+      } else {
+        unverifiedFields.push(field);
       }
     }
 
-    return { values, model_usage: usage, conflicts };
+    return { values, model_usage: usage, conflicts, ...(unverifiedFields.length ? { unverified_fields: unverifiedFields } : {}) };
   }
 }
 
@@ -320,7 +325,8 @@ function sourceFor(layout: DocumentLayout, excerpt: string): SourceRef | undefin
     uri: `doc://${layout.doc_id}`,
     title: layout.metadata.filename,
     publisher: "Vendor",
-    retrieved_at: layout.metadata.uploaded_at,
+    retrieved_at: layout.source_validity?.retrieved_at ?? layout.metadata.uploaded_at,
+    ...(layout.source_validity?.expires_at ? { expires_at: layout.source_validity.expires_at } : {}),
     content_hash: layout.metadata.content_hash,
     locator: { page: block.page, bbox: [block.bbox.x0, block.bbox.y0, block.bbox.x1, block.bbox.y1] },
     excerpt,

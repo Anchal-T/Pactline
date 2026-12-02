@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createWorldStoreComplianceLoader } from "./world-store.js";
+import { runCompliance } from "./specialist.js";
 
 type Reader = ReturnType<Parameters<typeof createWorldStoreComplianceLoader>[0]>;
 type Evidence = NonNullable<Awaited<ReturnType<Reader["getEvidenceSource"]>>>;
@@ -51,7 +52,7 @@ function document(id: string, configRevision: number, contentHash = hash): Evide
   });
 }
 
-function makeReader(options: { status?: string; fluid?: string; sources?: Evidence[] } = {}) {
+function makeReader(options: { status?: string; fluid?: string; sources?: Evidence[]; linkedRefs?: string[] } = {}) {
   const getRequirementSet = vi.fn<Reader["getRequirementSet"]>().mockResolvedValue({
     id: requirementSet.id,
     revision: requirementSet.revision,
@@ -86,7 +87,7 @@ function makeReader(options: { status?: string; fluid?: string; sources?: Eviden
     model: config.model,
     equipmentType: "CENTRIFUGAL_PUMP",
     specs: config,
-    sourceRefs: config.source_refs,
+    sourceRefs: [...config.source_refs, ...(options.linkedRefs ?? [])],
     trustTier: "AUTHENTIC",
     createdAt: now,
   });
@@ -128,6 +129,7 @@ describe("WorldStore compliance source", () => {
 
   it("accepts only document layouts pinned to this configuration and content hash", async () => {
     const load = createWorldStoreComplianceLoader(() => makeReader({
+      linkedRefs: ["doc-old-layout"],
       sources: [
         document("doc-current-layout", 1),
         document("doc-old-layout", 2),
@@ -136,7 +138,7 @@ describe("WorldStore compliance source", () => {
     }));
     const snapshot = await load({
       ...input,
-      evidence_refs: ["current-layout", "doc-current-layout", "old-layout", "hash-mismatch"],
+      evidence_refs: ["current-layout", "doc-current-layout", "old-layout", "hash-mismatch", "missing-layout"],
     });
     expect(snapshot?.layouts).toEqual([
       expect.objectContaining({
@@ -145,5 +147,39 @@ describe("WorldStore compliance source", () => {
         full_text: "Motor rated 208 V",
       }),
     ]);
+    expect(snapshot?.unavailableEvidenceRefs).toEqual(["old-layout", "hash-mismatch", "missing-layout"]);
+  });
+
+  it("withholds a stored PASS when a requested document could not be loaded or matched", async () => {
+    const load = createWorldStoreComplianceLoader(() => makeReader({
+      sources: [document("doc-old-layout", 2), document("doc-unreadable-layout", 1, "b".repeat(64))],
+    }));
+    const deps = { load, now: () => now };
+    const stored = await runCompliance(input, deps);
+    expect(stored.result.checks.find((check) => check.requirement_id === "head-at-duty")?.verdict).toBe("PASS");
+
+    const requested = await runCompliance({
+      ...input,
+      evidence_refs: ["missing-layout", "old-layout", "unreadable-layout"],
+    }, deps);
+    expect(requested.result.checks.find((check) => check.requirement_id === "head-at-duty")?.verdict).toBe("UNKNOWN");
+    expect(requested.result.substitution_blocked).toBe(true);
+    expect(requested.handoff?.reason_code).toBe("MISSING_EVIDENCE");
+  });
+
+  it("preserves recorded layout validity and skips extraction at the expiry cutoff", async () => {
+    const retrievedAt = new Date("2026-11-25T00:00:00Z");
+    const expired = { ...document("doc-expired-layout", 1), retrievedAt, expiresAt: now };
+    const load = createWorldStoreComplianceLoader(() => makeReader({ sources: [expired] }));
+    const request = { ...input, evidence_refs: ["expired-layout"], as_of: now.toISOString() };
+    const snapshot = await load(request);
+    expect(snapshot?.layouts?.[0]?.source_validity).toEqual({
+      retrieved_at: retrievedAt.toISOString(), expires_at: now.toISOString(),
+    });
+    const extractSubmittal = vi.fn().mockResolvedValue({ values: [], model_usage: [], conflicts: [] });
+    const result = await runCompliance(request, { load, now: () => now, extraction: { extractSubmittal } });
+    expect(extractSubmittal).not.toHaveBeenCalled();
+    expect(result.result.checks.find((check) => check.requirement_id === "head-at-duty")?.verdict).toBe("UNKNOWN");
+    expect(result.result.substitution_blocked).toBe(true);
   });
 });

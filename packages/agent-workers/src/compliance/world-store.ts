@@ -267,6 +267,10 @@ function readLayout(row: EvidenceRow): DocumentLayout | undefined {
   return {
     ...layout,
     metadata: { ...layout.metadata, content_hash: `sha256:${unprefixedHash(layout.metadata.content_hash)}` },
+    source_validity: {
+      retrieved_at: row.retrievedAt?.toISOString(),
+      expires_at: row.expiresAt?.toISOString(),
+    },
     full_text: layout.blocks.map((block) => block.text).join("\n"),
   };
 }
@@ -317,15 +321,26 @@ export function createWorldStoreComplianceLoader(repo: () => EngineeringReader) 
       if (source) submittalSources[id] = source;
     }
     const layouts = new Map<string, DocumentLayout>();
+    const linkedRows = new Set([...linked].flatMap((id) => {
+      const row = submittalEvidence.rows.get(id);
+      return row ? [row.id] : [];
+    }));
+    const unavailableEvidenceRefs: string[] = [];
     for (const id of new Set(input.evidence_refs ?? [])) {
       const evidence = submittalEvidence.rows.get(id);
-      if (!evidence) continue;
-      const attached = linked.has(id)
-        || (evidence.metadata?.product_config_id === configRow.id
-          && evidence.metadata?.product_config_revision === configRow.revision);
-      if (!attached) continue;
-      const layout = readLayout(evidence);
+      if (!evidence) {
+        unavailableEvidenceRefs.push(id);
+        continue;
+      }
+      const pinnedId = evidence.metadata?.product_config_id;
+      const pinnedRevision = evidence.metadata?.product_config_revision;
+      const pinsMatch = (pinnedId === undefined || pinnedId === configRow.id)
+        && (pinnedRevision === undefined || pinnedRevision === configRow.revision);
+      const attached = pinsMatch && (linkedRows.has(evidence.id)
+        || (pinnedId === configRow.id && pinnedRevision === configRow.revision));
+      const layout = attached ? readLayout(evidence) : undefined;
       if (layout) layouts.set(evidence.id, layout);
+      else unavailableEvidenceRefs.push(id);
     }
     return {
       requirementSet: { id: requirementSetId, revision: set.revision, requirements },
@@ -334,6 +349,7 @@ export function createWorldStoreComplianceLoader(repo: () => EngineeringReader) 
       specSources,
       submittalSources,
       layouts: [...layouts.values()],
+      unavailableEvidenceRefs,
       errorBands,
     };
   };

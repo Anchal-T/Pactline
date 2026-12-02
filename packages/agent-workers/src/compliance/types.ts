@@ -57,6 +57,8 @@ export interface ComplianceSnapshot {
   readonly submittalSources: Readonly<Record<string, SourceRef>>;
   /** Only layouts the source loader associated with this exact configuration. */
   readonly layouts?: readonly DocumentLayout[];
+  /** Explicitly requested documents that could not be associated with a readable layout. */
+  readonly unavailableEvidenceRefs?: readonly string[];
   /** Absolute reading error, keyed by requirement ID, in each finding's measured unit. */
   readonly errorBands?: Readonly<Record<string, number>>;
 }

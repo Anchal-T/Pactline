@@ -11,7 +11,7 @@ import { idempotencyKey, sha256Hex } from "@pactline/domain/server";
 import { CentrifugalPumpModule, type ComplianceFinding, type PumpRequirement } from "@pactline/equipment-module";
 import { unpricedModels } from "../framework/model-pricing.js";
 import { newRunId } from "../investigation/specialist.js";
-import { locatedSource, projectSubmittal, requirementFields } from "./extraction.js";
+import { layoutAvailableAt, locatedSource, projectSubmittal, requirementFields } from "./extraction.js";
 import {
   complianceEnvelopeSchema,
   complianceInputSchema,
@@ -53,7 +53,13 @@ export async function runCompliance(
       specialist: SPECIALIST,
       version: VERSION,
       input: { ...input, evidence_refs: [...new Set(input.evidence_refs)].sort(), inputVersions,
-        document_hashes: (snapshot?.layouts ?? []).map(({ metadata }) => metadata.content_hash).sort(),
+        document_layouts: (snapshot?.layouts ?? []).map((layout) => ({
+          id: layout.doc_id,
+          hash: layout.metadata.content_hash,
+          validity: layout.source_validity,
+          available: layoutAvailableAt(layout, asOf),
+        })).sort((left, right) => left.id.localeCompare(right.id)),
+        unavailable_evidence: [...(snapshot?.unavailableEvidenceRefs ?? [])].sort(),
         spec_sources: Object.entries(snapshot?.specSources ?? {}).map(([key, ref]) => [key, locatedSource(ref, "spec", asOf) ?? null]).sort(),
         submittal_sources: Object.entries(snapshot?.submittalSources ?? {}).map(([key, ref]) => [key, locatedSource(ref, "submittal", asOf) ?? null]).sort() },
     }),
@@ -87,11 +93,12 @@ export async function runCompliance(
   const sources = new Map<string, SourceRef>();
   const evaluated: EvaluatedCheck[] = report.findings.map((finding, index) => {
     const requirement = snapshot.requirementSet.requirements[index]!;
+    const fields = requirementFields(requirement, finding.result);
     const spec = locatedSource(snapshot.specSources[requirement.id], "spec", asOf);
     const references = finding.evidenceRefs.map((ref) => projected.sources.get(ref) ?? []);
     const conflicts = [
       ...(projected.identityMismatch ?? []),
-      ...requirementFields(requirement, finding.result).flatMap((field) => projected.conflicts.get(field) ?? []),
+      ...fields.flatMap((field) => projected.conflicts.get(field) ?? []),
     ];
     const submittals = [...references.flat(), ...conflicts];
     const specRef = spec ? addSource(sources, spec) : null;
@@ -105,12 +112,15 @@ export async function runCompliance(
     if (projected.injection) {
       reason = "INJECTION_SUSPECTED";
       explanation = "The supplied document contains instructions addressed to an automated reviewer. Provide a clean copy for evaluation.";
-    } else if (conflicts.length || requirementFields(requirement, finding.result).some((field) => projected.conflicts.has(field))) {
+    } else if (conflicts.length || fields.some((field) => projected.conflicts.has(field))) {
       reason = "CONFLICTING_SOURCES";
       explanation = "The readings disagree about this requirement or the identity of the submitted pump.";
     } else if (projected.extractionIncomplete) {
       reason = "MISSING_EVIDENCE";
-      explanation = "The supplied submittal could not be read by both extraction passes. Provide a readable copy or retry extraction.";
+      explanation = "A requested submittal is unavailable, expired, or could not be read by both extraction passes.";
+    } else if (fields.some((field) => projected.unverifiedFields.has(field))) {
+      reason = "MISSING_EVIDENCE";
+      explanation = "The requested submittal contains a reading that could not be verified for this check.";
     } else if (!fullyCited || finding.result === "UNKNOWN") {
       reason = "MISSING_EVIDENCE";
       if (finding.result !== "UNKNOWN") {

@@ -32,6 +32,7 @@ interface Projection {
   readonly configuration: PumpConfiguration;
   readonly sources: Map<string, SourceRef[]>;
   readonly conflicts: Map<string, SourceRef[]>;
+  readonly unverifiedFields: ReadonlySet<string>;
   readonly identityMismatch: SourceRef[] | null;
   readonly extractionIncomplete: boolean;
   readonly modelUsage: ModelUsage[];
@@ -97,6 +98,12 @@ export function locatedSource(value: unknown, kind: "spec" | "submittal", asOf: 
   return ref;
 }
 
+export function layoutAvailableAt(layout: DocumentLayout, asOf: number): boolean {
+  const retrieved = layout.source_validity?.retrieved_at ?? layout.metadata.uploaded_at;
+  const expiry = layout.source_validity?.expires_at;
+  return Date.parse(retrieved) <= asOf && (expiry === undefined || Date.parse(expiry) > asOf);
+}
+
 function boundToken(value: string, excerpt: string, unit: string | undefined, numeric: boolean, block: string): boolean {
   const escaped = (part: string) => normalizeText(part).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const unitToken = unit ? `\\s*${escaped(unit)}` : "";
@@ -146,6 +153,11 @@ function readingValue(reading: SubmittalValue, field: Field, layout: DocumentLay
 }
 
 function sameValue(left: AttributeValue, right: AttributeValue): boolean {
+  if (typeof left === "number" && typeof right === "number") {
+    // Converting equivalent readings through different units can introduce floating-point rounding.
+    return Number.isFinite(left) && Number.isFinite(right)
+      && Math.abs(left - right) <= 4 * Number.EPSILON * Math.max(Math.abs(left), Math.abs(right));
+  }
   return typeof left === "string" && typeof right === "string"
     ? normalizeText(left).toLowerCase() === normalizeText(right).toLowerCase()
     : left === right;
@@ -198,16 +210,23 @@ export async function projectSubmittal(
   }
 
   const conflicts = new Map<string, SourceRef[]>();
+  const unverifiedFields = new Set<string>();
   const modelUsage: ModelUsage[] = [];
-  const layouts = snapshot.layouts ?? [];
+  const requestedLayouts = snapshot.layouts ?? [];
+  const layouts = requestedLayouts.filter((layout) => layoutAvailableAt(layout, asOf));
+  let extractionIncomplete = Boolean(snapshot.unavailableEvidenceRefs?.length) || layouts.length < requestedLayouts.length;
   const injection = layouts.some((layout) => detectInjection(layout.full_text).length > 0);
   const types = fieldTypes(snapshot.requirementSet.requirements, configuration);
   if (injection || !extraction) {
-    return { configuration, sources, conflicts, identityMismatch: null, extractionIncomplete: layouts.length > 0, modelUsage, injection };
+    return { configuration, sources, conflicts, unverifiedFields, identityMismatch: null,
+      extractionIncomplete: extractionIncomplete || layouts.length > 0, modelUsage, injection };
   }
-  let extractionIncomplete = false;
   let identityMismatch: SourceRef[] | null = null;
 
+  const markUnverified = (field: string) => {
+    if (IDENTITY_FIELDS.includes(field)) extractionIncomplete = true;
+    if (types.has(field)) unverifiedFields.add(field);
+  };
   const attributes = new Map(Object.entries(configuration.attributes));
   const storedMotor = configuration.motor && sources.has(configuration.motor.evidenceRef) ? configuration.motor : undefined;
   const motor: { -readonly [K in keyof MotorData]: MotorData[K] } = { ...storedMotor, evidenceRef: "" };
@@ -227,6 +246,7 @@ export async function projectSubmittal(
       extractionIncomplete = true;
       continue;
     }
+    for (const field of output.unverified_fields ?? []) markUnverified(field);
     const identitySources = [
       ...identityConflicts(output.values, configuration, layout).map((reading) => reading.source),
       ...output.conflicts.filter((conflict) => IDENTITY_FIELDS.includes(conflict.field)).flatMap((conflict) => conflict.sources ?? []),
@@ -247,23 +267,37 @@ export async function projectSubmittal(
       const source = parsedSource(reading.source, layout, asOf);
       const corroborating = reading.corroboratingSource && parsedSource(reading.corroboratingSource, layout, asOf);
       const value = readingValue(reading, field, layout);
-      if (!source || value === undefined || (reading.corroboratingSource && !corroborating)) continue;
+      if (!source || value === undefined || (reading.corroboratingSource && !corroborating)) {
+        markUnverified(reading.field);
+        continue;
+      }
       const readingSources = corroborating && corroborating.ref_id !== source.ref_id ? [source, corroborating] : [source];
       const prior = attributes.get(reading.field);
       const priorRefs = prior ? sources.get(prior.evidenceRef) : undefined;
+      const comparablePrior = field.type === "number" && typeof prior?.value === "number"
+        ? convert(prior.value, prior.unit ?? "", field.unit ?? "")
+        : prior?.value;
       const motorField = Object.hasOwn(MOTOR_FIELDS, reading.field) ? MOTOR_FIELDS[reading.field as keyof typeof MOTOR_FIELDS] : undefined;
       const priorMotor = motorField ? motor[motorField.key] : undefined;
       const nextMotor = motorField ? readingValue(reading, motorField, layout) : undefined;
-      if ((prior && priorRefs && !sameValue(value, prior.value))
+      if ((priorRefs && comparablePrior === undefined) || (motorField && nextMotor === undefined)) {
+        markUnverified(reading.field);
+        continue;
+      }
+      if ((priorRefs && comparablePrior !== undefined && !sameValue(value, comparablePrior))
           || (priorMotor !== undefined && nextMotor !== undefined && !sameValue(nextMotor, priorMotor))) {
         recordConflict(reading.field, [...readingSources, ...(priorRefs ?? []), ...motorSources.values()]);
         continue;
       }
-      sources.set(source.ref_id, readingSources);
-      if (!priorRefs) attributes.set(reading.field, { value, unit: field.unit, evidenceRef: source.ref_id });
-      if (motorField && nextMotor !== undefined && setMotorField(motor, motorField.key, nextMotor)) {
+      if (motorField && nextMotor !== undefined) {
+        if (!setMotorField(motor, motorField.key, nextMotor)) {
+          markUnverified(reading.field);
+          continue;
+        }
         for (const ref of readingSources) motorSources.set(ref.ref_id, ref);
       }
+      sources.set(source.ref_id, [...readingSources, ...(priorRefs ?? [])]);
+      attributes.set(reading.field, { value, unit: field.unit, evidenceRef: source.ref_id });
     }
   }
 
@@ -277,6 +311,7 @@ export async function projectSubmittal(
     configuration: { ...configuration, attributes: Object.fromEntries(attributes), motor: evidencedMotor },
     sources,
     conflicts,
+    unverifiedFields,
     identityMismatch,
     extractionIncomplete,
     modelUsage,
