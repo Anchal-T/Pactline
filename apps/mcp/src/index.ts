@@ -16,6 +16,7 @@ import {
   registerForecastLeadTimeTool,
   registerInvestigateTool,
 } from "./tools/index.js";
+import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
 
 const server = new McpServer({
@@ -29,6 +30,7 @@ const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRep
 
 registerCheckSubmittalTool(server, () => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
 registerDeliveryRiskTool(server);
+registerLevelQuotesTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
   data: leadTimeData,

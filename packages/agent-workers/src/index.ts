@@ -7,6 +7,8 @@ export * from "./recovery/index.js";
 // Core framework
 export * from "./framework/index.js";
 
+export * from "./quote-leveling/index.js";
+
 // Document pipeline
 export * from "./document-pipeline/index.js";
 
