@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { IncidentStateMachine, type SourceRef } from "@pactline/domain";
 import { describe, expect, it } from "vitest";
+import { PlanRecoveryInputSchema } from "../recovery/index.js";
 import { NAMEPLATE_SCHEMA, verifyReceipt, type NameplateReader, type ReceivingSnapshot } from "./index.js";
 import type { ReceivingInput } from "./types.js";
 
@@ -177,7 +178,7 @@ describe("S9 receiving verification", () => {
     });
     const result = await verifyReceipt(request(unit("u1", transcript({ "Efficiency class": null }))), deps(flaky, snapshot({ po_line: { id: "pol-pump-001", quantity: 1, revision: 3 } })));
     expect(matchOf(result, 0, "voltage")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "RUNS_DISAGREE", observed: null });
-    expect(matchOf(result, 0, "efficiency_class")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "EXCERPT_NOT_IN_TRANSCRIPT" });
+    expect(matchOf(result, 0, "efficiency_class")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "UNSUPPORTED_EXCERPT" });
     expect(result.result.units[0]!.disposition).toBe("HOLD");
     expect(result.handoff?.reason_code).toBe("LOW_CONFIDENCE");
   });
@@ -228,6 +229,64 @@ describe("S9 receiving verification", () => {
     const stale = await verifyReceipt({ ...request(unit("u1", transcript())), approved_config_rev: 1 }, deps(reader()));
     expect(stale).toMatchObject({ status: "ABSTAINED", handoff: { reason_code: "CONFLICTING_SOURCES" }, result: { disposition_recommendation: "HOLD" } });
     expect(stale.model_usage).toEqual([]);
+  });
+
+  it("supports a numeric reading only with the whole printed number and its printed unit", async () => {
+    const lying = (overrides: Record<string, unknown>) => reader((prompt) => ({ ...honestRead(prompt), ...overrides }));
+    const snap = snapshot({ po_line: { id: "pol-pump-001", quantity: 1, revision: 3 } });
+    // 60 inside "160 Hz" is not a printed 60.
+    const partial = await verifyReceipt(request(unit("u1", transcript({ Frequency: "160 Hz" }))),
+      deps(lying({ frequency: { value: 60, unit: "Hz", excerpt: "Frequency: 160 Hz" } }), snap));
+    expect(matchOf(partial, 0, "frequency")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "UNSUPPORTED_EXCERPT" });
+    expect(partial.result.units[0]!.disposition).toBe("HOLD");
+    // The plate prints 5 hp; a reading of 5 kW is not what it says.
+    const wrongUnit = await verifyReceipt(request(unit("u1", transcript())),
+      deps(lying({ motor_power: { value: 5, unit: "kW", excerpt: "Motor: 5 hp" } }), snap));
+    expect(matchOf(wrongUnit, 0, "motor_power")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "UNSUPPORTED_EXCERPT" });
+    expect(wrongUnit.result.units[0]!.disposition).toBe("HOLD");
+    // A unit-less reading cannot be converted or checked against the plate.
+    const unitless = await verifyReceipt(request(unit("u1", transcript())),
+      deps(lying({ voltage: { value: 208, unit: "", excerpt: "Voltage: 208 V" } }), snap));
+    expect(matchOf(unitless, 0, "voltage")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "UNSUPPORTED_EXCERPT" });
+    // A model code inside a longer printed code is not the model.
+    const longer = await verifyReceipt(request(unit("u1", transcript({ Model: "11.25BC" }))), deps(lying({}), snap));
+    expect(matchOf(longer, 0, "model")).toMatchObject({ verdict: "MISMATCH", observed: "11.25BC" });
+    const embedded = await verifyReceipt(request(unit("u1", transcript({ Model: "11.25BC" }))),
+      deps(lying({ model: { value: "1.25BC", excerpt: "Model: 11.25BC" } }), snap));
+    expect(matchOf(embedded, 0, "model")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "UNSUPPORTED_EXCERPT" });
+  });
+
+  it("never accepts a unit read from an image alone, because no text was scanned for instructions", async () => {
+    const imageOnly = { unit_id: "u1", photos: [{ ...photo("photo-u1"), image_url: "https://sandbox.invalid/u1.png" }] };
+    // The stub model "sees" a perfect plate in the image.
+    const model = reader(() => honestRead(`--- BEGIN UNTRUSTED INPUT ---\n${transcript()}\n--- END UNTRUSTED INPUT ---`));
+    const result = await verifyReceipt({ po_line_id: "pol-pump-001", units: [imageOnly], case_id: "inc-demo-pump-001" },
+      deps(model, snapshot({ po_line: { id: "pol-pump-001", quantity: 1, revision: 3 } })));
+    expect(result.result.units[0]).toMatchObject({ disposition: "HOLD", identity_established: true, unscanned_photos: ["photo-u1"] });
+    expect(result.result.units[0]!.matches.every((m) => m.verdict === "MATCH" || !m.required)).toBe(true);
+    expect(result.result.quantity.recommended_accepted_qty).toBe(0);
+    expect(result.findings.map((f) => f.code)).toContain("RECEIVING.PHOTO.UNSCANNED");
+    expect(result.handoff?.question).toMatch(/supply an OCR transcript for photo-u1/);
+  });
+
+  it("rejects requests that reuse an evidence_ref, so every citation points at one photo", async () => {
+    const twice = request(unit("u1", transcript()), { unit_id: "u2", photos: [photo("photo-u1", transcript({ Serial: "B" }))] });
+    await expect(verifyReceipt(twice, deps(reader()))).rejects.toThrow(/evidence_ref must be unique/);
+    const ok = await verifyReceipt(request(unit("u1", transcript()), unit("u2", transcript({ Serial: "B" }))), deps(reader()));
+    expect(matchOf(ok, 0, "voltage")?.observed_refs).toEqual(["photo-u1#voltage"]);
+    expect(matchOf(ok, 1, "voltage")?.observed_refs).toEqual(["photo-u2#voltage"]);
+    expect(ok.evidence.find((ref) => ref.ref_id === "photo-u2#serial")?.excerpt).toBe("Serial: B");
+  });
+
+  it("suggests recovery with arguments pactline_plan_recovery accepts, and asks for the incident when none is given", async () => {
+    const held = await verifyReceipt(request(unit("u1", transcript({ Frequency: "50 Hz" }))), deps(reader()));
+    expect(held.next_suggested).toHaveLength(1);
+    expect(held.next_suggested[0]!.specialist).toBe("pactline_plan_recovery");
+    expect(PlanRecoveryInputSchema.safeParse(held.next_suggested[0]!.input_patch).success).toBe(true);
+    const { case_id: _omitted, ...anonymous } = request(unit("u1", transcript({ Frequency: "50 Hz" })));
+    const unnamed = await verifyReceipt(anonymous, deps(reader()));
+    expect(unnamed.next_suggested).toEqual([]);
+    expect(unnamed.handoff?.question).toMatch(/Identify the incident \(case_id\)/);
   });
 
   it("holds the sandbox plates: the cropped configuration reference cannot establish identity, and 460 V is a mismatch", async () => {

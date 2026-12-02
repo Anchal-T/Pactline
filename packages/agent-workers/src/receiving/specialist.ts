@@ -54,6 +54,7 @@ const TOLERANCE: Record<NumericField, { abs?: number; rel?: number }> = {
 };
 const UNIT_ALIASES: Record<string, string> = {
   hp: "hp", bhp: "hp", kw: "kW", v: "V", vac: "V", volt: "V", volts: "V", hz: "Hz",
+  ph: "ph", phase: "ph", phases: "ph", "~": "ph",
   rpm: "rpm", "r/min": "rpm", "min-1": "rpm", "1/min": "rpm", in: "in", inch: "in", inches: "in", '"': "in", mm: "mm",
   gpm: "gpm", usgpm: "gpm", "m3/h": "m3/h", "m³/h": "m3/h", ft: "ft", feet: "ft", m: "m",
 };
@@ -172,6 +173,8 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
 
   const resultUnits = observedUnits.map((unit) => {
     const injection = [...new Set(unit.readings.flatMap(({ reading }) => reading.injection))];
+    // Text read only from an image has not been scanned for instructions, so the unit cannot be accepted on it.
+    const unscanned = unit.readings.filter(({ photo }) => !photo.transcript?.trim()).map(({ photo }) => photo.evidence_ref);
     const matches: FieldMatch[] = COMPARED_FIELDS.map((field) =>
       compare(field, unit.observations.get(field)!, snapshot.expected[field], injection.length > 0));
     const serial = unit.observations.get("serial")!;
@@ -192,7 +195,7 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
       || (verdictOf("manufacturer") === "MATCH" && verdictOf("model") === "MATCH");
     const disposition: Disposition = matches.some((m) => m.verdict === "MISMATCH" && IDENTITY_FIELDS.has(m.field as ComparedField))
       ? "REJECT"
-      : identity && !injection.length && matches.every((m) => m.verdict !== "MISMATCH" && (m.verdict === "MATCH" || !m.required))
+      : identity && !injection.length && !unscanned.length && matches.every((m) => m.verdict !== "MISMATCH" && (m.verdict === "MATCH" || !m.required))
         ? "ACCEPT"
         : "HOLD";
     const totalFields = unit.readings.length * NAMEPLATE_FIELDS.length;
@@ -209,6 +212,7 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
       disposition,
       agreement: totalFields ? unit.readings.reduce((sum, { reading }) => sum + reading.agreed, 0) / totalFields : 0,
       injection_signals: injection,
+      unscanned_photos: unscanned,
     };
   });
 
@@ -252,9 +256,26 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
         reasons.add(match.unknown_reason === "INJECTION_SUSPECTED" ? "INJECTION_SUSPECTED"
           : mismatch ? "POLICY_THRESHOLD"
           : match.unknown_reason === "PHOTOS_CONFLICT" ? "CONFLICTING_SOURCES"
-          : match.unknown_reason === "RUNS_DISAGREE" || match.unknown_reason === "EXCERPT_NOT_IN_TRANSCRIPT" ? "LOW_CONFIDENCE"
+          : match.unknown_reason === "RUNS_DISAGREE" || match.unknown_reason === "UNSUPPORTED_EXCERPT" ? "LOW_CONFIDENCE"
           : "MISSING_EVIDENCE");
       }
+    }
+    if (unit.unscanned_photos.length && unit.disposition !== "REJECT") {
+      technical = true;
+      findings.push({
+        finding_id: `receiving.${unit.unit_id}.unscanned`,
+        type: "scope_gap",
+        severity: "BLOCKER",
+        code: "RECEIVING.PHOTO.UNSCANNED",
+        verdict: "UNKNOWN",
+        message: `${unit.unit_id}: photos ${unit.unscanned_photos.join(", ")} have no OCR transcript, so the plate text was not scanned for instructions. Supply a transcript before accepting this unit.`,
+        subject,
+        evidence: [],
+        rule_id: "receiving.scanned_text",
+        deterministic: true,
+      });
+      questions.push(`${unit.unit_id}: supply an OCR transcript for ${unit.unscanned_photos.join(", ")} so the plate text can be scanned before acceptance.`);
+      reasons.add("MISSING_EVIDENCE");
     }
     if (!unit.identity_established && unit.disposition !== "REJECT") {
       technical = true;
@@ -281,6 +302,7 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
     reasons.add("MISSING_EVIDENCE");
   }
   if (!deps.reader) questions.unshift("No vision reader is configured, so no nameplate was read.");
+  if (disposition !== "ACCEPT" && !input.case_id) questions.push("Identify the incident (case_id) so recovery can be planned for the shortfall.");
 
   const reasonCode = (["INJECTION_SUSPECTED", "CONFLICTING_SOURCES", "POLICY_THRESHOLD", "LOW_CONFIDENCE", "MISSING_EVIDENCE"] as const)
     .find((reason) => reasons.has(reason));
@@ -330,10 +352,11 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
     evidence: [...evidence.values()],
     confidence: conf,
     handoff: humanHandoff,
-    next_suggested: disposition === "ACCEPT" ? [] : [{
+    // pactline_plan_recovery takes only an incident ID; without one the handoff asks the caller to name the incident.
+    next_suggested: disposition === "ACCEPT" || !input.case_id ? [] : [{
       specialist: "pactline_plan_recovery",
-      reason: "Delivered units are not verified against the approved configuration; recovery may be needed for the shortfall.",
-      input_patch: { po_line_id: input.po_line_id, shortfall_qty: qty.shortfall_qty },
+      reason: `${qty.shortfall_qty} of ${qty.required_qty} units are not verified against the approved configuration; plan recovery for the shortfall.`,
+      input_patch: { incident_id: input.case_id },
     }],
     model_usage: usage,
     assumptions: [
@@ -390,10 +413,10 @@ async function readPhoto(photo: NameplatePhoto, reader: NameplateReader | undefi
     }
     const excerpt = normalizeText(first.excerpt);
     const printed = typeof first.value === "number"
-      ? excerpt.replace(/(?<=\d)[,\s](?=\d{3}\b)/g, "").includes(String(first.value))
-      : normaliseId(excerpt).includes(normaliseId(first.value));
+      ? printsQuantity(excerpt, first.value, "unit" in first ? first.unit : "")
+      : printsText(excerpt, first.value);
     if (!printed || (transcript !== null && !transcript.includes(excerpt))) {
-      fields.set(field, { kind: "unknown", reason: "EXCERPT_NOT_IN_TRANSCRIPT" });
+      fields.set(field, { kind: "unknown", reason: "UNSUPPORTED_EXCERPT" });
       continue;
     }
     fields.set(field, { kind: "read", reading: { value: first.value, ...("unit" in first ? { unit: first.unit } : {}), excerpt: first.excerpt } });
@@ -422,7 +445,7 @@ function mergePhotos(
   if (new Set(read.map(({ reading }) => keyOf(reading))).size > 1) return { kind: "unknown", reason: "PHOTOS_CONFLICT" };
   const refs = read.map(({ photo, reading }) => {
     const ref: SourceRef = {
-      ref_id: `${photo.evidence_ref}#${field}`,
+      ref_id: `${photo.evidence_ref}#${field}`, // evidence_ref is unique per request (input schema)
       kind: "photo",
       uri: photo.uri,
       title: `${photo.kind === "crate_label" ? "Crate label" : "Nameplate"} photo ${photo.evidence_ref}`,
@@ -458,7 +481,8 @@ function compare(field: ComparedField, observation: Observation, expected: Recei
   if (observation.kind !== "read") return unknown(unknownReason(observation));
   if (!expected) return unknown("APPROVED_VALUE_MISSING");
   if (observed === null) return unknown("UNIT_NOT_CONVERTIBLE");
-  const verdict = matches(field, expected.value, observed);
+  const alternatives = (expected.also ?? []).map((value) => matches(field, value, observed));
+  const verdict = alternatives.includes(true) ? true : matches(field, expected.value, observed);
   return typeof verdict === "string" ? unknown(verdict) : { ...base, verdict: verdict ? "MATCH" : "MISMATCH" };
 }
 
@@ -483,10 +507,34 @@ function matches(field: ComparedField, expected: string | number, observed: stri
 
 function toCanonical(field: NumericField, reading: Reading): number | undefined {
   if (typeof reading.value !== "number") return undefined;
-  if (field === "phases") return reading.value;
-  const raw = (reading.unit ?? "").trim();
-  const unit = UNIT_ALIASES[raw.toLowerCase()] ?? UNIT_ALIASES[raw] ?? raw;
+  const unit = unitKey(reading.unit ?? "");
+  if (unit === null) return undefined;
+  if (field === "phases") return unit === "ph" ? reading.value : undefined;
   return convert(reading.value, unit, CANONICAL_UNITS[field]);
+}
+
+function unitKey(raw: string): string | null {
+  const unit = raw.trim();
+  return UNIT_ALIASES[unit.toLowerCase()] ?? UNIT_ALIASES[unit] ?? null;
+}
+
+/** Every complete number printed in the text, with the unit token that directly follows it. */
+function printedQuantities(text: string): { value: number; unit: string }[] {
+  return [...text.matchAll(/(?<![\w.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![\d.,]\d)\s*([A-Za-z"~³/0-9-]*)/g)]
+    .map((match) => ({ value: Number(`${match[1]!.replace(/,/g, "")}${match[2] ?? ""}`), unit: match[3] ?? "" }));
+}
+
+/** A numeric reading is supported only when the excerpt prints that whole number with the same unit right after it. */
+function printsQuantity(excerpt: string, value: number, unit: string): boolean {
+  const expected = unitKey(unit);
+  return expected !== null
+    && printedQuantities(excerpt).some((printed) => printed.value === value && unitKey(printed.unit) === expected);
+}
+
+/** A text reading must appear in the excerpt as a whole run, not inside a longer code. */
+function printsText(excerpt: string, value: string): boolean {
+  const escaped = normalizeText(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i").test(excerpt);
 }
 
 function unknownReason(observation: Observation): UnknownReason {

@@ -86,7 +86,12 @@ export const ReceivingInputSchema = z.object({
     unit_id: identifier,
     photos: z.array(NameplatePhotoSchema).min(1).max(6),
   }).strict()).min(1).max(50)
-    .refine((units) => new Set(units.map((unit) => unit.unit_id)).size === units.length, { message: "unit_id must be unique" }),
+    .refine((units) => new Set(units.map((unit) => unit.unit_id)).size === units.length, { message: "unit_id must be unique" })
+    // Each photo is cited by its evidence_ref; one ref on two photos would make a citation point at the wrong image.
+    .refine((units) => {
+      const refs = units.flatMap((unit) => unit.photos.map((photo) => photo.evidence_ref));
+      return new Set(refs).size === refs.length;
+    }, { message: "evidence_ref must be unique across all photos" }),
   /** Configuration revision the technical approval pinned. A drifted revision is not verified against. */
   approved_config_rev: z.number().int().positive().optional(),
   case_id: identifier.nullable().optional(),
@@ -101,6 +106,8 @@ export type NameplatePhoto = z.output<typeof NameplatePhotoSchema>;
 export interface ExpectedValue {
   /** Numbers are in CANONICAL_UNITS for the field. */
   readonly value: string | number;
+  /** Other printed forms of the same text value, e.g. the model with its family prefix. */
+  readonly also?: readonly string[];
   /** ref_id of the PO or approved-submittal source in `sources`. */
   readonly source_ref: string;
   /** Required values must be read and match before a unit counts as accepted. */
@@ -136,7 +143,7 @@ export type Disposition = z.infer<typeof DispositionSchema>;
 export const UNKNOWN_REASONS = [
   "NOT_READ",
   "RUNS_DISAGREE",
-  "EXCERPT_NOT_IN_TRANSCRIPT",
+  "UNSUPPORTED_EXCERPT",
   "PHOTOS_CONFLICT",
   "UNIT_NOT_CONVERTIBLE",
   "PARTIALLY_LEGIBLE",
@@ -172,6 +179,8 @@ export const ReceivingResultSchema = z.object({
     /** Share of fields on which every extraction run of every photo agreed. */
     agreement: z.number().min(0).max(1),
     injection_signals: z.array(z.string()),
+    /** Photos read from the image alone: no transcript was scanned for instructions, so the unit cannot be accepted. */
+    unscanned_photos: z.array(z.string()),
   }).strict()),
   quantity: z.object({
     required_qty: z.number().nonnegative(),

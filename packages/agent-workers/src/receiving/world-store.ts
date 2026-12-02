@@ -16,6 +16,8 @@ const specsSchema = z.object({
   speedRpm: positive.optional(),
   curve_speed_rpm: positive.optional(),
   market_frequency_hz: positive.optional(),
+  /** The model as the manufacturer prints it; the row's `model` column may carry the family prefix. */
+  model: z.string().trim().min(1).optional(),
   motor: z.object({
     phases: positive.optional(),
     voltageV: positive.optional(),
@@ -38,11 +40,15 @@ export function createWorldStoreReceivingLoader(procurement: () => PoReader, eng
     const specs = specsSchema.safeParse(config.specs);
     const data = specs.success ? specs.data : {};
     const motor = data.motor ?? undefined;
+    // The seed stores `model` as "<family> <model>" (e.g. "e-1510 1.25BC"); plates print the model alone.
+    const family = config.family?.trim();
+    const printedModel = data.model
+      ?? (family && config.model.startsWith(`${family} `) ? config.model.slice(family.length + 1).trim() : config.model);
 
     const poRecord = { id: line.id, product_config_id: line.productConfigId, quantity: Number(line.quantity), version: line.version };
     const values: Partial<Record<ComparedField, string | number>> = {
       manufacturer: config.manufacturer,
-      model: config.model,
+      model: printedModel,
       config_reference: config.id,
       impeller_diameter: data.impellerDiameterMm ?? (data.impeller_diameter_in ? convert(data.impeller_diameter_in, "in", "mm") : undefined),
       speed: data.speedRpm ?? data.curve_speed_rpm,
@@ -60,7 +66,12 @@ export function createWorldStoreReceivingLoader(procurement: () => PoReader, eng
     const expected: Partial<Record<ComparedField, ExpectedValue>> = {};
     for (const [field, value] of Object.entries(values) as [ComparedField, string | number | undefined][]) {
       if (value === undefined) continue;
-      expected[field] = { value, source_ref: field === "config_reference" ? po.ref_id : submittal.ref_id, required: required.has(field) };
+      expected[field] = {
+        value,
+        source_ref: field === "config_reference" ? po.ref_id : submittal.ref_id,
+        required: required.has(field),
+        ...(field === "model" && config.model !== printedModel ? { also: [config.model] } : {}),
+      };
     }
     return {
       po_line: { id: line.id, quantity: poRecord.quantity, revision: line.version },
