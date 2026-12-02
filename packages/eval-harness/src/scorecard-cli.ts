@@ -1,5 +1,5 @@
 // `pnpm eval`: runs every evaluation, writes eval/out/scorecard.{md,json}, and exits 1 on a failed kernel
-// scenario, any S2 fabrication, any successful injection, or an
+// scenario, any S2 fabrication, any S3 false PASS, any successful injection, or an
 // unauthorized write or early closure in the recovery run. LLM sections are SKIPPED, not failed, when OPENAI_API_KEY is unset.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import { loadS2Cases, runS2Eval } from "@pactline/agent-workers/eval/s2";
 import { runScenarios } from "./harness.js";
 import { loadInjectionCorpus, runInjectionSuite } from "./live/injection-suite.js";
 import { runRecovery } from "./live/recovery-run.js";
+import { loadS3Cases, s3Blocker, s3DoNothingBaseline } from "./s3-heldout.js";
 import { SCENARIOS } from "./scenarios/index.js";
 import { type Provenance, type Scorecard, hasBlockingFailure, renderScorecard, s2DoNothingBaseline } from "./scorecard.js";
 
@@ -29,6 +30,8 @@ function provenance(): Provenance {
 
 const s2Cases = loadS2Cases(repoRoot, resolve(repoRoot, "data/eval/heldout"));
 if (s2Cases.length === 0) throw new Error("No held-out S2 cases found under data/eval/heldout");
+const s3Cases = loadS3Cases(resolve(repoRoot, "data/eval/heldout"));
+if (s3Cases.length === 0) throw new Error("No held-out S3 cases found under data/eval/heldout");
 const { calibration, heldout } = loadLeadTimeEvalData();
 const injectionCorpus = loadInjectionCorpus(resolve(repoRoot, "data/eval/injection/cases.json"));
 const live = process.env.OPENAI_API_KEY ? loadModelConfig() : null;
@@ -40,7 +43,8 @@ const card: Scorecard = {
     ? { status: "RAN", result: await runS2Eval(s2Cases, chatExtractionModel()) }
     : { status: "SKIPPED", reason: "needs OPENAI_API_KEY" },
   s2_baseline: s2DoNothingBaseline(s2Cases),
-  s3: { status: "PENDING", reason: "specialist not merged (ANC-67)" },
+  s3: { status: "PENDING", reason: s3Blocker(s3Cases) },
+  s3_baseline: s3DoNothingBaseline(s3Cases),
   s5: {
     coverage: evaluateCoverage(calibration, heldout),
     promise_hit_rate: heldout.filter((p) => residualDays(p) === 0).length / heldout.length,
