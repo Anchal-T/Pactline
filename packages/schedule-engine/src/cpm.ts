@@ -88,8 +88,7 @@ export function computeSchedule(network: ScheduleNetwork, options: ScheduleOptio
   return solve(network, options).result;
 }
 
-export function solve(network: ScheduleNetwork, options: ScheduleOptions = {}): Solved {
-  const calendar = new WorkCalendar(network.calendar, network.startDate);
+export function solve(network: ScheduleNetwork, options: ScheduleOptions = {}, calendar = new WorkCalendar(network.calendar, network.startDate)): Solved {
   const durations = new Map<ActivityId, number>();
   for (const activity of network.activities) {
     if (durations.has(activity.id)) throw new ScheduleError(`Duplicate activity "${activity.id}"`);
