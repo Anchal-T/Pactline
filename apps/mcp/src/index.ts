@@ -16,6 +16,7 @@ import {
   registerForecastLeadTimeTool,
   registerInvestigateTool,
 } from "./tools/index.js";
+import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
 
 const server = new McpServer({
   name: "pactline",
@@ -36,6 +37,7 @@ registerForecastLeadTimeTool(server, () => ({
   now: () => new Date(),
   model: optionalQuoteModel(),
 }));
+registerPrequalifyVendorTool(server, vendorPrequalificationDeps(process.env.PACTLINE_VENDOR_REGISTRY_CACHE));
 
 // Tools still to be registered (each calls into @pactline/incident-runtime):
 // server.tool("analyze_schedule_impact",   ...)

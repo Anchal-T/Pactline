@@ -17,5 +17,6 @@ export * from "./lead-time/index.js";
 export * from "./compliance/index.js";
 export * from "./sourcing/index.js";
 export * from "./delivery-risk/index.js";
+export * from "./vendor-prequalification/index.js";
 
 export { createWorldStoreComplianceLoader } from "./compliance/world-store.js";
