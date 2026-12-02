@@ -5,6 +5,7 @@ export {
   createWorldStoreReceivingLoader,
   postgresConfigApprovalReader,
   type ConfigApprovalReader,
+  type PoLineApproval,
 } from "./world-store.js";
 export {
   NameplateExtractionSchema,

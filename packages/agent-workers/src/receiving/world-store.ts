@@ -1,5 +1,5 @@
-import { approvals, type DB, type EngineeringRepo, type ProcurementRepo } from "@pactline/db";
-import { like } from "drizzle-orm";
+import { approvals, incidents, type DB, type EngineeringRepo, type ProcurementRepo } from "@pactline/db";
+import { eq, or } from "drizzle-orm";
 import { asId, canonicalJson, EXCERPT_MAX, type POLineId, type ProductConfigId, type SourceRef } from "@pactline/domain";
 import { sha256Hex } from "@pactline/domain/server";
 import { convert, EFFICIENCY_CLASSES } from "@pactline/equipment-module";
@@ -28,34 +28,64 @@ const specsSchema = z.object({
   }).nullish(),
 }).passthrough();
 
-/** Approval rows whose `config_rev` pin names a configuration, as `<config_id>@<revision>`. */
-export interface ConfigApprovalReader {
-  listConfigApprovals(configId: string): Promise<ReadonlyArray<{
-    configRev: string | null;
-    outcome: string;
-    grantedRole: string;
-    invalidatedAt: Date | null;
-  }>>;
+/** Approval scopes in which an Engineer of Record accepts the configuration a PO line orders. */
+export const CONFIG_APPROVAL_SCOPES = new Set(["technical_acceptance", "substitute_product"]);
+
+export interface PoLineApproval {
+  readonly subjectId: string;
+  /** PO line of the incident the approval was granted in, if any. */
+  readonly incidentPoLineId: string | null;
+  readonly scope: string;
+  readonly configRev: string | null;
+  readonly outcome: string;
+  readonly grantedRole: string;
+  readonly invalidatedAt: Date | null;
 }
 
-/** Postgres reader over `approvals`. Read-only. */
+/** Approvals whose subject is the PO line, or that were granted in an incident about the PO line. */
+export interface ConfigApprovalReader {
+  listPoLineApprovals(poLineId: string): Promise<readonly PoLineApproval[]>;
+}
+
+/** Postgres reader over `approvals` joined to the incident they were granted in. Read-only. */
 export function postgresConfigApprovalReader(db: DB): ConfigApprovalReader {
   return {
-    listConfigApprovals: (configId) => db
-      .select({ configRev: approvals.configRev, outcome: approvals.outcome, grantedRole: approvals.grantedRole, invalidatedAt: approvals.invalidatedAt })
+    listPoLineApprovals: (poLineId) => db
+      .select({
+        subjectId: approvals.subjectId,
+        incidentPoLineId: incidents.poLineId,
+        scope: approvals.scope,
+        configRev: approvals.configRev,
+        outcome: approvals.outcome,
+        grantedRole: approvals.grantedRole,
+        invalidatedAt: approvals.invalidatedAt,
+      })
       .from(approvals)
-      .where(like(approvals.configRev, `${configId.replace(/[\\%_]/g, "\\$&")}@%`)),
+      .leftJoin(incidents, eq(approvals.incidentId, incidents.id))
+      .where(or(eq(approvals.subjectId, poLineId), eq(incidents.poLineId, poLineId))),
   };
 }
 
 /**
- * The latest configuration revision an Engineer of Record granted and that no revision bump has invalidated.
- * Expiry is not checked: it bounds the authority to execute the approved action, not which revision was approved.
+ * The latest revision of this PO line's configuration that an applicable approval accepts, or null.
+ *
+ * An approval applies only when an Engineer of Record granted it in a configuration-acceptance scope, no revision
+ * bump has invalidated it, and it covers this PO line (its subject, or its incident's PO line). Product
+ * configurations are shared catalog records, so an approval for another PO line never counts. The `config_rev` pin
+ * may be qualified (`<config_id>@<revision>`, which must name this configuration) or bare (`<revision>`). A bare pin
+ * is read only when the approval's subject is this PO line or this configuration, which is what it was checked
+ * against. Expiry is not checked: it bounds the authority to execute the approved action, not which revision was
+ * approved.
  */
-export function approvedConfigRevision(configId: string, rows: Awaited<ReturnType<ConfigApprovalReader["listConfigApprovals"]>>): number | null {
+export function approvedConfigRevision(poLineId: string, configId: string, rows: readonly PoLineApproval[]): number | null {
   const revisions = rows
-    .filter((row) => row.outcome === "GRANTED" && row.grantedRole === "ENGINEER_OF_RECORD" && row.invalidatedAt === null)
-    .map((row) => row.configRev?.startsWith(`${configId}@`) ? Number(row.configRev.slice(configId.length + 1)) : NaN)
+    .filter((row) => row.outcome === "GRANTED" && row.grantedRole === "ENGINEER_OF_RECORD" && row.invalidatedAt === null
+      && CONFIG_APPROVAL_SCOPES.has(row.scope) && (row.subjectId === poLineId || row.incidentPoLineId === poLineId))
+    .map((row) => {
+      const pin = row.configRev?.trim() ?? "";
+      if (pin.startsWith(`${configId}@`)) return Number(pin.slice(configId.length + 1));
+      return /^\d+$/.test(pin) && (row.subjectId === poLineId || row.subjectId === configId) ? Number(pin) : NaN;
+    })
     .filter((revision) => Number.isInteger(revision) && revision > 0);
   return revisions.length ? Math.max(...revisions) : null;
 }
@@ -70,7 +100,7 @@ export function createWorldStoreReceivingLoader(procurement: () => PoReader, eng
     if (!line?.productConfigId) return null;
     const config = await engineering().getProductConfiguration(asId<ProductConfigId>(line.productConfigId));
     if (!config) return null;
-    const approvedRevision = approvedConfigRevision(config.id, await approvalReader().listConfigApprovals(config.id));
+    const approvedRevision = approvedConfigRevision(line.id, config.id, await approvalReader().listPoLineApprovals(line.id));
     const specs = specsSchema.safeParse(config.specs);
     const data = specs.success ? specs.data : {};
     const motor = data.motor ?? undefined;

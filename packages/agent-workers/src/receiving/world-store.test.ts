@@ -1,8 +1,16 @@
 import { readFileSync } from "node:fs";
+import type { DB } from "@pactline/db";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { describe, expect, it } from "vitest";
 import { NAMEPLATE_SCHEMA } from "./reader.js";
 import { verifyReceipt } from "./specialist.js";
-import { approvedConfigRevision, createWorldStoreReceivingLoader, type ConfigApprovalReader } from "./world-store.js";
+import {
+  approvedConfigRevision,
+  createWorldStoreReceivingLoader,
+  postgresConfigApprovalReader,
+  type ConfigApprovalReader,
+  type PoLineApproval,
+} from "./world-store.js";
 
 const at = new Date("2026-12-01T00:00:00Z");
 const line = { id: "pol-pump-001", productConfigId: "cfg-bg-e1510-125bc-950-1750", quantity: "2.000", version: 4, updatedAt: at };
@@ -11,17 +19,27 @@ const config = {
   specs: { impeller_diameter_in: 9.5, curve_speed_rpm: 1750, market_frequency_hz: 60, motor: { voltageV: 208, phases: 3, ratedPowerKw: 3.73 } },
 };
 type Repos = Parameters<typeof createWorldStoreReceivingLoader>;
-type ApprovalRow = Awaited<ReturnType<ConfigApprovalReader["listConfigApprovals"]>>[number];
-const grant = (configRev: string, overrides: Partial<ApprovalRow> = {}): ApprovalRow =>
-  ({ configRev, outcome: "GRANTED", grantedRole: "ENGINEER_OF_RECORD", invalidatedAt: null, ...overrides });
-/** By default an Engineer of Record approval pins the configuration's current revision. */
-const loader = (poLine: unknown, cfg: unknown, rows?: ApprovalRow[]) => createWorldStoreReceivingLoader(
-  () => ({ getPoLine: async () => poLine }) as unknown as ReturnType<Repos[0]>,
-  () => ({ getProductConfiguration: async () => cfg }) as unknown as ReturnType<Repos[1]>,
-  () => ({
-    listConfigApprovals: async () => rows ?? (cfg ? [grant(`${(cfg as typeof config).id}@${(cfg as typeof config).revision}`)] : []),
-  }),
-);
+type ApprovalRow = PoLineApproval;
+/** An Engineer of Record technical acceptance granted on this PO line. */
+const grant = (configRev: string, overrides: Partial<ApprovalRow> = {}): ApprovalRow => ({
+  subjectId: "pol-pump-001", incidentPoLineId: null, scope: "technical_acceptance",
+  configRev, outcome: "GRANTED", grantedRole: "ENGINEER_OF_RECORD", invalidatedAt: null, ...overrides,
+});
+/** By default an approval on the PO line pins the configuration's current revision. */
+const loader = (poLine: unknown, cfg: unknown, rows?: ApprovalRow[]) => {
+  const asked: string[] = [];
+  const load = createWorldStoreReceivingLoader(
+    () => ({ getPoLine: async () => poLine }) as unknown as ReturnType<Repos[0]>,
+    () => ({ getProductConfiguration: async () => cfg }) as unknown as ReturnType<Repos[1]>,
+    (): ConfigApprovalReader => ({
+      listPoLineApprovals: async (poLineId) => {
+        asked.push(poLineId);
+        return rows ?? (cfg ? [grant(`${(cfg as typeof config).id}@${(cfg as typeof config).revision}`)] : []);
+      },
+    }),
+  );
+  return Object.assign(load, { asked });
+};
 
 describe("world-store receiving loader", () => {
   it("derives expected nameplate values from the PO line and its configuration, citing both records", async () => {
@@ -68,12 +86,51 @@ describe("world-store receiving loader", () => {
 
   it("takes the approved revision only from granted, uninvalidated Engineer of Record approvals of this configuration", () => {
     const id = config.id;
-    expect(approvedConfigRevision(id, [grant(`${id}@1`), grant(`${id}@3`)])).toBe(3);
-    expect(approvedConfigRevision(id, [])).toBeNull();
-    expect(approvedConfigRevision(id, [grant(`${id}@2`, { invalidatedAt: at })])).toBeNull();
-    expect(approvedConfigRevision(id, [grant(`${id}@2`, { outcome: "REJECTED" })])).toBeNull();
-    expect(approvedConfigRevision(id, [grant(`${id}@2`, { grantedRole: "PROCUREMENT_MANAGER" })])).toBeNull();
-    expect(approvedConfigRevision(id, [grant(`${id}-alt@2`), grant(null as unknown as string), grant(`${id}@x`)])).toBeNull();
+    const po = "pol-pump-001";
+    expect(approvedConfigRevision(po, id, [grant(`${id}@1`), grant(`${id}@3`)])).toBe(3);
+    expect(approvedConfigRevision(po, id, [])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { invalidatedAt: at })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { outcome: "REJECTED" })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { grantedRole: "PROCUREMENT_MANAGER" })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}-alt@2`), grant(null as unknown as string), grant(`${id}@x`)])).toBeNull();
+  });
+
+  it("reads bare revision pins on approvals whose subject is the PO line or its configuration", () => {
+    const id = config.id;
+    const po = "pol-pump-001";
+    expect(approvedConfigRevision(po, id, [grant("2")])).toBe(2);
+    expect(approvedConfigRevision(po, id, [grant(" 2 ", { subjectId: id, incidentPoLineId: po })])).toBe(2);
+    // A bare pin on another subject (e.g. a recovery plan) does not say which configuration it is.
+    expect(approvedConfigRevision(po, id, [grant("2", { subjectId: "plan-demo-pump-recovery", incidentPoLineId: po })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { subjectId: "plan-demo-pump-recovery", incidentPoLineId: po })])).toBe(2);
+  });
+
+  it("ignores approvals for another PO line and approvals in a scope that does not accept a configuration", () => {
+    const id = config.id;
+    const po = "pol-pump-001";
+    // The same shared catalog configuration approved for a different PO line or project.
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { subjectId: "pol-other-009" })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { subjectId: id, incidentPoLineId: "pol-other-009" })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { subjectId: id, incidentPoLineId: null })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { scope: "expedite_po" })])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`, { scope: "substitute_product" })])).toBe(2);
+  });
+
+  it("queries approvals by the PO line as subject or through the incident they were granted in", () => {
+    // Builds the SQL only; the pool never connects.
+    const db = drizzle("postgres://sandbox:sandbox@127.0.0.1:1/none") as unknown as DB;
+    const query = postgresConfigApprovalReader(db).listPoLineApprovals("pol-pump-001") as unknown as { toSQL(): { sql: string; params: unknown[] } };
+    const { sql, params } = query.toSQL();
+    expect(sql).toMatch(/from "approvals" left join "incidents" on "approvals"\."incident_id" = "incidents"\."id"/);
+    expect(sql).toMatch(/where \("approvals"\."subject_id" = \$1 or "incidents"\."po_line_id" = \$2\)/);
+    expect(params).toEqual(["pol-pump-001", "pol-pump-001"]);
+  });
+
+  it("asks the approval store for this PO line's approvals and abstains on another PO's grant", async () => {
+    const load = loader(line, config, [grant(`${config.id}@2`, { subjectId: "pol-other-009" })]);
+    const snap = await load("pol-pump-001");
+    expect(load.asked).toEqual(["pol-pump-001"]);
+    expect(snap?.approved_config.approved_revision).toBeNull();
   });
 
   it("does not verify against a configuration revision the engineer never approved, even without a caller pin", async () => {
