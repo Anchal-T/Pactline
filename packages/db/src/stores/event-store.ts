@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { NormalizedEvent } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { domainEvents, eventSeriesVersions } from "../schema/runtime.js";
@@ -100,6 +100,8 @@ export class PostgresEventStore {
           correlationId: event.correlation_id,
           payload: event.payload,
           taintedFields: event.tainted_fields,
+          triggerPending: true,
+          createdAt: this.clock(),
         })
         .onConflictDoNothing({
           target: domainEvents.dedupeKey,
@@ -109,5 +111,35 @@ export class PostgresEventStore {
 
       return inserted.length === 0 ? "duplicate" : "stored";
     });
+  }
+
+  /** Stored events whose incident trigger has not yet succeeded, oldest first (TriggerLog). */
+  async pendingTriggers(limit: number): Promise<NormalizedEvent[]> {
+    const rows = await this.db
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.triggerPending, true))
+      .orderBy(asc(domainEvents.createdAt), asc(domainEvents.id))
+      .limit(limit);
+    return rows.map((r) => ({
+      event_id: r.eventId,
+      type: r.type,
+      project_id: r.projectId,
+      subject_type: r.subjectType,
+      subject_id: r.subjectId,
+      occurred_at: r.occurredAt,
+      received_at: r.receivedAt,
+      source: r.source,
+      source_event_id: r.sourceEventId,
+      source_version: r.sourceVersion,
+      evidence_ref: r.evidenceRef,
+      correlation_id: r.correlationId,
+      payload: r.payload,
+      tainted_fields: r.taintedFields,
+    }));
+  }
+
+  async markTriggered(eventId: string): Promise<void> {
+    await this.db.update(domainEvents).set({ triggerPending: false }).where(eq(domainEvents.eventId, eventId));
   }
 }

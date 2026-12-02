@@ -33,6 +33,9 @@ import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/
  * commit (INSERT ... ON CONFLICT (task_id) DO NOTHING, ids derived from the incident version), so a crash cannot
  * lose a dispatch and a lost lease dispatches nothing.
  *
+ * Decision records (plan revisions, approval requests) are inserted in the same transaction too
+ * (INSERT INTO incident_decision_records ... ON CONFLICT (record_id) DO NOTHING).
+ *
  * Issue acknowledgement: refused handoffs (keyed by action_id) and UNCERTAIN/FAILED receipts (keyed by
  * receipt_id:status) stay on record for good, so every review would escalate again. A human acknowledges them explicitly
  * through IncidentRuntime.acknowledgeIssues, which rejects keys that are not issues of that incident, records
@@ -83,10 +86,19 @@ export interface IncidentQueue {
   /** Due: status <> 'CLOSED' AND next_review_at <= $now, oldest first. */
   claimDue(owner: string, now: Date, leaseMs: number, limit: number): Promise<Lease<IncidentRecord>[]>;
   /**
-   * CAS as above, recording `actions` for handoff and queueing `tasks` in the same transaction. `next` must satisfy
-   * the invariant-8 CHECK constraint, or the transaction fails and nothing is recorded.
+   * CAS as above, recording `actions` for handoff, queueing `tasks` and inserting `records` in the same
+   * transaction. `next` must satisfy the invariant-8 CHECK constraint, or the transaction fails and nothing is recorded.
    */
-  commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[], tasks: readonly TaskRecord[]): Promise<CommitOutcome>;
+  commit(
+    lease: Lease<IncidentRecord>,
+    now: Date,
+    next: IncidentRecord,
+    actions: readonly ActionProposal[],
+    tasks: readonly TaskRecord[],
+    records: readonly DecisionRecord[],
+  ): Promise<CommitOutcome>;
+  /** Committed decision records of one kind for the incident, oldest first. */
+  decisionRecords(incidentId: IncidentId, kind: DecisionRecordKind): Promise<DecisionRecord[]>;
   /** Committed actions not yet handed to the gateway, oldest first. Includes ones left by a crashed worker. */
   pendingActions(limit: number): Promise<ActionProposal[]>;
   /**
@@ -157,7 +169,7 @@ export interface ReceiptReader {
   unresolved(incidentId: IncidentId): Promise<ActionReceipt[]>;
 }
 
-export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED" | "ISSUE_ACKNOWLEDGED";
+export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED" | "ISSUE_ACKNOWLEDGED" | "TRIGGER_FAILED";
 
 export interface AuditEntry {
   at: Date;
@@ -184,11 +196,29 @@ export interface TaskRequest {
   subject_id?: string | null;
 }
 
+export type DecisionRecordKind = "PLAN" | "APPROVAL_REQUEST";
+
+/**
+ * Operator output that must exist only if its review commits: a plan revision, or an approval request for the human
+ * queue. Inserted in the incident commit (ON CONFLICT (id) DO NOTHING), so a discarded review leaves nothing behind.
+ */
+export interface DecisionRecord {
+  id: string;
+  kind: DecisionRecordKind;
+  body: Record<string, unknown>;
+}
+
+/** What every decision may carry besides its kind: specialist tasks to queue and records to keep. */
+interface DecisionWrites {
+  tasks?: TaskRequest[];
+  records?: DecisionRecord[];
+}
+
 export type Decision =
-  | { kind: "HOLD"; next_review_at: Date; next_action?: string; tasks?: TaskRequest[] }
-  | { kind: "TRANSITION"; request: TransitionRequest; actions?: ProposedAction[]; tasks?: TaskRequest[] }
+  | ({ kind: "HOLD"; next_review_at: Date; next_action?: string } & DecisionWrites)
+  | ({ kind: "TRANSITION"; request: TransitionRequest; actions?: ProposedAction[] } & DecisionWrites)
   /** Chase the supplier and look again at next_review_at. The runtime escalates once the follow-up budget is spent. */
-  | { kind: "FOLLOW_UP"; action: ProposedAction; next_review_at: Date };
+  | ({ kind: "FOLLOW_UP"; action: ProposedAction; next_review_at: Date } & Pick<DecisionWrites, "records">);
 
 /** Read-only judgement over one due incident. Deterministic script in tests, OperatorDecider (LLM) in production. */
 export type Decider = (incident: IncidentRecord, now: Date) => Promise<Decision>;

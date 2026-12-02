@@ -50,6 +50,13 @@
       "when": 1795879000000,
       "tag": "0006_scheduler_issue_acks",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795880000000,
+      "tag": "0007_trigger_log_decision_records",
+      "breakpoints": true
     }
   ]
 }

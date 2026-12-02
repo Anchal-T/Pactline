@@ -1,10 +1,12 @@
-// ANC-52: registry entries for the merged specialists (docs/03 S1, S2, S3, S5, S6, S7). Each entry builds the task
-// input from the incident view and calls the specialist with its read-only dependencies. A specialist is registered
+// ANC-52: registry entries for the merged specialists (docs/03 S1, S2, S3, S5, S6, S7, S8). Each entry builds the
+// task input from the incident view (recorded world-store facts only) and calls the specialist with its read-only
+// dependencies. A specialist is registered
 // only when its dependencies are supplied, so a deployment wires what it has and tests inject fakes instead.
 import {
   assessDeliveryRisk,
   forecastLeadTimeSpecialist,
   investigate,
+  levelQuotes,
   planRecovery,
   prequalifyVendor,
   runCompliance,
@@ -15,6 +17,7 @@ import {
   type ForecastLeadTimeInput,
   type InvestigateDeps,
   type InvestigateInput,
+  type LevelQuotesDeps,
   type PlanRecoveryInput,
   type PrequalifyVendorDeps,
   type PrequalifyVendorInput,
@@ -34,7 +37,10 @@ export interface LiveSpecialistDeps {
   readonly leadTime?: WithoutClock<ForecastLeadTimeDeps>;
   readonly recovery?: WithoutClock<RecoveryPlannerDeps>;
   readonly vendorPrequal?: WithoutClock<PrequalifyVendorDeps>;
+  readonly quoteLeveling?: WithoutClock<LevelQuotesDeps>;
 }
+
+type LevelQuotesInput = Parameters<typeof levelQuotes>[0];
 
 export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
   const { now } = deps;
@@ -70,17 +76,24 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
   const s5 = deps.leadTime;
   if (s5) {
     registry.S5_LEAD_TIME_FORECAST = {
-      prepare: (view, incident): ForecastLeadTimeInput | null =>
-        view.refs?.product_class
-          ? { product_class: view.refs.product_class, ...(view.po_line_id ? { po_line_id: view.po_line_id } : {}), case_id: incident.id }
-          : null,
+      // The recorded quote, configuration flags and order/need dates travel with the task, so S5 forecasts from
+      // the supplier's confirmed quote when one exists instead of falling back to the market prior.
+      prepare: (view, incident): ForecastLeadTimeInput | null => {
+        const leadTime = view.refs?.lead_time;
+        return leadTime ? { ...leadTime, ...(view.po_line_id ? { po_line_id: view.po_line_id } : {}), case_id: incident.id } : null;
+      },
       run: (task) => forecastLeadTimeSpecialist(task.input as ForecastLeadTimeInput, { ...s5, now }),
     };
   }
   const s6 = deps.recovery;
   if (s6) {
     registry.S6_RECOVERY_PLANNER = {
-      prepare: (_view, incident): PlanRecoveryInput => ({ incident_id: incident.id }),
+      // S6 only compares the candidate options it is given; it is not dispatched until the world store has recorded
+      // some (lots, offers, cited estimates), together with the incident's recovery constraints.
+      prepare: (view, incident): PlanRecoveryInput | null => {
+        const recovery = view.refs?.recovery;
+        return recovery?.options_hint?.length ? { ...recovery, incident_id: incident.id } : null;
+      },
       run: (task) => planRecovery(task.input as PlanRecoveryInput, { ...s6, now }),
     };
   }
@@ -94,6 +107,13 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
           : null;
       },
       run: (task) => prequalifyVendor(task.input as PrequalifyVendorInput, { ...s7, now }),
+    };
+  }
+  const s8 = deps.quoteLeveling;
+  if (s8) {
+    registry.S8_QUOTE_LEVELING = {
+      prepare: (view, incident): LevelQuotesInput | null => (view.refs?.quotes ? { ...view.refs.quotes, case_id: incident.id } : null),
+      run: (task) => levelQuotes(task.input as LevelQuotesInput, { ...s8, now }),
     };
   }
   return registry;

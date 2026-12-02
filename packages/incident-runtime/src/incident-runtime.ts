@@ -4,7 +4,7 @@
 import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
-import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
+import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type DecisionRecord, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
 
@@ -28,11 +28,34 @@ export interface EventStore {
   storeIfNew(event: NormalizedEvent, keys: EventKeys): Promise<StoreOutcome>;
 }
 
+/**
+ * An event store that also records, in the same write as each stored event, that the event's incident trigger
+ * has not run yet. The mark is cleared only after the trigger succeeds, so a failed trigger is retried by the next
+ * delivery of any event and by every tickIncidents until it succeeds. Required when the runtime has an onEvent trigger.
+ */
+export interface TriggerLog {
+  /** Stored events whose trigger has not yet succeeded, oldest first. */
+  pendingTriggers(limit: number): Promise<NormalizedEvent[]>;
+  markTriggered(eventId: string, now: Date): Promise<void>;
+}
+
+const isTriggerLog = (store: EventStore): store is EventStore & TriggerLog =>
+  typeof (store as Partial<TriggerLog>).pendingTriggers === "function" && typeof (store as Partial<TriggerLog>).markTriggered === "function";
+
 /** In-process store. Atomic because nothing awaits between the check and the write. For tests and local runs. */
-export class MemoryEventStore implements EventStore {
+export class MemoryEventStore implements EventStore, TriggerLog {
   readonly events: NormalizedEvent[] = [];
   private readonly seen = new Set<string>();
   private readonly latestVersion = new Map<string, number>();
+  private readonly untriggered = new Set<string>();
+
+  async pendingTriggers(limit: number): Promise<NormalizedEvent[]> {
+    return this.events.filter((e) => this.untriggered.has(e.event_id)).slice(0, limit);
+  }
+
+  async markTriggered(eventId: string): Promise<void> {
+    this.untriggered.delete(eventId);
+  }
 
   async storeIfNew(event: NormalizedEvent, { dedupeKey, seriesKey }: EventKeys): Promise<StoreOutcome> {
     if (dedupeKey && this.seen.has(dedupeKey)) return "duplicate";
@@ -43,6 +66,7 @@ export class MemoryEventStore implements EventStore {
     }
     if (dedupeKey) this.seen.add(dedupeKey);
     this.events.push(event);
+    this.untriggered.add(event.event_id);
     return "stored";
   }
 }
@@ -115,6 +139,7 @@ export class IncidentRuntime {
     private readonly scheduler: SchedulerDeps | null = null,
   ) {
     this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
+    if (scheduler?.onEvent && !isTriggerLog(eventStore)) throw new Error("An onEvent trigger needs an event store that keeps a TriggerLog");
   }
 
   /**
@@ -124,9 +149,11 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
-   * - Run the incident trigger (open an incident, or make an open one due) on a newly stored event
+   * - Run pending incident triggers (open an incident, or make an open one due), this event's included
    *
-   * A trigger failure is reported as an ingestion failure; the event stays stored.
+   * The event is stored with its trigger marked pending in one write. A trigger that fails leaves the mark, is
+   * reported as an ingestion failure, and is retried by any later delivery (a duplicate included) and by
+   * tickIncidents until it succeeds.
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
@@ -134,10 +161,10 @@ export class IncidentRuntime {
         dedupeKey: EventNormalizer.getDeduplicationKey(event),
         seriesKey: EventNormalizer.getSeriesKey(event),
       });
-      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
-
-      await this.scheduler?.onEvent?.(event, this.clock.now());
+      const failed = (await this.runPendingTriggers()).find((f) => f.event_id === event.event_id);
+      if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
+      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       return {
         success: true,
         event_id: event.event_id,
@@ -159,6 +186,7 @@ export class IncidentRuntime {
    */
   async tickIncidents(): Promise<number> {
     const s = this.requireScheduler();
+    await this.runPendingTriggers();
     await this.drainActions(s);
     const reviewed = await this.oneAtATime(() => s.incidents.claimDue(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.review(s, lease));
     await this.drainActions(s);
@@ -211,6 +239,26 @@ export class IncidentRuntime {
     return claimed;
   }
 
+  /**
+   * Run the trigger of every stored event still marked pending, oldest first, clearing each mark only on success.
+   * Triggers are idempotent, so two workers retrying the same event is harmless. Returns the failures.
+   */
+  private async runPendingTriggers(): Promise<Array<{ event_id: string; error: string }>> {
+    const trigger = this.scheduler?.onEvent;
+    if (!trigger || !isTriggerLog(this.eventStore)) return [];
+    const failures: Array<{ event_id: string; error: string }> = [];
+    for (const event of await this.eventStore.pendingTriggers(this.policy.batchSize)) {
+      try {
+        await trigger(event, this.clock.now());
+        await this.eventStore.markTriggered(event.event_id, this.clock.now());
+      } catch (err) {
+        failures.push({ event_id: event.event_id, error: errorMessage(err) });
+        await this.audit(this.scheduler!, "TRIGGER_FAILED", event.event_id, errorMessage(err));
+      }
+    }
+    return failures;
+  }
+
   private requireScheduler(): SchedulerDeps {
     if (!this.scheduler) throw new Error("IncidentRuntime was built without scheduler dependencies");
     return this.scheduler;
@@ -234,10 +282,10 @@ export class IncidentRuntime {
       plan = await this.preauthorize(s, incident, plan, now);
     }
 
-    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks);
+    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
     if (outcome === "APPROVAL_INVALID") {
       plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
-      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks);
+      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
     }
     if (outcome !== "COMMITTED") {
       await this.audit(s, "STALE_COMMIT", incident.id, `Lease ${lease.token} lost before commit; decision discarded`);
@@ -279,6 +327,7 @@ export class IncidentRuntime {
           return {
             ...keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action }),
             tasks: this.toTasks(incident, version, decision.tasks, now),
+            records: decision.records ?? [],
           };
         case "FOLLOW_UP": {
           if (incident.follow_ups >= this.policy.maxFollowUps) {
@@ -289,6 +338,7 @@ export class IncidentRuntime {
             next: { ...incident, failures: 0, follow_ups: n, next_review_at: decision.next_review_at, next_action: incident.next_action ?? "Await supplier response" },
             actions: [this.toProposal(incident, `v${version + 1}:follow-up:${n}`, decision.action)],
             tasks: [],
+            records: decision.records ?? [],
             notes: [],
           };
         }
@@ -309,6 +359,7 @@ export class IncidentRuntime {
             },
             actions: (decision.actions ?? []).map((a, i) => this.toProposal(incident, `v${version + 1}:${i}`, a)),
             tasks: this.toTasks(incident, version, decision.tasks, now),
+            records: decision.records ?? [],
             notes: [],
           };
         }
@@ -346,6 +397,7 @@ export class IncidentRuntime {
       next: { ...incident, status, owner: this.policy.escalationOwner, blocker, next_review_at: this.after(now, this.policy.escalationReviewMs), follow_ups: 0, failures: 0 },
       actions: [],
       tasks: [],
+      records: [],
       notes: [["ESCALATED", blocker]],
     };
   }
@@ -416,9 +468,10 @@ interface Plan {
   next: IncidentRecord;
   actions: ActionProposal[];
   tasks: TaskRecord[];
+  records: DecisionRecord[];
   notes: Array<[AuditKind, string]>;
 }
 
-const keep = (next: IncidentRecord): Plan => ({ next, actions: [], tasks: [], notes: [] });
+const keep = (next: IncidentRecord): Plan => ({ next, actions: [], tasks: [], records: [], notes: [] });
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));

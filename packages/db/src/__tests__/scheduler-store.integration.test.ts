@@ -5,6 +5,7 @@ import { asId, type ActivityId, type ApprovalId, type IncidentId, type MaterialN
 import {
   createDb,
   migrate,
+  PostgresEventStore,
   PostgresGatewayStore,
   PostgresIncidentQueue,
   PostgresReceiptReader,
@@ -78,7 +79,7 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
   });
 
   beforeEach(async () => {
-    await db.execute(sql`TRUNCATE TABLE incident_issue_acks, incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
+    await db.execute(sql`TRUNCATE TABLE domain_events, event_series_versions, incident_decision_records, incident_issue_acks, incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
     await world.schedule.upsertProject({ id: ids.project, name: "Scheduler test" });
     await world.procurement.upsertEquipmentPackage({ id: ids.pkg, projectId: ids.project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: ids.need, projectId: ids.project, packageId: ids.pkg, activityId: asId<ActivityId>("act-sched"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
@@ -299,6 +300,36 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     const result = { status: "OK", input_versions: { schedule_rev: "s1" } } as never;
     expect(await tasks.complete(claimed!, at(LEASE_MS + 4), { kind: "RESULT", result })).toBe("COMPLETED");
     expect((await tasks.forIncident(asId<IncidentId>("inc-d1")))[0]).toMatchObject({ status: "COMPLETED", result });
+  });
+
+  it("keeps decision records only for a committed review, once each, oldest first", async () => {
+    await openIncident("inc-r1");
+    const plan = { id: "plan:p1:r1", kind: "PLAN" as const, body: { plan_id: "p1", revision: 1 } };
+    const request = { id: "apr-req-inc-r1", kind: "APPROVAL_REQUEST" as const, body: { scope: "substitute_product" } };
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-r1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [], [plan, request])).toBe("LEASE_LOST");
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([]);
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan, request, plan])).toBe("COMMITTED");
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([plan]);
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([request]);
+  });
+
+  it("stores an event with its trigger pending in the same write and clears it only when marked", async () => {
+    const events = new PostgresEventStore(db, () => T0);
+    const event = {
+      event_id: "11111111-1111-5111-8111-111111111111", type: "VendorCommitmentChanged", project_id: ids.project, subject_type: "POLine", subject_id: ids.pol,
+      occurred_at: T0, received_at: T0, source: "vendor-email", source_event_id: "forecast-1-v1", source_version: null, evidence_ref: null,
+      correlation_id: null, payload: { revised_arrival_date: "2027-01-07" }, tainted_fields: ["payload.revised_arrival_date"],
+    };
+    expect(await events.storeIfNew(event, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("stored");
+    expect(await events.storeIfNew(event, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("duplicate");
+    expect(await events.pendingTriggers(10)).toEqual([event]);
+    await events.markTriggered(event.event_id);
+    expect(await events.pendingTriggers(10)).toEqual([]);
   });
 
   it("reads UNCERTAIN and FAILED receipts for an incident", async () => {

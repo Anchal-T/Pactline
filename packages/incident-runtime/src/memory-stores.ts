@@ -4,6 +4,8 @@ import {
   type AuditEntry,
   type AuditSink,
   type CommitOutcome,
+  type DecisionRecord,
+  type DecisionRecordKind,
   type Handoff,
   type IncidentQueue,
   type IncidentRecord,
@@ -83,6 +85,8 @@ export class MemoryIncidentQueue implements IncidentQueue {
   private readonly table = new MemoryLeaseTable<IncidentRecord>();
   /** The proposals table: insertion order is recording order, and a repeated action_id is ignored. */
   readonly actions = new Map<string, ActionRow>();
+  /** incident_decision_records, in insertion order: record id -> incident id and record. */
+  readonly records = new Map<string, { incident_id: IncidentId; record: DecisionRecord }>();
   /** incident_issue_acks: incident id -> issue key -> who acknowledged it and when. */
   private readonly acks = new Map<string, Map<string, { by: string; at: Date }>>();
 
@@ -131,7 +135,14 @@ export class MemoryIncidentQueue implements IncidentQueue {
     );
   }
 
-  async commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[], tasks: readonly TaskRecord[] = []): Promise<CommitOutcome> {
+  async commit(
+    lease: Lease<IncidentRecord>,
+    now: Date,
+    next: IncidentRecord,
+    actions: readonly ActionProposal[],
+    tasks: readonly TaskRecord[] = [],
+    records: readonly DecisionRecord[] = [],
+  ): Promise<CommitOutcome> {
     this.assertInvariant8(next);
     if (tasks.length > 0 && !this.tasks) throw new Error("MemoryIncidentQueue was built without a task table");
     if (this.table.holds(lease, now) && IncidentStateMachine.recheckTransition({ ...this.withApprovals(lease.row, now), version: lease.version }, next)) {
@@ -141,8 +152,13 @@ export class MemoryIncidentQueue implements IncidentQueue {
     if (outcome === "COMMITTED") {
       for (const action of actions) if (!this.actions.has(action.action_id)) this.actions.set(action.action_id, { action: structuredClone(action), handoff: null });
       for (const task of tasks) this.tasks!.insert(task);
+      for (const record of records) if (!this.records.has(record.id)) this.records.set(record.id, { incident_id: lease.row.id, record: structuredClone(record) });
     }
     return outcome;
+  }
+
+  async decisionRecords(incidentId: IncidentId, kind: DecisionRecordKind): Promise<DecisionRecord[]> {
+    return [...this.records.values()].filter((r) => r.incident_id === incidentId && r.record.kind === kind).map((r) => structuredClone(r.record));
   }
 
   async pendingActions(limit: number): Promise<ActionProposal[]> {

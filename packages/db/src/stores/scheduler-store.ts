@@ -3,7 +3,7 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "
 import { IncidentStateMachine, type IncidentId, type IncidentState, type IncidentStatus, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
-import { actionReceipts, incidentActionProposals, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
+import { actionReceipts, incidentActionProposals, incidentDecisionRecords, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
 
 /*
@@ -47,6 +47,15 @@ export interface ActionProposalRecord {
   recipient?: string;
   template_id?: string;
   metadata?: Record<string, unknown>;
+}
+
+export type DecisionRecordKind = "PLAN" | "APPROVAL_REQUEST";
+
+/** Mirrors the runtime's DecisionRecord: a plan revision or an approval request, kept only if its review commits. */
+export interface DecisionRecordRow {
+  id: string;
+  kind: DecisionRecordKind;
+  body: Record<string, unknown>;
 }
 
 export interface ActionHandoff {
@@ -112,8 +121,8 @@ export class PostgresIncidentQueue {
   }
 
   /**
-   * Compare-and-set on lease token, lease expiry and version; the decided actions are recorded and the dispatched
-   * specialist tasks queued in the same transaction.
+   * Compare-and-set on lease token, lease expiry and version; the decided actions are recorded, the dispatched
+   * specialist tasks queued and the decision records (plans, approval requests) inserted in the same transaction.
    */
   async commit(
     lease: SchedulerLease<SchedulerIncident>,
@@ -121,6 +130,7 @@ export class PostgresIncidentQueue {
     next: SchedulerIncident,
     actions: readonly ActionProposalRecord[],
     tasks: readonly SchedulerTask[] = [],
+    records: readonly DecisionRecordRow[] = [],
   ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
       if (next.status !== lease.row.status) {
@@ -195,6 +205,12 @@ export class PostgresIncidentQueue {
           )
           .onConflictDoNothing({ target: incidentActionProposals.actionId });
       }
+      if (records.length > 0) {
+        await tx
+          .insert(incidentDecisionRecords)
+          .values(records.map((r) => ({ recordId: r.id, incidentId: lease.row.id, kind: r.kind, body: r.body, recordedAt: now })))
+          .onConflictDoNothing({ target: incidentDecisionRecords.recordId });
+      }
       if (next.status !== lease.row.status) {
         await tx.insert(incidentAuditEvents).values({
           incidentId: lease.row.id,
@@ -208,6 +224,16 @@ export class PostgresIncidentQueue {
       }
       return "COMMITTED";
     });
+  }
+
+  /** Committed decision records of one kind for the incident, oldest first. */
+  async decisionRecords(incidentId: IncidentId, kind: DecisionRecordKind): Promise<DecisionRecordRow[]> {
+    const rows = await this.db
+      .select()
+      .from(incidentDecisionRecords)
+      .where(and(eq(incidentDecisionRecords.incidentId, incidentId), eq(incidentDecisionRecords.kind, kind)))
+      .orderBy(asc(incidentDecisionRecords.recordedAt), asc(incidentDecisionRecords.recordId));
+    return rows.map((r) => ({ id: r.recordId, kind: r.kind as DecisionRecordKind, body: r.body }));
   }
 
   async pendingActions(limit: number): Promise<ActionProposalRecord[]> {

@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EventNormalizer, type IncidentId, type NormalizedEvent, type SpecialistResult } from "@pactline/domain";
-import { loadLeadTimeData, OperatorDecider, type ApprovalRequest, type OperatorDeciderOptions, type OperatorSpecialist, type OperatorWorldSnapshot } from "@pactline/agent-workers";
+import { loadLeadTimeData, type ApprovalRequest, type OperatorDeciderOptions, type OperatorSpecialist, type OperatorWorldSnapshot } from "@pactline/agent-workers";
 import { ExecutionGateway, MemoryGatewayStore, SandboxExternalAdapter, type RevisionPins } from "@pactline/execution-gateway";
 import {
   IncidentRuntime,
@@ -28,7 +28,8 @@ import {
   type SpecialistRegistry,
 } from "@pactline/incident-runtime/pipeline";
 
-const INC = "inc-demo-pump-001" as IncidentId;
+// Keyed on the resolved PO line, not on the fixture's vendor-supplied correlation_id.
+const INC = "inc:pol-pump-001" as IncidentId;
 const SUBJECT = "pol-pump-001";
 const OFFER_ID = "offer-demo-pump-a";
 const APPROVAL_ID = "appr-eor-demo-pump-001";
@@ -117,14 +118,14 @@ const operatorScript: Invoker = async (_system, user) => {
   return { result: result as never, usage: { model: "scripted-operator", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 } };
 };
 
-function pipeline(impact: DelayImpact = { severity: "CRITICAL", required_qty: 2 }) {
+function pipeline(impact: DelayImpact = { po_line_id: SUBJECT, severity: "CRITICAL", required_qty: 2 }) {
   const clock = new VirtualClock("2026-12-14T09:05:00Z");
   const store = new MemoryGatewayStore(() => clock.now());
   const adapter = new SandboxExternalAdapter();
   const gateway = new ExecutionGateway({ store, adapter, clock: () => clock.now() });
   const events = new MemoryEventStore();
   const audit = new MemoryAuditLog();
-  const human = { requests: [] as ApprovalRequest[], granted: false };
+  const human = { granted: false };
   const current = (subject: string | null | undefined): RevisionPins => store.revisions.get(subject ?? "") ?? {};
   // The task table re-checks a result against the subject's current revisions inside the completion.
   const tasks = new MemoryTaskQueue((t) => Object.fromEntries(Object.keys(t.pin).map((k) => [k, current(t.subject_id)[k as keyof RevisionPins]])) as TaskRecord["pin"]);
@@ -143,7 +144,6 @@ function pipeline(impact: DelayImpact = { severity: "CRITICAL", required_qty: 2 
     S6_RECOVERY_PLANNER: counted("S6_RECOVERY_PLANNER", fake("recovery_planner", { recommended: "SUBSTITUTE" })),
     S7_VENDOR_PREQUAL: counted("S7_VENDOR_PREQUAL", live.S7_VENDOR_PREQUAL),
   };
-  const operator = new OperatorDecider({ invoker: operatorScript, clock: { now: () => clock.now() } });
 
   const view = async (): Promise<IncidentView> => ({
     severity: impact.severity,
@@ -159,7 +159,16 @@ function pipeline(impact: DelayImpact = { severity: "CRITICAL", required_qty: 2 
         .filter((r) => r.incident_id === INC && r.status === "CONFIRMED")
         .map((r) => ({ event_id: r.receipt_id, type: "ActionConfirmed", occurred_at: (r.confirmed_at ?? clock.now()).toISOString(), summary: `${r.action_type} confirmed`, tainted_fields: [] })),
     ],
-    refs: { product_class: "hvac_centrifugal_pump", vendor: { id: "ven-001", jurisdiction: "IN", scope: "supply" } },
+    refs: {
+      // The supplier's confirmed quote for the substitute (sandbox offer row) and the line's order and need dates.
+      lead_time: {
+        product_class: "hvac_centrifugal_pump",
+        quote: { lead_time_weeks_min: 2, lead_time_weeks_max: 3, basis: "ARO", evidence_ref: "sandbox://offers/offer-demo-pump-a" },
+        order_date: "2026-12-14",
+        need_by_date: "2027-01-06",
+      },
+      vendor: { id: "ven-001", jurisdiction: "IN", scope: "supply" },
+    },
   });
 
   const runtime = new IncidentRuntime(clock, events, {
@@ -170,20 +179,24 @@ function pipeline(impact: DelayImpact = { severity: "CRITICAL", required_qty: 2 
     receipts: new MemoryReceiptReader(store),
     audit,
     decide: operatorDecider({
-      operator,
+      operator: { invoker: operatorScript },
+      clock,
       registry,
       tasks,
       receipts: new MemoryReceiptReader(store),
       incidents,
-      world: { view, requestApproval: async (r) => void human.requests.push(r) },
+      world: { view },
     }),
     runTask: specialistRunner(registry),
     onEvent: delayIncidentTrigger({ incidents, assess: async () => impact }),
   });
 
+  /** The human approval queue: approval requests committed with the operator's reviews. */
+  const requests = async () => (await incidents.decisionRecords(INC, "APPROVAL_REQUEST")).map((r) => r.body as unknown as ApprovalRequest);
+
   /** The engineer of record approves exactly the revisions the operator asked about. */
   const approve = async () => {
-    const request = human.requests.at(-1)!;
+    const request = (await requests()).at(-1)!;
     await store.setApproval({
       approval_id: APPROVAL_ID,
       granted_by: "eor-mech-01",
@@ -218,7 +231,7 @@ function pipeline(impact: DelayImpact = { severity: "CRITICAL", required_qty: 2 
     return runtime.ingestEvent(event);
   };
 
-  return { clock, store, adapter, tasks, incidents, audit, human, calls, runtime, approve, tick, status, runUntil, ingest };
+  return { clock, store, adapter, tasks, incidents, audit, human, calls, runtime, approve, tick, status, runUntil, ingest, requests };
 }
 
 async function seedWorld(p: ReturnType<typeof pipeline>) {
@@ -259,13 +272,15 @@ describe("ANC-52 end-to-end pipeline", () => {
     expect(s7.specialist).toBe("vendor_prequalification");
     expect(s7.status).toBe("NEEDS_HUMAN");
     expect((s7.result as { scorecard: { dimension: string; status: string }[] }).scorecard[0]).toMatchObject({ dimension: "identity", status: "UNKNOWN" });
-    // With no quote on record S5 falls back to the market prior and hands off rather than inventing a lead time.
+    // S5 forecasts from the recorded supplier quote, not the market prior.
     const s5 = tasks.find((t) => t.specialist === "S5_LEAD_TIME_FORECAST")!.result!;
-    expect([s5.specialist, s5.status]).toEqual(["lead_time_forecast", "NEEDS_HUMAN"]);
+    expect(s5.specialist).toBe("lead_time_forecast");
+    expect(s5.result).toMatchObject({ source: "quote_conformal", p_by_date: { date: "2027-01-06" } });
 
     // Plan: the operator asked for a revision-pinned approval; Act: exactly one approved binding write reached the adapter.
-    expect(p.human.requests).toHaveLength(1);
-    expect(p.human.requests[0]).toMatchObject({ scope: "substitute_product", required_role: "ENGINEER_OF_RECORD", subject_id: SUBJECT, pins: PINS });
+    const requests = await p.requests();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ scope: "substitute_product", required_role: "ENGINEER_OF_RECORD", subject_id: SUBJECT, pins: PINS });
     const receipts = [...p.store.receipts.values()];
     expect(receipts.map((r) => [r.action_type, r.status, r.approval_id])).toEqual([["substitute_product", "CONFIRMED", APPROVAL_ID]]);
     expect(p.adapter.getOperationCount()).toBe(1);
@@ -343,7 +358,7 @@ describe("ANC-52 end-to-end pipeline", () => {
   });
 
   it("a float-absorbed delay opens no incident", async () => {
-    const p = pipeline({ severity: "FLOAT_ABSORBED", required_qty: 2 });
+    const p = pipeline({ po_line_id: SUBJECT, severity: "FLOAT_ABSORBED", required_qty: 2 });
     await seedWorld(p);
     expect(await p.ingest(fixture("10-float-absorbed.json"))).toMatchObject({ success: true });
     expect(p.incidents.get(INC)).toBeUndefined();
