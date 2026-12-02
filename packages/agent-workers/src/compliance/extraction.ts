@@ -21,8 +21,6 @@ const MOTOR_FIELDS = {
   motor_rated_power_kw: { key: "ratedPowerKw", type: "number", unit: "kW" },
 } as const;
 
-const IDENTITY_FIELDS = ["model", "impeller_mm", "rpm", "fluid"];
-
 interface Field {
   readonly type: "number" | "string" | "boolean";
   readonly unit?: string;
@@ -182,19 +180,13 @@ function parsedSource(value: unknown, layout: DocumentLayout, asOf: number): Sou
   return { ...source, ref_id: `${source.ref_id}.${location}` };
 }
 
-function identityConflicts(values: readonly SubmittalValue[], configuration: PumpConfiguration, layout: DocumentLayout): SubmittalValue[] {
-  const expected = new Map<string, [AttributeValue, Field]>([
-    ["model", [configuration.model, { type: "string" }]],
-    ["impeller_mm", [configuration.impellerDiameterMm, { type: "number", unit: "mm" }]],
-    ["rpm", [configuration.speedRpm, { type: "number", unit: "rpm" }]],
-    ["fluid", [configuration.fluid, { type: "string" }]],
-  ]);
-  return values.filter((reading) => {
-    const identity = expected.get(reading.field);
-    if (!identity) return false;
-    const value = readingValue(reading, identity[1], layout);
-    return value !== undefined && !sameValue(value, identity[0]);
-  });
+function verifyReading(reading: SubmittalValue, field: Field, layout: DocumentLayout, asOf: number) {
+  const source = parsedSource(reading.source, layout, asOf);
+  const corroborating = reading.corroboratingSource && parsedSource(reading.corroboratingSource, layout, asOf);
+  const value = readingValue(reading, field, layout);
+  if (!source || value === undefined || (reading.corroboratingSource && !corroborating)) return undefined;
+  const readingSources = corroborating && corroborating.ref_id !== source.ref_id ? [source, corroborating] : [source];
+  return { value, source, readingSources };
 }
 
 export async function projectSubmittal(
@@ -223,8 +215,14 @@ export async function projectSubmittal(
   }
   let identityMismatch: SourceRef[] | null = null;
 
+  const identityFields = new Map<string, [AttributeValue, Field]>([
+    ["model", [configuration.model, { type: "string" }]],
+    ["impeller_mm", [configuration.impellerDiameterMm, { type: "number", unit: "mm" }]],
+    ["rpm", [configuration.speedRpm, { type: "number", unit: "rpm" }]],
+    ["fluid", [configuration.fluid, { type: "string" }]],
+  ]);
   const markUnverified = (field: string) => {
-    if (IDENTITY_FIELDS.includes(field)) extractionIncomplete = true;
+    if (identityFields.has(field)) extractionIncomplete = true;
     if (types.has(field)) unverifiedFields.add(field);
   };
   const attributes = new Map(Object.entries(configuration.attributes));
@@ -234,7 +232,7 @@ export async function projectSubmittal(
   if (storedMotor) {
     for (const source of sources.get(storedMotor.evidenceRef) ?? []) motorSources.set(source.ref_id, source);
   }
-  const requested = [...new Set([...types.keys(), ...IDENTITY_FIELDS])].sort();
+  const requested = [...new Set([...types.keys(), ...identityFields.keys()])].sort();
   for (const layout of layouts) {
     if (!layout.blocks.some((block) => block.text.trim())) {
       extractionIncomplete = true;
@@ -247,10 +245,21 @@ export async function projectSubmittal(
       continue;
     }
     for (const field of output.unverified_fields ?? []) markUnverified(field);
-    const identitySources = [
-      ...identityConflicts(output.values, configuration, layout).map((reading) => reading.source),
-      ...output.conflicts.filter((conflict) => IDENTITY_FIELDS.includes(conflict.field)).flatMap((conflict) => conflict.sources ?? []),
-    ].flatMap((ref) => parsedSource(ref, layout, asOf) ?? []);
+    const identitySources: SourceRef[] = [];
+    for (const reading of output.values) {
+      const identity = identityFields.get(reading.field);
+      if (!identity) continue;
+      const [expected, field] = identity;
+      const verified = verifyReading(reading, field, layout, asOf);
+      if (!verified) markUnverified(reading.field);
+      else if (!sameValue(verified.value, expected)) identitySources.push(...verified.readingSources);
+    }
+    for (const conflict of output.conflicts) {
+      if (!identityFields.has(conflict.field)) continue;
+      const refs = (conflict.sources ?? []).flatMap((ref) => parsedSource(ref, layout, asOf) ?? []);
+      if (!refs.length) markUnverified(conflict.field);
+      identitySources.push(...refs);
+    }
     if (identitySources.length) {
       identityMismatch = [...(identityMismatch ?? []), ...identitySources];
       continue;
@@ -264,14 +273,12 @@ export async function projectSubmittal(
     for (const reading of output.values) {
       const field = types.get(reading.field);
       if (!field) continue;
-      const source = parsedSource(reading.source, layout, asOf);
-      const corroborating = reading.corroboratingSource && parsedSource(reading.corroboratingSource, layout, asOf);
-      const value = readingValue(reading, field, layout);
-      if (!source || value === undefined || (reading.corroboratingSource && !corroborating)) {
+      const verified = verifyReading(reading, field, layout, asOf);
+      if (!verified) {
         markUnverified(reading.field);
         continue;
       }
-      const readingSources = corroborating && corroborating.ref_id !== source.ref_id ? [source, corroborating] : [source];
+      const { source, value, readingSources } = verified;
       const prior = attributes.get(reading.field);
       const priorRefs = prior ? sources.get(prior.evidenceRef) : undefined;
       const comparablePrior = field.type === "number" && typeof prior?.value === "number"

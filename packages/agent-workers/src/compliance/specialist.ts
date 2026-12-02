@@ -117,7 +117,7 @@ export async function runCompliance(
       explanation = "The readings disagree about this requirement or the identity of the submitted pump.";
     } else if (projected.extractionIncomplete) {
       reason = "MISSING_EVIDENCE";
-      explanation = "A requested submittal is unavailable, expired, or could not be read by both extraction passes.";
+      explanation = "A requested submittal is unavailable, expired, unreadable, or contains an unverified pump identity.";
     } else if (fields.some((field) => projected.unverifiedFields.has(field))) {
       reason = "MISSING_EVIDENCE";
       explanation = "The requested submittal contains a reading that could not be verified for this check.";

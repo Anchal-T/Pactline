@@ -329,21 +329,44 @@ describe("S3 spec and submittal compliance", () => {
     expect(result.handoff).toMatchObject({ reason_code: "CONFLICTING_SOURCES" });
   });
 
-  it("withholds a catalog head verdict when the submitted model is specified at a different speed", async () => {
+  it.each([
+    { speed: "1750", unit: "rpm", verdict: "PASS", reason: null },
+    { speed: "1450", unit: "rpm", verdict: "UNKNOWN", reason: "CONFLICTING_SOURCES" },
+    { speed: "1450", unit: undefined, verdict: "UNKNOWN", reason: "MISSING_EVIDENCE" },
+  ])("checks a stored curve against submitted speed $speed with extracted unit $unit", async ({ speed, unit, verdict, reason }) => {
+    const evidence = snapshot([HEAD]);
+    const block = {
+      page: 2,
+      bbox: { x0: 0.1, y0: 0.3, x1: 0.9, y1: 0.4 },
+      text: `Selected pump speed: ${speed} rpm.`,
+    };
+    const layout = parsedSubmittal("submitted-speed-layout", Buffer.from(block.text), [block]);
+    const response = { values: { rpm: { value: speed, unit, excerpt: block.text } } };
+
+    const result = await check({ ...evidence, layouts: [layout] }, extractor(response, response).extraction);
+
+    expect(result.result).toMatchObject({ substitution_blocked: verdict !== "PASS", checks: [{ verdict }] });
+    expect(result.handoff?.reason_code ?? null).toBe(reason);
+    if (reason === "CONFLICTING_SOURCES") {
+      expect(result.evidence.some((ref) => ref.excerpt === block.text)).toBe(true);
+    }
+  });
+
+  it("withholds a stored curve when disagreeing speed readings have no located sources", async () => {
     const evidence = snapshot([HEAD]);
     const block = {
       page: 2,
       bbox: { x0: 0.1, y0: 0.3, x1: 0.9, y1: 0.4 },
       text: "Selected pump speed: 1450 rpm.",
     };
-    const layout = parsedSubmittal("mismatched-speed-layout", Buffer.from(block.text), [block]);
-    const response = { values: { rpm: { value: "1450", unit: "rpm", excerpt: block.text } } };
+    const layout = parsedSubmittal("uncited-speed-layout", Buffer.from(block.text), [block]);
+    const unlocated = (speed: string) => ({ values: { rpm: { value: speed, unit: "rpm", excerpt: `Nameplate: ${speed} rpm.` } } });
+    const { extraction } = extractor(unlocated("1450"), unlocated("1750"));
 
-    const result = await check({ ...evidence, layouts: [layout] }, extractor(response, response).extraction);
+    const result = await check({ ...evidence, layouts: [layout] }, extraction);
 
     expect(result.result).toMatchObject({ substitution_blocked: true, checks: [{ verdict: "UNKNOWN" }] });
-    expect(result.handoff).toMatchObject({ reason_code: "CONFLICTING_SOURCES" });
-    expect(result.evidence.some((ref) => ref.excerpt === block.text)).toBe(true);
+    expect(result.handoff).toMatchObject({ reason_code: "MISSING_EVIDENCE" });
   });
 
   it("rejects an agreed extraction when the numeric reading is absent from the quoted text", async () => {
