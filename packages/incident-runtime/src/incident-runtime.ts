@@ -1,10 +1,10 @@
 // IncidentRuntime — ingestEvent (Phase 2D) and the durable scheduler ticks (ANC-59)
 // Four stateless ticks driven by injected Clock per AGENTS.md §4
 
-import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
+import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
-import { pinsMatch, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord } from "./ports.js";
+import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
 
@@ -92,6 +92,8 @@ export interface SchedulerDeps {
   audit: AuditSink;
   decide: Decider;
   runTask: SpecialistRunner;
+  /** Incident rules run on each newly stored event. Without it ingestEvent only stores. */
+  onEvent?: IncidentTrigger;
   policy?: Partial<SchedulerPolicy>;
 }
 
@@ -122,7 +124,9 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
-   * - Trigger incident rules (TODO: Phase 3)
+   * - Run the incident trigger (open an incident, or make an open one due) on a newly stored event
+   *
+   * A trigger failure is reported as an ingestion failure; the event stays stored.
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
@@ -133,13 +137,7 @@ export class IncidentRuntime {
       if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
 
-      // TODO Phase 3: Trigger incident rules based on event type
-      // - VendorCommitmentChanged → update PO line forecast → recalculate impact → open/update incident
-      // - ScheduleRevised → recompute need dates and float
-      // - ApprovalGranted → transition incident from AWAITING_APPROVAL
-      // - ShipmentReceived → transition to VERIFYING
-      // etc.
-
+      await this.scheduler?.onEvent?.(event, this.clock.now());
       return {
         success: true,
         event_id: event.event_id,
@@ -236,10 +234,10 @@ export class IncidentRuntime {
       plan = await this.preauthorize(s, incident, plan, now);
     }
 
-    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks);
     if (outcome === "APPROVAL_INVALID") {
       plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
-      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks);
     }
     if (outcome !== "COMMITTED") {
       await this.audit(s, "STALE_COMMIT", incident.id, `Lease ${lease.token} lost before commit; decision discarded`);
@@ -278,7 +276,10 @@ export class IncidentRuntime {
     const next = ((): Plan | string => {
       switch (decision.kind) {
         case "HOLD":
-          return keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action });
+          return {
+            ...keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action }),
+            tasks: this.toTasks(incident, version, decision.tasks, now),
+          };
         case "FOLLOW_UP": {
           if (incident.follow_ups >= this.policy.maxFollowUps) {
             return this.escalate(incident, now, `Supplier silent after ${incident.follow_ups} follow-ups`);
@@ -287,6 +288,7 @@ export class IncidentRuntime {
           return {
             next: { ...incident, failures: 0, follow_ups: n, next_review_at: decision.next_review_at, next_action: incident.next_action ?? "Await supplier response" },
             actions: [this.toProposal(incident, `v${version + 1}:follow-up:${n}`, decision.action)],
+            tasks: [],
             notes: [],
           };
         }
@@ -306,6 +308,7 @@ export class IncidentRuntime {
               failures: 0,
             },
             actions: (decision.actions ?? []).map((a, i) => this.toProposal(incident, `v${version + 1}:${i}`, a)),
+            tasks: this.toTasks(incident, version, decision.tasks, now),
             notes: [],
           };
         }
@@ -342,12 +345,30 @@ export class IncidentRuntime {
     return {
       next: { ...incident, status, owner: this.policy.escalationOwner, blocker, next_review_at: this.after(now, this.policy.escalationReviewMs), follow_ups: 0, failures: 0 },
       actions: [],
+      tasks: [],
       notes: [["ESCALATED", blocker]],
     };
   }
 
   private toProposal(incident: IncidentRecord, suffix: string, action: ProposedAction): ActionProposal {
     return { ...action, action_id: `${incident.id}:${suffix}`, incident_id: incident.id };
+  }
+
+  /** Ids derive from the version the commit creates, so a review retried after a lost lease dispatches nothing twice. */
+  private toTasks(incident: IncidentRecord, version: number, requests: readonly TaskRequest[] | undefined, now: Date): TaskRecord[] {
+    return (requests ?? []).map((r, i) => ({
+      id: `${incident.id}:v${version + 1}:task:${i}:${r.specialist}` as TaskId,
+      incident_id: incident.id,
+      specialist: r.specialist,
+      input: structuredClone(r.input),
+      pin: { ...r.pin },
+      subject_id: r.subject_id ?? null,
+      status: "QUEUED",
+      attempts: 0,
+      available_at: now,
+      result: null,
+      error: null,
+    }));
   }
 
   /** False when the lease was lost before the completion. */
@@ -364,8 +385,9 @@ export class IncidentRuntime {
     } else {
       try {
         const result = await s.runTask(structuredClone(task));
+        const conflict = result.status === "ERROR" ? null : pinConflict(result.input_versions, task.pin);
         if (result.status === "ERROR") outcome = retryOrFail("Specialist returned ERROR");
-        else if (!pinsMatch(result.input_versions, task.pin)) outcome = { kind: "STALE", result, reason: "Specialist read other revisions than the task pin" };
+        else if (conflict) outcome = { kind: "STALE", result, reason: `Specialist read other revisions than the task pin: ${conflict}` };
         else outcome = { kind: "RESULT", result };
       } catch (err) {
         outcome = retryOrFail(errorMessage(err));
@@ -393,9 +415,10 @@ const HELD: readonly IncidentStatus[] = ["ESCALATED", "BLOCKED"];
 interface Plan {
   next: IncidentRecord;
   actions: ActionProposal[];
+  tasks: TaskRecord[];
   notes: Array<[AuditKind, string]>;
 }
 
-const keep = (next: IncidentRecord): Plan => ({ next, actions: [], notes: [] });
+const keep = (next: IncidentRecord): Plan => ({ next, actions: [], tasks: [], notes: [] });
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));

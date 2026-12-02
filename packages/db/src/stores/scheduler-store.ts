@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { IncidentStateMachine, type IncidentId, type IncidentState, type IncidentStatus, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId } from "@pactline/domain";
 import type { DB } from "../client.js";
@@ -110,12 +111,16 @@ export class PostgresIncidentQueue {
       }));
   }
 
-  /** Compare-and-set on lease token, lease expiry and version; the decided actions are recorded in the same transaction. */
+  /**
+   * Compare-and-set on lease token, lease expiry and version; the decided actions are recorded and the dispatched
+   * specialist tasks queued in the same transaction.
+   */
   async commit(
     lease: SchedulerLease<SchedulerIncident>,
     now: Date,
     next: SchedulerIncident,
     actions: readonly ActionProposalRecord[],
+    tasks: readonly SchedulerTask[] = [],
   ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
       if (next.status !== lease.row.status) {
@@ -153,8 +158,29 @@ export class PostgresIncidentQueue {
             eq(incidents.version, lease.version),
           ),
         )
-        .returning({ id: incidents.id });
+        .returning({ id: incidents.id, projectId: incidents.projectId });
       if (updated.length === 0) return "LEASE_LOST";
+
+      if (tasks.length > 0) {
+        await tx
+          .insert(specialistTasks)
+          .values(
+            tasks.map((t) => ({
+              taskId: taskUuid(t.id),
+              incidentId: lease.row.id,
+              projectId: updated[0]!.projectId,
+              role: t.specialist,
+              objective: `${t.specialist} for ${lease.row.id}`,
+              inputPayload: { ...(t.input as Record<string, unknown>) },
+              statePin: { ...t.pin } as Record<string, unknown>,
+              pinSubjectId: t.subject_id ?? null,
+              status: TASK_STATUS.QUEUED,
+              availableAt: t.available_at,
+              createdAt: now,
+            })),
+          )
+          .onConflictDoNothing({ target: specialistTasks.taskId });
+      }
 
       if (actions.length > 0) {
         await tx
@@ -266,6 +292,7 @@ export interface SchedulerTask {
   specialist: SpecialistRole;
   input: unknown;
   pin: StatePin;
+  subject_id?: string | null;
   status: SchedulerTaskStatus;
   attempts: number;
   available_at: Date;
@@ -280,6 +307,29 @@ export type SchedulerTaskOutcome =
   | { kind: "FAILED"; error: string };
 
 const TASK_STATUS = { QUEUED: "PENDING", RUNNING: "CLAIMED", COMPLETED: "COMPLETED", STALE: "STALE", FAILED: "FAILED" } as const;
+const FROM_DB: Record<string, SchedulerTaskStatus> = { PENDING: "QUEUED", CLAIMED: "RUNNING", COMPLETED: "COMPLETED", STALE: "STALE", FAILED: "FAILED", CANCELLED: "FAILED" };
+
+/** specialist_tasks.task_id is a UUID; runtime task ids are deterministic strings, so the UUID is derived from them. */
+export function taskUuid(id: string): string {
+  const h = createHash("sha256").update(id).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+function toTask(row: typeof specialistTasks.$inferSelect): SchedulerTask {
+  return {
+    id: row.taskId as TaskId,
+    incident_id: row.incidentId as IncidentId,
+    specialist: row.role as SpecialistRole,
+    input: row.inputPayload,
+    pin: row.statePin as StatePin,
+    subject_id: row.pinSubjectId,
+    status: FROM_DB[row.status] ?? "FAILED",
+    attempts: row.attemptCount,
+    available_at: row.availableAt,
+    result: row.resultEnvelope as SpecialistResult | null,
+    error: row.error,
+  };
+}
 
 export class PostgresTaskQueue {
   constructor(private readonly db: DB) {}
@@ -317,18 +367,7 @@ export class PostgresTaskQueue {
     return rows
       .sort((a, b) => a.availableAt.getTime() - b.availableAt.getTime())
       .map((row) => ({
-        row: {
-          id: row.taskId as TaskId,
-          incident_id: row.incidentId as IncidentId,
-          specialist: row.role as SpecialistRole,
-          input: row.inputPayload,
-          pin: row.statePin as StatePin,
-          status: "RUNNING",
-          attempts: row.attemptCount,
-          available_at: row.availableAt,
-          result: row.resultEnvelope as SpecialistResult | null,
-          error: row.error,
-        },
+        row: toTask(row),
         token: row.leaseToken as SchedulerLeaseToken,
         owner,
         expires_at: expires,
@@ -383,6 +422,16 @@ export class PostgresTaskQueue {
         .returning({ id: specialistTasks.taskId });
       return updated.length === 0 ? "LEASE_LOST" : next.status;
     });
+  }
+
+  /** Every task of the incident, oldest first. */
+  async forIncident(incidentId: IncidentId): Promise<SchedulerTask[]> {
+    const rows = await this.db
+      .select()
+      .from(specialistTasks)
+      .where(eq(specialistTasks.incidentId, incidentId))
+      .orderBy(asc(specialistTasks.createdAt), asc(specialistTasks.taskId));
+    return rows.map(toTask);
   }
 
   /** Null when every pinned revision is still current. A pin that cannot be checked counts as drifted. */

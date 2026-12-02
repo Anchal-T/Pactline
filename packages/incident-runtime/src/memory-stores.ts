@@ -43,6 +43,10 @@ export class MemoryLeaseTable<T extends { id: string }> {
     return row && structuredClone(row.value);
   }
 
+  all(): T[] {
+    return [...this.rows.values()].map((r) => structuredClone(r.value));
+  }
+
   claim(owner: string, now: Date, leaseMs: number, limit: number, due: (v: T) => boolean, order: (a: T, b: T) => number, onClaim: (v: T) => T = (v) => v): Lease<T>[] {
     const free = [...this.rows.values()].filter((r) => (!r.lease || r.lease.expires_at <= now) && due(r.value));
     return free
@@ -82,12 +86,33 @@ export class MemoryIncidentQueue implements IncidentQueue {
   /** incident_issue_acks: incident id -> issue key -> who acknowledged it and when. */
   private readonly acks = new Map<string, Map<string, { by: string; at: Date }>>();
 
-  /** `approvals` stands in for the approvals table; without it the flags stored on the record are used as-is. */
-  constructor(private readonly approvals?: (incident: IncidentRecord, now: Date) => ApprovalFlags) {}
+  /**
+   * `approvals` stands in for the approvals table; without it the flags stored on the record are used as-is.
+   * `tasks` is the specialist_tasks table a commit queues dispatched tasks into; a commit with tasks needs it.
+   */
+  constructor(
+    private readonly approvals?: (incident: IncidentRecord, now: Date) => ApprovalFlags,
+    private readonly tasks?: MemoryTaskQueue,
+  ) {}
 
   put(incident: IncidentRecord): void {
     this.assertInvariant8(incident);
     this.table.put(incident);
+  }
+
+  /**
+   * Opens `incident` if its id is new, or makes the open incident with that id due now (bumping its version, so a
+   * review in flight cannot commit over the news). A closed incident is left alone.
+   */
+  async openOrWake(incident: IncidentRecord, now: Date): Promise<"OPENED" | "WOKEN" | "CLOSED"> {
+    const current = this.table.get(incident.id);
+    if (!current) {
+      this.put(incident);
+      return "OPENED";
+    }
+    if (current.status === "CLOSED") return "CLOSED";
+    this.table.put({ ...current, next_review_at: now });
+    return "WOKEN";
   }
 
   get(id: IncidentId): IncidentRecord | undefined {
@@ -106,14 +131,16 @@ export class MemoryIncidentQueue implements IncidentQueue {
     );
   }
 
-  async commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[]): Promise<CommitOutcome> {
+  async commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[], tasks: readonly TaskRecord[] = []): Promise<CommitOutcome> {
     this.assertInvariant8(next);
+    if (tasks.length > 0 && !this.tasks) throw new Error("MemoryIncidentQueue was built without a task table");
     if (this.table.holds(lease, now) && IncidentStateMachine.recheckTransition({ ...this.withApprovals(lease.row, now), version: lease.version }, next)) {
       return "APPROVAL_INVALID";
     }
     const outcome = this.table.commit(lease, now, next);
     if (outcome === "COMMITTED") {
       for (const action of actions) if (!this.actions.has(action.action_id)) this.actions.set(action.action_id, { action: structuredClone(action), handoff: null });
+      for (const task of tasks) this.tasks!.insert(task);
     }
     return outcome;
   }
@@ -168,8 +195,17 @@ export class MemoryTaskQueue implements TaskQueue {
     this.table.put(task);
   }
 
+  /** INSERT ... ON CONFLICT (task_id) DO NOTHING. */
+  insert(task: TaskRecord): void {
+    if (!this.table.get(task.id)) this.table.put(task);
+  }
+
   get(id: string): TaskRecord | undefined {
     return this.table.get(id);
+  }
+
+  async forIncident(incidentId: IncidentId): Promise<TaskRecord[]> {
+    return this.table.all().filter((t) => t.incident_id === incidentId);
   }
 
   async claim(owner: string, now: Date, leaseMs: number, limit: number): Promise<Lease<TaskRecord>[]> {

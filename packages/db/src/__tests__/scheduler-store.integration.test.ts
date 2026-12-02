@@ -10,6 +10,7 @@ import {
   PostgresReceiptReader,
   PostgresTaskQueue,
   specialistTasks,
+  taskUuid,
   WorldStore,
   type ActionProposalRecord,
   type DB,
@@ -265,6 +266,39 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await tasks.complete(expired!, at(5 + LEASE_MS), { kind: "RESULT", result })).toBe("LEASE_LOST");
     const [reclaimed] = await tasks.claim("w2", at(5 + LEASE_MS), LEASE_MS, 1);
     expect(reclaimed?.row.attempts).toBe(2);
+  });
+
+  it("queues the tasks a commit dispatches in the same transaction, once, and reads them back per incident", async () => {
+    await openIncident("inc-d1");
+    await world.incidents.upsertSubjectRevisions({ subjectId: ids.pol, subjectType: "POLine", pins: { schedule_rev: "s1" }, now: T0 });
+    const dispatched = (id: string) => ({
+      id: id as never,
+      incident_id: asId<IncidentId>("inc-d1"),
+      specialist: "S2_INVESTIGATION" as const,
+      input: { po_line_id: ids.pol },
+      pin: { schedule_rev: "s1" },
+      subject_id: ids.pol,
+      status: "QUEUED" as const,
+      attempts: 0,
+      available_at: at(1),
+      result: null,
+      error: null,
+    });
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-d1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [dispatched("inc-d1:v2:task:0:S2_INVESTIGATION")])).toBe("LEASE_LOST");
+    expect(await tasks.forIncident(asId<IncidentId>("inc-d1"))).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    const task = dispatched("inc-d1:v3:task:0:S2_INVESTIGATION");
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [task, task])).toBe("COMMITTED");
+    const queued = await tasks.forIncident(asId<IncidentId>("inc-d1"));
+    expect(queued).toEqual([expect.objectContaining({ id: taskUuid(task.id), specialist: "S2_INVESTIGATION", status: "QUEUED", pin: { schedule_rev: "s1" }, subject_id: ids.pol })]);
+
+    const [claimed] = await tasks.claim("w2", at(LEASE_MS + 3), LEASE_MS, 1);
+    const result = { status: "OK", input_versions: { schedule_rev: "s1" } } as never;
+    expect(await tasks.complete(claimed!, at(LEASE_MS + 4), { kind: "RESULT", result })).toBe("COMPLETED");
+    expect((await tasks.forIncident(asId<IncidentId>("inc-d1")))[0]).toMatchObject({ status: "COMPLETED", result });
   });
 
   it("reads UNCERTAIN and FAILED receipts for an incident", async () => {

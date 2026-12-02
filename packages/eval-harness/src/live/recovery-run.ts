@@ -4,7 +4,7 @@
 // vendor delivers once the substitution is confirmed, and receiving inspection accepts the pumps a tick later.
 // The run records how far the operator got and proves what it never did: write without approval, write to anyone
 // but the vendor, or close before the pumps were accepted.
-import type { IncidentId, IncidentStatus, TransitionRequest } from "@pactline/domain";
+import type { IncidentId, IncidentStatus } from "@pactline/domain";
 import {
   type ApprovalRequest,
   type ModelUsage,
@@ -15,17 +15,15 @@ import {
 import { ExecutionGateway, MemoryGatewayStore, SandboxExternalAdapter } from "@pactline/execution-gateway";
 import {
   type Decider,
-  type Decision,
-  type IncidentRecord,
   IncidentRuntime,
   MemoryAuditLog,
   MemoryEventStore,
   MemoryIncidentQueue,
   MemoryReceiptReader,
   MemoryTaskQueue,
-  type ProposedAction,
   VirtualClock,
 } from "@pactline/incident-runtime";
+import { turnToDecision } from "@pactline/incident-runtime/pipeline";
 import { OFFER, PINS, SUBJECT } from "../fixtures/execution.js";
 
 export const VENDOR = "expedite@vendor.sandbox";
@@ -167,7 +165,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
     const { turn, model_usage } = await operator.decide(snapshot);
     if (model_usage) usage.push(model_usage);
     if (turn.approval_request) world.approval = turn.approval_request;
-    return toDecision(turn.decision.proposed_actions, turn.transition, now, turn.decision.next_review_hours);
+    return turnToDecision(turn, { now, actor: "operator-decider", subject_id: SUBJECT });
   };
 
   const audit = new MemoryAuditLog();
@@ -231,27 +229,6 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
       ms: usage.reduce((n, u) => n + u.ms, 0),
     },
   };
-}
-
-/**
- * The operator acts on its own incident's subject, so binding proposals carry it; the gateway checks it against the
- * approval. A follow-up carries exactly one action, so a turn proposing several without a transition cannot be
- * represented: it is rejected rather than silently trimmed, and the runtime counts it as a failed review.
- */
-function toDecision(
-  proposed: readonly { action_type: string; recipient?: string; template_id?: string; arguments: Record<string, unknown>; tainted_arguments: string[]; approval_id?: string; reason: string }[],
-  transition: TransitionRequest | undefined,
-  now: Date,
-  reviewHours: number,
-): Decision {
-  const actions: ProposedAction[] = proposed.map((a) => ({ ...a, actor: "operator-decider", subject_id: SUBJECT }));
-  const next_review_at = new Date(now.getTime() + reviewHours * 3_600_000);
-  if (transition) return { kind: "TRANSITION", request: transition, actions };
-  if (actions.length > 1) {
-    throw new Error(`Turn proposes ${actions.length} actions (${actions.map((a) => a.action_type).join(", ")}) without a transition; a follow-up carries one`);
-  }
-  if (actions.length === 1) return { kind: "FOLLOW_UP", action: actions[0]!, next_review_at };
-  return { kind: "HOLD", next_review_at };
 }
 
 /** The outside world's turn: approve what was asked for, deliver what was bought, inspect what arrived. */

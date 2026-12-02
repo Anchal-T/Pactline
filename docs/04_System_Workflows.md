@@ -212,6 +212,27 @@ sequenceDiagram
   end
 ```
 
+### 5.1 How the pipeline is wired (ANC-52)
+
+The wiring lives in [`@pactline/incident-runtime/pipeline`](../packages/incident-runtime/src/pipeline.ts), a separate entry so the kernel itself never loads LangChain.
+
+| Tick | Seam | What it does |
+| --- | --- | --- |
+| `ingestEvent` | `delayIncidentTrigger` (`SchedulerDeps.onEvent`) | A newly stored `VendorCommitmentChanged` on a PO line is assessed. WARNING or CRITICAL opens a DETECTED incident due now, or makes the open one due now. A MITIGATED incident reopens through that review. NONE and FLOAT_ABSORBED open nothing. |
+| `tickIncidents` | `operatorDecider` | Builds the `OperatorWorldSnapshot` from a `PipelineWorld` view and the incident's tasks. A result counts as evidence only while its task COMPLETED against revisions that are still current. The decider's `parallel_specialists` become tasks pinned to the subject's revisions. They are inserted in the same compare-and-set commit as the incident, so a lost lease dispatches nothing and a crash loses nothing. Approval requests go to the human queue. Proposed actions go to the outbox. |
+| `tickTasks` | `specialistRunner(registry)` | Has one registry entry per specialist (`prepare` builds the input from the view, `run` answers read-only). [`liveSpecialists`](../packages/incident-runtime/src/live-specialists.ts) registers S1, S2, S3, S5, S6 and S7 for whichever dependencies are supplied. Adding S9 takes one entry. A result whose reported revisions contradict the pin, or whose subject was revised before completion, is stored STALE for audit only. |
+| `tickOutbox` | `ExecutionGateway` | RBAC, approval pins and offer expiry are re-checked at enqueue. Each action gets an idempotent receipt and is dispatched through the `ExternalAdapter`. |
+
+[`pipeline-e2e.test.ts`](../packages/eval-harness/src/pipeline-e2e.test.ts) drives the demo delay (`01-vendor-delay.json`) through all four ticks on a `VirtualClock` with no network. The operator is a scripted model, S5 and S7 are the real specialists, and the other specialists are fakes. The test asserts these outcomes:
+
+- One approved binding write reaches the sandbox adapter.
+- A partial inspection cannot close the incident. It closes only once `accepted_qty` reaches `required_qty`.
+- A second delay reopens a MITIGATED incident.
+- A revision made mid-task keeps the result as audit only.
+- An offer revision made after approval blocks the write.
+
+The Postgres world view and incident opener for demo mode are ANC-53.
+
 ---
 
 ## 6. Approval & execution gateway (exactly-once intent)
