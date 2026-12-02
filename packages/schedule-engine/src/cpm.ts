@@ -34,10 +34,17 @@ export interface ForecastFinish {
   readonly date: string;
 }
 
+/** A completed activity's recorded finish, independent of its planned duration. */
+export interface ActualFinish {
+  readonly activityId: ActivityId;
+  readonly date: string;
+}
+
 export interface ScheduleOptions {
   /** Inclusive must-finish-by date for the project. Defaults to the computed early finish. */
   readonly deadline?: string;
   readonly forecastFinishes?: readonly ForecastFinish[];
+  readonly actualFinishes?: readonly ActualFinish[];
 }
 
 /** All dates are inclusive working days. */
@@ -138,11 +145,25 @@ export function solve(network: ScheduleNetwork, options: ScheduleOptions = {}, c
     );
   }
 
+  const actualFinishes = new Map<ActivityId, string>();
+  for (const actual of options.actualFinishes ?? []) {
+    requireKnown(actual.activityId, "Actual finish");
+    actualFinishes.set(actual.activityId, actual.date);
+  }
+
   const order = topologicalOrder(durations, preds, succs);
 
   const es = new Map<ActivityId, number>();
   const efx = new Map<ActivityId, number>();
   for (const id of order) {
+    const actual = actualFinishes.get(id);
+    if (actual !== undefined) {
+      // A recorded finish anchors successors without estimating an actual start.
+      const day = calendar.indexOnOrAfter(actual);
+      es.set(id, day);
+      efx.set(id, durations.get(id) === 0 ? day : calendar.endIndexThrough(actual));
+      continue;
+    }
     let start = Math.max(0, minStart.get(id) ?? 0);
     for (const pred of preds.get(id)!) start = Math.max(start, efx.get(pred.id)! + pred.lag);
     es.set(id, start);
@@ -159,9 +180,16 @@ export function solve(network: ScheduleNetwork, options: ScheduleOptions = {}, c
   const ls = new Map<ActivityId, number>();
   const lfx = new Map<ActivityId, number>();
   for (const id of [...order].reverse()) {
+    if (actualFinishes.has(id)) {
+      ls.set(id, es.get(id)!);
+      lfx.set(id, efx.get(id)!);
+      continue;
+    }
     const duration = durations.get(id)!;
     let finish = duration === 0 ? terminalDay : terminalDay + 1;
-    for (const succ of succs.get(id)!) finish = Math.min(finish, ls.get(succ.id)! - succ.lag);
+    for (const succ of succs.get(id)!) {
+      if (!actualFinishes.has(succ.id)) finish = Math.min(finish, ls.get(succ.id)! - succ.lag);
+    }
     lfx.set(id, finish);
     ls.set(id, finish - duration);
   }
@@ -184,13 +212,14 @@ export function solve(network: ScheduleNetwork, options: ScheduleOptions = {}, c
     timings.set(id, timing);
     if (timing.critical) criticalPath.push(id);
     const duration = durations.get(id)!;
+    const actual = actualFinishes.get(id);
     activities.set(id, {
       id,
       durationWorkdays: duration,
-      earlyStart: calendar.dateOf(timing.es),
-      earlyFinish: finishDate(calendar, timing.es, timing.efx),
-      lateStart: calendar.dateOf(timing.ls),
-      lateFinish: finishDate(calendar, timing.ls, timing.lfx),
+      earlyStart: actual ?? calendar.dateOf(timing.es),
+      earlyFinish: actual ?? finishDate(calendar, timing.es, timing.efx),
+      lateStart: actual ?? calendar.dateOf(timing.ls),
+      lateFinish: actual ?? finishDate(calendar, timing.ls, timing.lfx),
       totalFloatWorkdays: timing.float,
       critical: timing.critical,
     });

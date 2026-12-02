@@ -189,6 +189,7 @@ export function runMonteCarloSimulation(
 
   const rng = new SeededRNG(options.seed);
   const calendar = new WorkCalendar(network.calendar, network.startDate);
+  const completed = new Set(scheduleOptions.actualFinishes?.map((actual) => actual.activityId));
 
   // Build distribution map
   const distributions = new Map<ActivityId, ActivityDistribution>();
@@ -242,6 +243,7 @@ export function runMonteCarloSimulation(
   for (let i = 0; i < iterations; i++) {
     // Sample durations for this iteration
     const sampledActivities = network.activities.map((activity) => {
+      if (completed.has(activity.id)) return activity;
       const dist = distributions.get(activity.id)!;
       let sampledDuration: number;
 

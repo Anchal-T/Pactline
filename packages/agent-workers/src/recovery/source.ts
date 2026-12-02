@@ -1,10 +1,11 @@
 import type { WorldStore } from "@pactline/db";
-import { asId, type ActivityId, type IncidentId, type MaterialNeedId, type OfferId, type PackageId, type POLineId, type ProductConfigId, type ProjectId, type RequirementSetId, type ScheduleRevisionId, type SourceRef } from "@pactline/domain";
+import { asId, SourceRefSchema, type ActivityId, type EvidenceSourceId, type IncidentId, type MaterialNeedId, type OfferId, type PackageId, type POLineId, type ProductConfigId, type ProjectId, type RequirementSetId, type ScheduleRevisionId, type SourceRef } from "@pactline/domain";
 import { computeSchedule, ScheduleError, WEEKDAYS } from "@pactline/schedule-engine";
 import { z } from "zod";
-import type { RecoverySchedule, RecoverySource } from "./types.js";
+import { RecordedRecoveryEstimateSchema, type RecoverySchedule, type RecoverySource } from "./types.js";
 
 const date = z.string().date();
+const supplyTypes = new Set(["PROCUREMENT", "FABRICATION", "INSPECTION"]);
 const calendarSchema = z.object({
   workingWeekdays: z.array(z.enum(WEEKDAYS)).min(1),
   holidays: z.array(date),
@@ -47,10 +48,10 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
           lagWorkdays: row.lagWorkdays,
         })),
       },
-      forecasts: activities.flatMap((row) => {
-        const finish = row.actualFinish ?? row.forecastFinish;
-        return finish ? [{ activityId: asId<ActivityId>(row.activityId), date: finish }] : [];
-      }),
+      forecasts: activities.flatMap((row) => !row.actualFinish && row.forecastFinish
+        ? [{ activityId: asId<ActivityId>(row.activityId), date: row.forecastFinish }] : []),
+      actualFinishes: activities.flatMap((row) => row.actualFinish
+        ? [{ activityId: asId<ActivityId>(row.activityId), date: row.actualFinish }] : []),
       distributions: activities.flatMap((row) => {
         const value = durationSchema.safeParse(row.metadata.duration_distribution);
         if (!value.success || row.actualFinish) return [];
@@ -59,7 +60,7 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
         return [{ ...duration, type, activityId: asId<ActivityId>(row.activityId) }];
       }),
       deliveryActivityIds: activities.filter((row) => row.type === "DELIVERY").map((row) => asId<ActivityId>(row.activityId)),
-      completedActivityIds: activities.filter((row) => row.actualFinish).map((row) => asId<ActivityId>(row.activityId)),
+      supplyActivityIds: activities.filter((row) => supplyTypes.has(row.type)).map((row) => asId<ActivityId>(row.activityId)),
     };
   }
 
@@ -68,12 +69,15 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
       const incident = await incidents.getIncident(asId<IncidentId>(id));
       if (!incident || incident.status === "CLOSED") return null;
       const projectId = asId<ProjectId>(incident.projectId);
-      const [project, need, baselineRevision, currentRevision, original, requirementSet] = await Promise.all([
+      const needId = asId<MaterialNeedId>(incident.materialNeedId);
+      const originalLineId = incident.poLineId ? asId<POLineId>(incident.poLineId) : null;
+      const [project, need, baselineRevision, currentRevision, original, acceptedOnOriginal, requirementSet] = await Promise.all([
         schedule.getProject(projectId),
-        procurement.getMaterialNeed(asId<MaterialNeedId>(incident.materialNeedId)),
+        procurement.getMaterialNeed(needId),
         schedule.getScheduleRevision(projectId, "BASELINE"),
         schedule.getScheduleRevision(projectId, "CURRENT"),
-        incident.poLineId ? procurement.getPoLineWithAllocations(asId<POLineId>(incident.poLineId)) : null,
+        originalLineId ? procurement.getPoLineWithAllocations(originalLineId) : null,
+        originalLineId ? procurement.getAcceptedQuantityForNeed(originalLineId, needId) : 0,
         engineering.getActiveRequirementSet(asId<PackageId>(incident.packageId)),
       ]);
       if (!project || !need || !baselineRevision || need.packageId !== incident.packageId || need.projectId !== projectId) return null;
@@ -109,7 +113,7 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
           version: line.version,
           configId: line.productConfigId,
           forecastArrival: line.currentForecastArrivalDate ?? line.contractualArrivalDate,
-          availableQuantity: Math.max(0, allocated - Number(incident.acceptedQty)),
+          availableQuantity: Math.max(0, allocated - acceptedOnOriginal),
         } : null,
       };
     },
@@ -132,15 +136,16 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
       const complianceSources: SourceRef[] = [];
       if (!context.requirementSet || !mandatory.length) unknownRequirements.push("current mandatory requirements");
       for (const requirement of mandatory) {
-        const rows = applicable.filter((finding) => finding.requirementId === requirement.id);
-        complianceSources.push(...rows.map((row): SourceRef => ({
+        // The repository returns findings newest first, including superseded decisions.
+        const row = applicable.find((finding) => finding.requirementId === requirement.id);
+        if (row) complianceSources.push({
           ref_id: "compliance." + row.id, kind: "derived",
           uri: "pactline://compliance_findings/" + encodeURIComponent(row.id),
           title: "Recorded mandatory check " + requirement.code,
           retrieved_at: row.createdAt.toISOString(), locator: {}, excerpt: "", trust_tier: "derived",
-        })));
-        if (rows.some((row) => row.result === "FAIL")) failedRequirements.push(requirement.code);
-        else if (!rows.length || rows.some((row) => (row.result !== "PASS" && row.result !== "NOT_APPLICABLE") || !row.evidenceRefs.length)) {
+        });
+        if (row?.result === "FAIL") failedRequirements.push(requirement.code);
+        else if (!row || (row.result !== "PASS" && row.result !== "NOT_APPLICABLE") || !row.evidenceRefs.length) {
           unknownRequirements.push(requirement.code);
         }
       }
@@ -166,6 +171,19 @@ export function worldStoreRecoverySource(world: Pick<WorldStore, "incidents" | "
     async getScenario(context, revision) {
       const row = await schedule.getScheduleRevisionById(asId<ProjectId>(context.projectId), asId<ScheduleRevisionId>(revision));
       return row?.kind === "SCENARIO" ? readSchedule(row) : null;
+    },
+    async getEstimate(referenceId) {
+      const row = await engineering.getEvidenceSource(asId<EvidenceSourceId>(referenceId));
+      if (!row) return null;
+      const estimate = RecordedRecoveryEstimateSchema.safeParse(row.metadata?.recovery_estimate);
+      const source = SourceRefSchema.safeParse({
+        ref_id: row.id, kind: row.kind, uri: row.uri, title: row.title ?? row.documentName,
+        publisher: row.publisher ?? undefined, retrieved_at: row.retrievedAt?.toISOString(), expires_at: row.expiresAt?.toISOString(),
+        content_hash: row.contentHash ? `sha256:${row.contentHash.replace(/^sha256:/, "")}` : undefined,
+        locator: row.locator ?? {}, excerpt: row.metadata?.excerpt, trust_tier: row.trustTier,
+      });
+      return estimate.success && source.success && source.data.excerpt.trim()
+        ? { ...estimate.data, source: source.data } : null;
     },
   };
 }

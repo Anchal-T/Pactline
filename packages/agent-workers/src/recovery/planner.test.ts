@@ -1,7 +1,7 @@
 import { asId, type ActivityId, type SourceRef } from "@pactline/domain";
 import { expect, it } from "vitest";
 import { planRecovery } from "./planner.js";
-import type { PlanRecoveryInput, RecoveryContext, RecoveryOffer, RecoverySource } from "./types.js";
+import type { PlanRecoveryInput, RecordedRecoveryEstimate, RecoveryContext, RecoveryOffer, RecoverySource } from "./types.js";
 
 const delivery = asId<ActivityId>("act-delivery");
 const receipt = asId<ActivityId>("act-inspect");
@@ -19,7 +19,7 @@ const context: RecoveryContext = {
   original: { poLineId: "pol-demo", configId: "cfg-original", version: 2, forecastArrival: "2026-12-11", availableQuantity: 2 },
   schedule: {
     revision: "sched-current", forecasts: [{ activityId: delivery, date: "2026-12-11" }], distributions: [],
-    deliveryActivityIds: [delivery], completedActivityIds: [],
+    deliveryActivityIds: [delivery], actualFinishes: [], supplyActivityIds: [],
     network: {
       startDate: "2026-12-01", calendar: { workingWeekdays: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], holidays: [] },
       activities: [{ id: delivery, durationWorkdays: 1 }, { id: receipt, durationWorkdays: 1 }, { id: need, durationWorkdays: 2 }],
@@ -45,29 +45,58 @@ function substitute(id: string, amount_minor = 10000, currency = "USD"): Hint {
   };
 }
 
-function source(entries: RecoveryOffer[], state = context): RecoverySource {
+function source(entries: RecoveryOffer[], state = context, estimates: ReadonlyMap<string, RecordedRecoveryEstimate> = new Map()): RecoverySource {
   return {
     getContext: async () => state,
     getOffer: async (_state, id) => entries.find((entry) => entry.offerId === id) ?? null,
     getScenario: async (_state, rev) => ({ ...state.schedule, revision: rev }),
+    getEstimate: async (id) => estimates.get(id) ?? null,
   };
 }
 
-const request = (options_hint: Hint[]): PlanRecoveryInput => ({ incident_id: "INC-DEMO", options_hint });
+const request = (options_hint: Hint[]) => ({ incident_id: "INC-DEMO", options_hint });
+
+function documented(hints: Hint[]) {
+  const estimates = new Map<string, RecordedRecoveryEstimate>();
+  const options = hints.map((hint) => {
+    const citation = { ...evidence, ref_id: evidence.ref_id + "." + hint.option_id };
+    const lots = hint.lots ?? [];
+    const { cost_delta: cost, timing: workdays } = hint;
+    const record: RecordedRecoveryEstimate = {
+      incident_id: "INC-DEMO", option_id: hint.option_id, kind: hint.kind, scenario_rev: hint.scenario_rev,
+      lots: lots.map(({ quantity, offer_id, arrival_estimate }) => ({ quantity, offer_id, arrival_date: arrival_estimate?.date })),
+      cost_delta: cost ? { amount_minor: cost.amount_minor, currency: cost.currency } : undefined,
+      timing: workdays ? {
+        approval_workdays: workdays.approval_workdays, logistics_workdays: workdays.logistics_workdays,
+        inspection_workdays: workdays.inspection_workdays,
+      } : undefined,
+      source: citation,
+    };
+    estimates.set(citation.ref_id, record);
+    return {
+      ...hint,
+      cost_delta: record.cost_delta && { ...record.cost_delta, source: citation },
+      timing: record.timing && { ...record.timing, source: citation },
+      lots: lots.map((lot) => lot.arrival_estimate ? { ...lot, arrival_estimate: { ...lot.arrival_estimate, source: citation } } : lot),
+    };
+  });
+  return { input: request(options), estimates };
+}
 
 it("filters compliance, expiry and budget before ranking cited counterfactuals", async () => {
-  const input = { ...request([
+  const { input, estimates } = documented([
     substitute("fast"), substitute("dominated", 12000), substitute("failed"), substitute("unknown"),
     substitute("expired"), substitute("late-approval"), substitute("over-budget", 25000),
-  ]), constraints: { budget_ceiling: { amount_minor: 20000, currency: "USD" } } };
+  ]);
   const entries = [
     offer("fast"), offer("dominated"), offer("failed", { failedRequirements: ["HEAD_AT_DUTY"] }),
     offer("unknown", { unknownRequirements: ["MOTOR_POWER"] }),
     offer("expired", { expiresAt: now().toISOString() }),
     offer("late-approval", { expiresAt: "2026-12-01T12:00:00Z" }),
   ];
-  const deps = { source: source(entries), now, iterations: 150 };
-  const result = await planRecovery(input, deps);
+  const deps = { source: source(entries, context, estimates), now, iterations: 150 };
+  const budgeted = { ...input, constraints: { budget_ceiling: { amount_minor: 20000, currency: "USD" } } };
+  const result = await planRecovery(budgeted, deps);
   expect(result.result.baseline).toMatchObject({ p_on_time: 0, usable_date_p50: "2026-12-15" });
   expect(result.result.eliminated).toEqual(expect.arrayContaining([
     expect.objectContaining({ option_id: "opt-failed", reasons: [expect.stringContaining("HEAD_AT_DUTY")] }),
@@ -84,17 +113,19 @@ it("filters compliance, expiry and budget before ranking cited counterfactuals",
     completion_test: expect.stringContaining("receipt and acceptance"),
     lots: [expect.objectContaining({ offer_rev: 2, config_rev: 3 })],
   });
-  expect((await planRecovery(input, { ...deps, now: () => new Date("2026-12-01T09:00:01Z") })).idempotency_key).toBe(result.idempotency_key);
+  expect((await planRecovery(budgeted, { ...deps, now: () => new Date("2026-12-01T09:00:01Z") })).idempotency_key).toBe(result.idempotency_key);
   expect(context.schedule.forecasts).toEqual([{ activityId: delivery, date: "2026-12-11" }]);
 });
 
 it("waits for the last split lot and keeps unevidenced or unapproved options out of the frontier", async () => {
-  const result = await planRecovery(request([
+  const { input, estimates } = documented([
     { option_id: "split", kind: "SPLIT", lots: [{ quantity: 1, offer_id: "early" }, { quantity: 1, offer_id: "late" }],
       timing: { ...timing, approval_workdays: 0, logistics_workdays: 0 }, cost_delta: { amount_minor: 8000, currency: "USD", source: evidence } },
     { ...substitute("unpriced"), cost_delta: undefined },
     { option_id: "review", kind: "RESEQUENCE", scenario_rev: "sched-proposal" },
-  ]), { source: source([offer("early"), offer("late", { arrivalDate: "2026-12-08" }), offer("unpriced")]), now, iterations: 100 });
+  ]);
+  const entries = [offer("early"), offer("late", { arrivalDate: "2026-12-08" }), offer("unpriced")];
+  const result = await planRecovery(input, { source: source(entries, context, estimates), now, iterations: 100 });
   expect(result.result.options[0]).toMatchObject({ option_id: "split", usable_date_p50: "2026-12-10", p_on_time: 1 });
   expect(result.result.frontier.map((item) => item.option_id)).toEqual(["split"]);
   expect(result.result.options[2]).toMatchObject({ kind: "RESEQUENCE", required_approvals: ["PROJECT_MANAGER"], blockers: expect.arrayContaining([expect.stringContaining("approve")]) });
@@ -107,9 +138,10 @@ it("reports seeded probabilities, separates currencies, and falls back from an u
     { activityId: need, type: "TRIANGULAR", optimistic: 1, mostLikely: 2, pessimistic: 6 },
   ] } };
   const entries = [offer("one"), offer("two")];
-  const deps = { source: source(entries, state), now, iterations: 300 };
+  const { input: multiCurrency, estimates } = documented([substitute("one"), substitute("two", 100, "EUR")]);
+  const deps = { source: source(entries, state, estimates), now, iterations: 300 };
   const usage = { model: "sandbox-model", tokens_in: 100, tokens_out: 10, usd: 0.001, ms: 10 };
-  const input = request([substitute("one")]);
+  const input = request([multiCurrency.options_hint[0]!]);
   const result = await planRecovery(input, { ...deps, model: { invoke: async () => ({ output: { explanation: "The option costs USD 987654." }, usage }) } });
   const p = result.result.options[0]?.p_on_time ?? 0;
   expect(p).toBeGreaterThan(0);
@@ -117,7 +149,73 @@ it("reports seeded probabilities, separates currencies, and falls back from an u
   expect((await planRecovery(input, deps)).result.options[0]?.p_on_time).toBe(p);
   expect(result.result.explanation.provenance).toBe("template_fallback");
   expect(result.model_usage).toEqual([usage]);
-  const currencies = await planRecovery(request([substitute("one"), substitute("two", 100, "EUR")]), deps);
+  const currencies = await planRecovery(multiCurrency, deps);
   expect(currencies.result.frontier.map((point) => point.cost_delta.currency)).toEqual(["EUR", "USD"]);
   expect(currencies.result.recommended).toBeNull();
+});
+
+it("applies readiness to the delivery forecast without an original PO line", async () => {
+  const state = { ...context, original: null, readinessBufferDays: 5 };
+  const result = await planRecovery(request([]), { source: source([], state), now, iterations: 10 });
+  expect(result.result.baseline?.usable_date_p50).toBe("2026-12-16");
+});
+
+it.each([false, true])("keeps recorded finishes fixed with longer planned durations (legacy snapshot %s)", async (legacy) => {
+  const actual = { activityId: delivery, date: "2026-12-03" };
+  const state = { ...context, schedule: {
+    ...context.schedule, forecasts: legacy ? [actual] : [], actualFinishes: legacy ? undefined : [actual],
+    completedActivityIds: legacy ? [delivery] : undefined,
+    network: { ...context.schedule.network, activities: context.schedule.network.activities.map((activity) =>
+      activity.id === delivery ? { ...activity, durationWorkdays: 10 } : activity) },
+  } };
+  const result = await planRecovery(request([]), { source: source([], state), now, iterations: 10 });
+  expect(result.result.baseline).toEqual({ usable_date_p50: "2026-12-07", project_finish_p50: "2026-12-08", p_on_time: 1 });
+});
+
+it("bypasses the original fabrication and factory test only for a full replacement", async () => {
+  const design = asId<ActivityId>("act-design");
+  const fabrication = asId<ActivityId>("act-fabrication");
+  const factoryTest = asId<ActivityId>("act-factory-test");
+  const network = context.schedule.network;
+  const state: RecoveryContext = { ...context, schedule: { ...context.schedule, supplyActivityIds: [fabrication, factoryTest],
+    network: { ...network,
+      activities: [...network.activities, { id: design, durationWorkdays: 4 }, { id: fabrication, durationWorkdays: 20 },
+        { id: factoryTest, durationWorkdays: 2 }],
+      dependencies: [...network.dependencies, { predecessorId: design, successorId: fabrication },
+        { predecessorId: fabrication, successorId: factoryTest }, { predecessorId: factoryTest, successorId: delivery }],
+    },
+  } };
+  const { input, estimates } = documented([
+    substitute("stocked"),
+    { ...substitute("partial"), kind: "SPLIT", lots: [{ quantity: 1 }, { quantity: 1, offer_id: "partial" }] },
+  ]);
+  const result = await planRecovery(input, { source: source([offer("stocked"), offer("partial")], state, estimates), now, iterations: 10 });
+  expect(result.result.baseline?.p_on_time).toBe(0);
+  expect(result.result.options.map(({ p_on_time }) => p_on_time)).toEqual([1, 0]);
+  expect(result.result.recommended).toBe("opt-stocked");
+  expect(state.schedule.network.dependencies).toHaveLength(network.dependencies.length + 3);
+});
+
+it("excludes unresolved references and estimates whose recorded values differ", async () => {
+  const { input, estimates } = documented([
+    substitute("unknown-ref"), substitute("unverified-workdays"),
+    { ...substitute("changed-arrival"), lots: [{ quantity: 2, offer_id: "changed-arrival",
+      arrival_estimate: { date: "2026-12-06", source: evidence } }] },
+  ]);
+  const [cost, workdays, arrival] = input.options_hint;
+  const arrivalLot = arrival!.lots![0]!;
+  const options = [
+    { ...cost!, cost_delta: { ...cost!.cost_delta!, source: { ...evidence, ref_id: "not-recorded" } } },
+    { ...workdays!, timing: { ...workdays!.timing!, approval_workdays: 0 } },
+    { ...arrival!, lots: [{ ...arrivalLot, arrival_estimate: { ...arrivalLot.arrival_estimate!, date: "2026-12-02" } }] },
+  ];
+  const entries = [offer("unknown-ref"), offer("unverified-workdays"), offer("changed-arrival")];
+  const result = await planRecovery(request(options), { source: source(entries, context, estimates), now, iterations: 10 });
+  expect(result.result.options).toMatchObject([
+    { cost_delta: null, blockers: [expect.stringContaining("incremental cost")] },
+    { p_on_time: null, blockers: [expect.stringContaining("workday estimates")] },
+    { blockers: [expect.stringContaining("arrival estimates")] },
+  ]);
+  expect(result.result.frontier).toEqual([]);
+  expect(result.result.recommended).toBeNull();
 });

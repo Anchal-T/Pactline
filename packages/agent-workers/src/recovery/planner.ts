@@ -1,14 +1,14 @@
 import { performance } from "node:perf_hooks";
 import { canonicalJson, groundedOrTemplate, specialistResultSchema, type ActivityId, type ModelUsage, type SourceRef, type SpecialistResult } from "@pactline/domain";
 import { idempotencyKey, sha256Hex } from "@pactline/domain/server";
-import { runMonteCarloSimulation, ScheduleError, WorkCalendar } from "@pactline/schedule-engine";
+import { runMonteCarloSimulation, ScheduleError, WorkCalendar, type Dependency } from "@pactline/schedule-engine";
 import { z } from "zod";
 import { contentDigest } from "../framework/content-digest.js";
 import { createChatModel, loadModelConfig, quarantinePrompt } from "../framework/langchain-adapter.js";
 import { assertModelSchema, runExtractions, structuredExtractionModel, type ExtractionModel } from "../framework/k-run-extraction.js";
 import { unpricedModels } from "../framework/model-pricing.js";
 import { newRunId } from "../investigation/specialist.js";
-import { PlanRecoveryInputSchema, RecoveryPlanSchema, type PlanRecoveryInput, type RecoveryContext, type RecoveryOffer, type RecoveryOptionHint, type RecoveryPlan, type RecoverySchedule, type RecoverySource } from "./types.js";
+import { PlanRecoveryInputSchema, RecoveryPlanSchema, type PlanRecoveryInput, type RecordedRecoveryEstimate, type RecoveryContext, type RecoveryOffer, type RecoveryOptionHint, type RecoveryPlan, type RecoverySchedule, type RecoverySource } from "./types.js";
 
 type Option = RecoveryPlan["options"][number];
 type Projection = NonNullable<RecoveryPlan["baseline"]>;
@@ -43,6 +43,16 @@ const qty = (value: number) => Math.round(value * 1000);
 const currentSource = (source: SourceRef, now: Date) => Date.parse(source.retrieved_at) <= now.getTime()
   && (!source.expires_at || Date.parse(source.expires_at) > now.getTime());
 
+function documentedEstimate<T extends object>(
+  requested: (T & { source: SourceRef }) | undefined,
+  recorded: T | undefined,
+  source: SourceRef | undefined,
+) {
+  if (!requested || !recorded || !source) return null;
+  const { source: _supplied, ...value } = requested;
+  return canonicalJson(value) === canonicalJson(recorded) ? { ...recorded, source } : null;
+}
+
 export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPlannerDeps): Promise<SpecialistResult<RecoveryPlan>> {
   const started = performance.now();
   const input = PlanRecoveryInputSchema.parse(rawInput);
@@ -70,39 +80,62 @@ export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPl
     ? simulate(context, context.schedule, delivery, context.original?.forecastArrival, 0, seed, iterations)
     : null;
 
-  function disallowed(hint: RecoveryOptionHint): string[] {
-    const reasons = [];
-    const budget = input.constraints.budget_ceiling;
-    if (input.constraints.forbidden_actions.includes(hint.kind)) reasons.push("This recovery action is forbidden by the supplied constraints.");
-    if (budget && hint.cost_delta && currentSource(hint.cost_delta.source, now)
-      && budget.currency === hint.cost_delta.currency && hint.cost_delta.amount_minor > budget.amount_minor) {
-      reasons.push("The cited incremental cost exceeds the budget ceiling.");
-    }
-    return reasons;
+  const estimateRecords = new Map<string, Promise<RecordedRecoveryEstimate | null>>();
+  async function loadEstimate(hint: RecoveryOptionHint, reference?: SourceRef) {
+    if (!baseline || !reference || !currentSource(reference, now) || !deps.source.getEstimate) return null;
+    const pending = estimateRecords.get(reference.ref_id) ?? deps.source.getEstimate(reference.ref_id);
+    estimateRecords.set(reference.ref_id, pending);
+    const record = await pending;
+    if (!record || record.incident_id !== input.incident_id || record.option_id !== hint.option_id || record.kind !== hint.kind
+      || record.scenario_rev !== hint.scenario_rev || record.lots.length !== hint.lots.length
+      || !record.lots.every((lot, index) => lot.quantity === hint.lots[index]!.quantity && lot.offer_id === hint.lots[index]!.offer_id)
+      || record.source.ref_id !== reference.ref_id || record.source.kind !== reference.kind || record.source.uri !== reference.uri
+      || record.source.content_hash !== reference.content_hash || !currentSource(record.source, now)) return null;
+    return record;
   }
 
-  const offerIds = new Set(input.options_hint.filter((hint) => disallowed(hint).length === 0).flatMap((hint) =>
+  const candidates = await Promise.all(input.options_hint.map(async (hint) => {
+    const [costRecord, timingRecord, ...arrivalRecords] = await Promise.all([
+      loadEstimate(hint, hint.cost_delta?.source),
+      loadEstimate(hint, hint.timing?.source),
+      ...hint.lots.map((lot) => loadEstimate(hint, lot.arrival_estimate?.source)),
+    ]);
+    const cost = documentedEstimate(hint.cost_delta, costRecord?.cost_delta, costRecord?.source);
+    const timing = documentedEstimate(hint.timing, timingRecord?.timing, timingRecord?.source);
+    const lotArrivals = hint.lots.map((lot, index) => {
+      const record = arrivalRecords[index];
+      const date = record?.lots[index]?.arrival_date;
+      return record && date && date === lot.arrival_estimate?.date ? { date, source: record.source } : null;
+    });
+    const reasons: string[] = [];
+    const budget = input.constraints.budget_ceiling;
+    if (input.constraints.forbidden_actions.includes(hint.kind)) reasons.push("This recovery action is forbidden by the supplied constraints.");
+    if (budget && cost && budget.currency === cost.currency && cost.amount_minor > budget.amount_minor) {
+      reasons.push("The cited incremental cost exceeds the budget ceiling.");
+    }
+    return { hint, cost, timing, lotArrivals, reasons };
+  }));
+
+  const offerIds = new Set(candidates.filter(({ reasons }) => reasons.length === 0).flatMap(({ hint }) =>
     hint.lots.flatMap((lot) => lot.offer_id ? [lot.offer_id] : [])));
   const offers: LoadedOffers = context && baseline ? new Map(
     await Promise.all([...offerIds].map(async (id) => [id, await deps.source.getOffer(context, id)] as const)),
   ) : new Map();
-  for (const hint of input.options_hint) {
-    const cost = hint.cost_delta && currentSource(hint.cost_delta.source, now) ? hint.cost_delta : null;
-    const timing = hint.timing && currentSource(hint.timing.source, now) ? hint.timing : null;
+  for (const { hint, cost, timing, lotArrivals, reasons } of candidates) {
     const refs = new Set<string>(scheduleRef ? [scheduleRef] : []);
     if (cost) refs.add(cite(cost.source));
     if (timing) refs.add(cite(timing.source));
-    for (const lot of hint.lots) {
+    for (const [index, lot] of hint.lots.entries()) {
       const offer = lot.offer_id && offers.get(lot.offer_id);
       if (offer) {
         refs.add(cite(offer.source));
         offer.complianceSources.forEach((source) => refs.add(cite(source)));
       }
       if (!lot.offer_id && originalRef) refs.add(originalRef);
-      if (lot.arrival_estimate && currentSource(lot.arrival_estimate.source, now)) refs.add(cite(lot.arrival_estimate.source));
+      const arrival = lotArrivals[index];
+      if (arrival) refs.add(cite(arrival.source));
     }
 
-    const reasons = disallowed(hint);
     if (reasons.length === 0 && context && baseline) reasons.push(...hardConstraints(hint, offers, context, remaining, now));
     if (reasons.length) {
       eliminated.push({ option_id: hint.option_id, reasons, evidence: [...refs] });
@@ -131,16 +164,21 @@ export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPl
         blockers.push("The project manager must approve the schedule revision before this option can be recommended.");
       }
     } else {
-      const arrivals = hint.lots.map((lot) => lotArrival(lot, hint.kind, offers, context, now));
+      const arrivals = hint.lots.map((lot, index) => lotArrival(lot, hint.kind, offers, context, lotArrivals[index]?.date));
+      const completed = delivery && (context.schedule.completedActivityIds?.includes(delivery)
+        || recordedFinishes(context.schedule).some((row) => row.activityId === delivery));
       if (!delivery || (hint.delivery_activity_id && hint.delivery_activity_id !== delivery)) {
         blockers.push("Identify a single delivery activity that feeds this material need.");
-      } else if (context.schedule.completedActivityIds.includes(delivery)) {
+      } else if (completed) {
         blockers.push("The delivery activity already has a recorded actual finish.");
       }
       if (!timing) blockers.push("Provide cited workday estimates for approval, logistics and inspection.");
+      if (hint.lots.some((lot, index) => lot.arrival_estimate && !lotArrivals[index])) {
+        blockers.push("Verify the supplied site arrival estimates against recorded evidence.");
+      }
       if (arrivals.some((date) => !date || date < today)) blockers.push("Confirm a current site arrival estimate for every lot.");
 
-      if (delivery && timing && !context.schedule.completedActivityIds.includes(delivery)
+      if (delivery && timing && !completed
         && (!hint.delivery_activity_id || hint.delivery_activity_id === delivery)
         && arrivals.every((date) => date && date >= today)) {
         const calendar = new WorkCalendar(context.schedule.network.calendar, context.schedule.network.startDate);
@@ -155,8 +193,9 @@ export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPl
         }
         const lastArrival = arrivals.reduce<string>((last, date) => date && date > last ? date : last, today);
         const arrival = calendar.dateOf(calendar.indexOnOrAfter(lastArrival) + timing.approval_workdays + timing.logistics_workdays);
+        const optionSchedule = hint.lots.every((lot) => lot.offer_id) ? alternateSupply(context.schedule, delivery) : context.schedule;
         attemptedSimulation = true;
-        projection = simulate(context, context.schedule, delivery, arrival, timing.inspection_workdays, seed, iterations);
+        projection = simulate(context, optionSchedule, delivery, arrival, timing.inspection_workdays, seed, iterations);
       }
     }
     if (attemptedSimulation && !projection) {
@@ -283,29 +322,74 @@ function hardConstraints(hint: RecoveryOptionHint, offers: LoadedOffers, context
   return reasons;
 }
 
-function lotArrival(lot: Lot, kind: Option["kind"], offers: LoadedOffers, context: RecoveryContext, now: Date): string | null {
+function lotArrival(lot: Lot, kind: Option["kind"], offers: LoadedOffers, context: RecoveryContext, supplied?: string): string | null {
   const offer = lot.offer_id && offers.get(lot.offer_id);
-  const supplied = lot.arrival_estimate && currentSource(lot.arrival_estimate.source, now) ? lot.arrival_estimate.date : null;
   if (offer) return supplied && (!offer.arrivalDate || supplied > offer.arrivalDate) ? supplied : offer.arrivalDate;
   return supplied ?? (kind === "EXPEDITE_ORIGINAL" ? null : context.original?.forecastArrival ?? null);
 }
 
-function uniqueDelivery(schedule: RecoverySchedule, activityId: ActivityId): ActivityId | null {
+function predecessorIndex(dependencies: readonly Dependency[]) {
   const parents = new Map<ActivityId, ActivityId[]>();
-  for (const link of schedule.network.dependencies) {
+  for (const link of dependencies) {
     const linked = parents.get(link.successorId) ?? [];
     linked.push(link.predecessorId);
     parents.set(link.successorId, linked);
   }
+  return parents;
+}
+
+function upstreamActivities(roots: readonly ActivityId[], parents: ReadonlyMap<ActivityId, readonly ActivityId[]>, allowed?: ReadonlySet<ActivityId>) {
   const ancestors = new Set<ActivityId>();
-  const pending = [activityId];
+  const pending = [...roots];
   for (const id of pending) {
-    if (ancestors.has(id)) continue;
+    if (ancestors.has(id) || (allowed && !allowed.has(id))) continue;
     ancestors.add(id);
     pending.push(...(parents.get(id) ?? []));
   }
+  return ancestors;
+}
+
+function uniqueDelivery(schedule: RecoverySchedule, activityId: ActivityId): ActivityId | null {
+  const ancestors = upstreamActivities([activityId], predecessorIndex(schedule.network.dependencies));
   const delivery = schedule.deliveryActivityIds.filter((id) => ancestors.has(id));
   return delivery.length === 1 ? delivery[0] ?? null : null;
+}
+
+function recordedFinishes(schedule: RecoverySchedule) {
+  return schedule.actualFinishes ?? schedule.forecasts.filter(({ activityId }) => schedule.completedActivityIds?.includes(activityId));
+}
+
+function alternateSupply(schedule: RecoverySchedule, delivery: ActivityId): RecoverySchedule {
+  const { network } = schedule;
+  const parents = predecessorIndex(network.dependencies);
+  const supply = new Set(schedule.supplyActivityIds);
+  supply.delete(delivery);
+  for (const actual of recordedFinishes(schedule)) supply.delete(actual.activityId);
+  const bypassed = upstreamActivities(parents.get(delivery) ?? [], parents, supply);
+
+  // Keep supply work that still feeds another branch of the project.
+  const sharedRoots = network.dependencies.filter((link) => bypassed.has(link.predecessorId)
+    && !bypassed.has(link.successorId) && link.successorId !== delivery).map((link) => link.predecessorId);
+  const shared = upstreamActivities(sharedRoots, parents, bypassed);
+  const retain = (id: ActivityId) => !bypassed.has(id) || shared.has(id);
+
+  // General prerequisites such as design still gate the replacement delivery.
+  const prerequisites = network.dependencies.filter((link) => bypassed.has(link.successorId) && !bypassed.has(link.predecessorId))
+    .map((link) => ({ ...link, successorId: delivery }));
+  return {
+    ...schedule,
+    network: {
+      ...network,
+      activities: network.activities.filter(({ id }) => retain(id)).map((activity) => activity.id === delivery
+        ? { ...activity, durationWorkdays: Math.min(activity.durationWorkdays, 1) } : activity),
+      dependencies: [...network.dependencies.filter((link) => retain(link.predecessorId) && retain(link.successorId)
+        && !(link.successorId === delivery && bypassed.has(link.predecessorId))), ...prerequisites],
+      constraints: network.constraints?.filter(({ activityId }) => retain(activityId)),
+    },
+    forecasts: schedule.forecasts.filter(({ activityId }) => retain(activityId)),
+    distributions: schedule.distributions.filter(({ activityId }) => retain(activityId) && activityId !== delivery),
+    supplyActivityIds: schedule.supplyActivityIds?.filter(retain),
+  };
 }
 
 function simulate(context: RecoveryContext, schedule: RecoverySchedule, delivery: ActivityId | null,
@@ -313,10 +397,11 @@ function simulate(context: RecoveryContext, schedule: RecoverySchedule, delivery
   try {
     const { network, forecasts } = schedule;
     const calendar = new WorkCalendar(network.calendar, network.startDate);
-    const actual = delivery && schedule.completedActivityIds.includes(delivery)
-      ? forecasts.find((row) => row.activityId === delivery)?.date : undefined;
-    const canOverlay = delivery && arrival && !schedule.completedActivityIds.includes(delivery);
-    const arrivalBasis = actual ?? (canOverlay ? arrival : null);
+    const actualFinishes = recordedFinishes(schedule);
+    const actual = actualFinishes.find((row) => row.activityId === delivery)?.date;
+    const overlay = delivery && arrival && !actual && !schedule.completedActivityIds?.includes(delivery)
+      ? { activityId: delivery, date: arrival } : null;
+    const arrivalBasis = actual ?? overlay?.date ?? forecasts.find((row) => row.activityId === delivery)?.date;
     const arrivalDay = arrivalBasis ? calendar.indexOnOrAfter(arrivalBasis) : null;
     const readiness = arrivalBasis ? new Date(Date.parse(arrivalBasis) + context.readinessBufferDays * DAY).toISOString().slice(0, 10) : null;
     const usable = readiness && arrivalDay !== null
@@ -327,7 +412,10 @@ function simulate(context: RecoveryContext, schedule: RecoverySchedule, delivery
     const simulation = runMonteCarloSimulation(networkWithReadiness, {
       seed, iterations, targetDate: context.targetDate, trackActivityStart: context.needActivityId,
       activityDistributions: schedule.distributions,
-    }, { forecastFinishes: canOverlay ? [...forecasts.filter((row) => row.activityId !== delivery), { activityId: delivery, date: arrival }] : forecasts });
+    }, {
+      actualFinishes,
+      forecastFinishes: overlay ? [...forecasts.filter((row) => row.activityId !== delivery), overlay] : forecasts,
+    });
     return simulation.activityStartP50 ? { usable_date_p50: simulation.activityStartP50,
       project_finish_p50: simulation.projectFinishP50, p_on_time: simulation.pMeetTargetDate } : null;
   } catch (error) {

@@ -1,5 +1,5 @@
 import { SourceRefSchema, type ActivityId, type SourceRef } from "@pactline/domain";
-import type { ActivityDistribution, ForecastFinish, ScheduleNetwork } from "@pactline/schedule-engine";
+import type { ActualFinish, ActivityDistribution, ForecastFinish, ScheduleNetwork } from "@pactline/schedule-engine";
 import { z } from "zod";
 
 const id = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9:._~-]*$/);
@@ -10,28 +10,34 @@ const days = z.number().int().min(0).max(365);
 const quantity = z.number().finite().positive().max(999_999_999).refine((value) => Number(value.toFixed(3)) === value);
 const currency = z.string().regex(/^[A-Z]{3}$/);
 const cost = z.object({ amount_minor: z.number().int().safe(), currency }).strict();
+const timing = z.object({ approval_workdays: days, logistics_workdays: days, inspection_workdays: days }).strict();
+const lot = z.object({ quantity, offer_id: id.optional() }).strict();
 const refs = z.array(z.string());
 const probability = z.number().min(0).max(1);
 const OptionHintSchema = z.object({
   option_id: id,
   kind,
   // A lot without an offer is fulfilled from the incident's original PO line.
-  lots: z.array(z.object({
-    quantity,
-    offer_id: id.optional(),
+  lots: z.array(lot.extend({
     arrival_estimate: z.object({ date, source: SourceRefSchema }).strict().optional(),
-  }).strict()).max(8).default([]),
-  timing: z.object({
-    approval_workdays: days,
-    logistics_workdays: days,
-    inspection_workdays: days,
-    source: SourceRefSchema,
-  }).strict().optional(),
+  })).max(8).default([]),
+  timing: timing.extend({ source: SourceRefSchema }).optional(),
   delivery_activity_id: id.optional(),
   scenario_rev: id.optional(),
   cost_delta: cost.extend({ source: SourceRefSchema }).optional(),
 }).strict();
 export type RecoveryOptionHint = z.output<typeof OptionHintSchema>;
+
+export const RecordedRecoveryEstimateSchema = z.object({
+  incident_id: id,
+  option_id: id,
+  kind,
+  lots: z.array(lot.extend({ arrival_date: date.optional() })).max(8),
+  scenario_rev: id.optional(),
+  cost_delta: cost.optional(),
+  timing: timing.optional(),
+}).strict();
+export type RecordedRecoveryEstimate = z.output<typeof RecordedRecoveryEstimateSchema> & { source: SourceRef };
 
 export const PlanRecoveryInputSchema = z.object({
   incident_id: id,
@@ -89,9 +95,12 @@ export interface RecoverySchedule {
   revision: string;
   network: ScheduleNetwork;
   forecasts: readonly ForecastFinish[];
+  actualFinishes?: readonly ActualFinish[];
+  /** Older readers put these activities' actual dates in `forecasts`. */
+  completedActivityIds?: readonly ActivityId[];
   distributions: readonly ActivityDistribution[];
   deliveryActivityIds: readonly ActivityId[];
-  completedActivityIds: readonly ActivityId[];
+  supplyActivityIds?: readonly ActivityId[];
 }
 
 export interface RecoveryContext {
@@ -129,4 +138,5 @@ export interface RecoverySource {
   getContext(incidentId: string): Promise<RecoveryContext | null>;
   getOffer(context: RecoveryContext, offerId: string): Promise<RecoveryOffer | null>;
   getScenario(context: RecoveryContext, revision: string): Promise<RecoverySchedule | null>;
+  getEstimate?(referenceId: string): Promise<RecordedRecoveryEstimate | null>;
 }
