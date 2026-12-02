@@ -198,12 +198,12 @@ Format for each: Purpose · Input · Output `result` · Algorithm (D = determini
 ### S4 — Product Discovery / Equivalents (`pactline_find_equivalents`)
 
 - **Purpose:** find real alternatives and explain why each matches or falls short.
-- **Input:** `{ basis_of_design: product_config_id | submittal_ref, duty, constraints: { flange, max_kw, voltage, footprint_mm?, materials }, acceptable_manufacturers?, need_by, quantity }`
-- **Output:** `{ candidates: [{ product_config_id, manufacturer, model, impeller_mm, rpm, head_at_duty, eff_at_duty, npshr, max_power_kw, fit_score, deltas[], compliance_preview: SpecialistResult<S3>, availability: offer_ref | UNKNOWN }], rejected: [{ config, reason_code }] }`
-- **Algorithm:** D — candidate generation **only** from the curated catalog store (`product_configurations` table seeded from public manufacturer datasheets, each with `SourceRef`). Affinity-law trim to hit duty, reject outside operating region or motor overload, rank by efficiency at duty, NPSH margin, flange/footprint drop-in score. Every survivor is piped through S3 — equivalence is *proved*, not asserted. Entity resolution canonicalises model strings.
+- **Algorithm:** D — candidate generation **only** from the curated catalog store (`product_configurations` table seeded from public manufacturer datasheets, each with `SourceRef`). Run S3 on each exact configuration to check the approved requirements, including sourced operating-region and motor overload limits. Rank by percentage of applicable checks passed, then by documented duty-point efficiency and NPSHr.
 - **Confidence:** evidence coverage (curve primary vs digitized) + digitization error.
 - **Handoff:** never says "approved equal"; always "equivalent on supplied evidence, pending Engineer of Record".
-- **Depth proof:** demo shows A passes, B fails head at duty, C UNKNOWN (no motor data) — from real datasheets.
+- Pass `project_id`, the active approved `requirement_set_id`, `quantity`, and `need_by`. An optional `basis_of_design` excludes a recorded configuration ID or a submittal pinned to that revision. Use `duty` and `constraints` for additional checks, `acceptable_manufacturers` for catalog scope, and `supplier_ids` or `location` for quote scope.
+- The tool returns exact revisions, the S3 `compliance_preview`, cited failures under `rejected`, fit counts, and recorded quotes with expiry and arrival dates. A separate `affinity_estimate` evaluates ratios within ±10% of recorded speed or impeller diameter, within the measured flow range. The result includes elapsed milliseconds and zero model cost.
+- To query the seeded catalog, use `project_id: "proj-hvac-demo-001"`, `requirement_set_id: "req-pump-chw-001"`, `quantity: 2`, and `need_by: "2026-12-30"`. With structured page citations, S3 can verify the Bell & Gossett head reading and reject the Taco configuration on head. S3 reports `UNKNOWN` for missing motor evidence and readings whose sources lack the required locators.
 
 ### S5 — Lead-Time Forecast (`pactline_forecast_lead_time`)
 
