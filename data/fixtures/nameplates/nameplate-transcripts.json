@@ -1,0 +1,16 @@
+{
+  "_note": "SYNTHETIC SANDBOX FIXTURE - hand transcriptions of the two simulator-only nameplate PNGs in this folder, for S9 receiving-verification tests. Text is copied as printed, including the configuration reference that the image crops at its right edge. Not real equipment evidence.",
+  "taint": "SYNTHETIC_SANDBOX_IMAGE",
+  "plates": [
+    {
+      "file": "nameplate-cfg-bg-e1510-125bc-950-1750-match.png",
+      "content_hash": "sha256:cb304a34085deee0b237e91d39e792b2e53aa38a42d9b98e90afacce51540419",
+      "transcript": "SANDBOX • SYNTHETIC TEST PLATE\nCONFIGURATION REFERENCE: cfg-bg-e1510-125bc-95\nMotor: 5 hp Voltage: 208 V\nSupply: 3 phase Frequency: 60 Hz\nNo efficiency class claim; project check uses voltage / phase / f\nTest serial: SBX-SIM-PLATE-A-01\nSIMULATOR-ONLY REFERENCE; does not verify Candidate A or real equipment.\nSANDBOX — DO NOT USE FOR PROCUREMENT"
+    },
+    {
+      "file": "nameplate-cfg-bg-e1510-125bc-950-1750-460v-mismatch.png",
+      "content_hash": "sha256:8a5db26253de0fd022751f50d40a5ecee07e94e4ea4cf9d20a93207754ddc665",
+      "transcript": "SANDBOX • SYNTHETIC TEST PLATE\nCONFIGURATION REFERENCE: cfg-bg-e1510-125bc-95\nMotor: 5 hp Voltage: 460 V ONLY\nSupply: 3 phase Frequency: 60 Hz\nNo efficiency class claim; project check uses voltage / phase / f\nTest serial: SBX-SIM-PLATE-A-02\nSIMULATOR-ONLY REFERENCE; does not verify Candidate A or real equipment.\nSANDBOX — DO NOT USE FOR PROCUREMENT"
+    }
+  ]
+}

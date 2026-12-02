@@ -18,6 +18,8 @@ import {
 } from "./tools/index.js";
 import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
+import { createWorldStoreReceivingLoader } from "@pactline/agent-workers";
+import { optionalNameplateReader, registerVerifyReceiptTool } from "./tools/verify-receipt.js";
 
 const server = new McpServer({
   name: "pactline",
@@ -48,6 +50,10 @@ registerPrequalifyVendorTool(server, vendorPrequalificationDeps(process.env.PACT
 // server.tool("submit_approval",           ...)
 
 registerPlanRecoveryTool(server);
+registerVerifyReceiptTool(server, () => ({
+  load: createWorldStoreReceivingLoader(() => new ProcurementRepo(getDb()), () => new EngineeringRepo(getDb())),
+  reader: optionalNameplateReader(),
+}));
 const transport = new StdioServerTransport();
 await server.connect(transport);
 console.error("Pactline MCP server running on stdio");

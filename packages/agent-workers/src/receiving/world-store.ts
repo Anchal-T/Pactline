@@ -1,0 +1,88 @@
+import type { EngineeringRepo, ProcurementRepo } from "@pactline/db";
+import { asId, canonicalJson, EXCERPT_MAX, type POLineId, type ProductConfigId, type SourceRef } from "@pactline/domain";
+import { sha256Hex } from "@pactline/domain/server";
+import { convert, EFFICIENCY_CLASSES } from "@pactline/equipment-module";
+import { z } from "zod";
+import type { ComparedField, ExpectedValue, ReceivingSnapshot } from "./types.js";
+
+type PoReader = Pick<ProcurementRepo, "getPoLine">;
+type ConfigReader = Pick<EngineeringRepo, "getProductConfiguration">;
+
+const positive = z.number().finite().positive();
+/** Either the stored (SI) or the fixture (US-unit) configuration shape; motor data is optional in both. */
+const specsSchema = z.object({
+  impellerDiameterMm: positive.optional(),
+  impeller_diameter_in: positive.optional(),
+  speedRpm: positive.optional(),
+  curve_speed_rpm: positive.optional(),
+  market_frequency_hz: positive.optional(),
+  motor: z.object({
+    phases: positive.optional(),
+    voltageV: positive.optional(),
+    frequencyHz: positive.optional(),
+    efficiencyClass: z.enum(EFFICIENCY_CLASSES).optional(),
+    ratedPowerKw: positive.optional(),
+  }).nullish(),
+}).passthrough();
+
+/**
+ * Expected nameplate values from the PO line and the product configuration it orders, which is the approved
+ * submittal configuration. Supply values the record omits stay missing, so the specialist reports them UNKNOWN.
+ */
+export function createWorldStoreReceivingLoader(procurement: () => PoReader, engineering: () => ConfigReader) {
+  return async (poLineId: string): Promise<ReceivingSnapshot | null> => {
+    const line = await procurement().getPoLine(asId<POLineId>(poLineId));
+    if (!line?.productConfigId) return null;
+    const config = await engineering().getProductConfiguration(asId<ProductConfigId>(line.productConfigId));
+    if (!config) return null;
+    const specs = specsSchema.safeParse(config.specs);
+    const data = specs.success ? specs.data : {};
+    const motor = data.motor ?? undefined;
+
+    const poRecord = { id: line.id, product_config_id: line.productConfigId, quantity: Number(line.quantity), version: line.version };
+    const values: Partial<Record<ComparedField, string | number>> = {
+      manufacturer: config.manufacturer,
+      model: config.model,
+      config_reference: config.id,
+      impeller_diameter: data.impellerDiameterMm ?? (data.impeller_diameter_in ? convert(data.impeller_diameter_in, "in", "mm") : undefined),
+      speed: data.speedRpm ?? data.curve_speed_rpm,
+      motor_power: motor?.ratedPowerKw,
+      voltage: motor?.voltageV,
+      phases: motor?.phases,
+      frequency: motor?.frequencyHz ?? data.market_frequency_hz,
+      efficiency_class: motor?.efficiencyClass,
+    };
+    const configRecord = { id: config.id, revision: config.revision, ...values };
+    const po = recordSource("po", `pactline://po_lines/${line.id}`, `PO line ${line.id}`, poRecord, line.updatedAt);
+    const submittal = recordSource("submittal", `pactline://product_configurations/${config.id}@${config.revision}`,
+      `Approved configuration ${config.id} revision ${config.revision}`, configRecord, config.createdAt);
+    const required = new Set<ComparedField>(["voltage", "phases", "frequency", "motor_power", "efficiency_class"]);
+    const expected: Partial<Record<ComparedField, ExpectedValue>> = {};
+    for (const [field, value] of Object.entries(values) as [ComparedField, string | number | undefined][]) {
+      if (value === undefined) continue;
+      expected[field] = { value, source_ref: field === "config_reference" ? po.ref_id : submittal.ref_id, required: required.has(field) };
+    }
+    return {
+      po_line: { id: line.id, quantity: poRecord.quantity, revision: line.version },
+      approved_config: { id: config.id, revision: config.revision },
+      expected,
+      sources: [po, submittal],
+    };
+  };
+}
+
+function recordSource(kind: "po" | "submittal", uri: string, title: string, record: object, at: Date): SourceRef {
+  const text = canonicalJson(record);
+  return {
+    ref_id: `${kind}:${sha256Hex(uri).slice(0, 12)}`,
+    kind,
+    uri,
+    title,
+    publisher: "Pactline world store",
+    retrieved_at: at.toISOString(),
+    content_hash: `sha256:${sha256Hex(text)}`,
+    locator: { json_path: "$" },
+    excerpt: text.slice(0, EXCERPT_MAX),
+    trust_tier: "primary",
+  };
+}

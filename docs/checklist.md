@@ -197,7 +197,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ 👤 ___________ **[M] S5 Lead-Time Forecast** — mixture prior from dated market reports, vendor slip adjustment, split-conformal intervals, STOCKED vs ETO regimes
 - ⬜ 👤 ___________ **[M] S6 Recovery Planner** — hard constraints → counterfactual ΔP(on-time) → cost frontier; grounded drafts
 - ⬜ 👤 ___________ **[S] S7 Vendor Pre-Qualification** — rule scorecard PASS/FLAG/FAIL/UNKNOWN; cached public-registry snapshots; entity-match gate
-- ⬜ 👤 ___________ **[S] S9 Receiving Verification** — nameplate photo ×3 agreement vs PO + approved submittal → ACCEPT/HOLD/REJECT
+- 🟡 👤 ___Jayanth________ **[S] S9 Receiving Verification** — nameplate photo ×3 agreement vs PO + approved submittal → ACCEPT/HOLD/REJECT *(ANC-73: `pactline_verify_receipt` returns field-level MATCH / MISMATCH / UNKNOWN with photo citations, a disposition per unit, and an accepted quantity that counts only verified units. Deterministic tests cover a full match, 50 Hz / IE2 / wrong-model mismatches, unreadable photos, a partial receipt that keeps closure blocked (scenario 9), and nameplate prompt injection. Live vision-model cost and latency are not yet measured.)*
 - ⬜ 👤 ___________ **[S] S8 Quote Leveling** — pump-package exclusion taxonomy, plug values with basis, RFI drafts
 - ⬜ **[X]** Vendor discovery (rep locators / directories, source-required)
 
