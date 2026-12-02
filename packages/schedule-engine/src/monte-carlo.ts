@@ -28,6 +28,8 @@ export interface MonteCarloOptions {
   readonly procurementDistributions?: readonly ActivityDistribution[];
   /** Target date for P(meet date) calculation. If omitted, uses computed early finish. */
   readonly targetDate?: string;
+  /** Also track the date this activity can start, including all predecessor and forecast constraints. */
+  readonly trackActivityStart?: ActivityId;
 }
 
 export interface MonteCarloResult {
@@ -37,6 +39,7 @@ export interface MonteCarloResult {
   readonly projectFinishP80: string;
   /** 95th percentile project finish date */
   readonly projectFinishP95: string;
+  readonly activityStartP50?: string;
   /** Probability of meeting the target date (0.0 to 1.0) */
   readonly pMeetTargetDate: number;
   /** Criticality index per activity: fraction of runs where activity was critical (0.0 to 1.0) */
@@ -186,6 +189,7 @@ export function runMonteCarloSimulation(
 
   const rng = new SeededRNG(options.seed);
   const calendar = new WorkCalendar(network.calendar, network.startDate);
+  const completed = new Set(scheduleOptions.actualFinishes?.map((actual) => actual.activityId));
 
   // Build distribution map
   const distributions = new Map<ActivityId, ActivityDistribution>();
@@ -220,12 +224,16 @@ export function runMonteCarloSimulation(
   }
 
   // Determine target date (last working day on or before targetDateStr)
-  const baselineSolved = solve(network, scheduleOptions);
+  const baselineSolved = solve(network, scheduleOptions, calendar);
+  if (options.trackActivityStart && !baselineSolved.timings.has(options.trackActivityStart)) {
+    throw new ScheduleError("Cannot track the start of an unknown activity");
+  }
   const targetDateStr = options.targetDate ?? baselineSolved.result.projectFinish;
   const targetDay = calendar.endIndexThrough(targetDateStr) - 1;
 
   // Run simulations
   const finishDays: number[] = [];
+  const activityStarts: number[] = [];
   const criticalityCounts = new Map<ActivityId, number>();
 
   for (const activity of network.activities) {
@@ -235,6 +243,7 @@ export function runMonteCarloSimulation(
   for (let i = 0; i < iterations; i++) {
     // Sample durations for this iteration
     const sampledActivities = network.activities.map((activity) => {
+      if (completed.has(activity.id)) return activity;
       const dist = distributions.get(activity.id)!;
       let sampledDuration: number;
 
@@ -266,8 +275,9 @@ export function runMonteCarloSimulation(
     };
 
     try {
-      const solved = solve(sampledNetwork, scheduleOptions);
+      const solved = solve(sampledNetwork, scheduleOptions, calendar);
       finishDays.push(solved.projectFinishDay);
+      if (options.trackActivityStart) activityStarts.push(solved.timings.get(options.trackActivityStart)!.es);
 
       // Track critical activities
       for (const activityId of solved.result.criticalPath) {
@@ -308,6 +318,7 @@ export function runMonteCarloSimulation(
     projectFinishP50: calendar.dateOf(p50Day),
     projectFinishP80: calendar.dateOf(p80Day),
     projectFinishP95: calendar.dateOf(p95Day),
+    ...(activityStarts.length ? { activityStartP50: calendar.dateOf(activityStarts.sort((a, b) => a - b)[p50Index]!) } : {}),
     pMeetTargetDate,
     criticalityIndex,
     finishDistribution: finishDays,
