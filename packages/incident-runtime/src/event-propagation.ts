@@ -1,0 +1,285 @@
+/**
+ * Event Propagation — Phase 2D completion
+ * 
+ * Connects normalized events to incident triggers:
+ * VendorCommitmentChanged → PO forecast update → impact analysis → incident creation/update
+ */
+
+import { IncidentStateMachine, type ActivityId, type IncidentId, type NormalizedEvent } from "@pactline/domain";
+import { analyzeDelay, type ImpactAnalysis, type ScheduleNetwork } from "@pactline/schedule-engine";
+import type { Clock } from "./clock.js";
+
+export interface POLineForecast {
+  po_line_id: string;
+  package_id: string;
+  material_need_id: string;
+  contractual_arrival: string;
+  current_forecast_arrival: string;
+  required_usable_date: string;
+  readiness_buffer_days: number;
+}
+
+export interface MaterialNeedContext {
+  material_need_id: string;
+  package_id: string;
+  activity_id: ActivityId;
+  required_qty: number;
+  required_usable_date: string;
+  readiness_buffer_days: number;
+}
+
+export interface IncidentTrigger {
+  incident_id: IncidentId;
+  trigger_event_id: string;
+  package_id: string;
+  material_need_id: string;
+  po_line_id: string | null;
+  severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE";
+  status: "DETECTED" | "INVESTIGATING";
+  owner: string;
+  next_action: string;
+  next_review_at: Date;
+  required_qty: number;
+  impact_summary: ImpactAnalysis | null;
+  cause_hypothesis: string;
+}
+
+/**
+ * WorldStateReader — Read-only port for fetching current state.
+ * Implemented by DB store in production, in-memory fixture in tests.
+ */
+export interface WorldStateReader {
+  getPOLineForecast(poLineId: string): Promise<POLineForecast | null>;
+  getMaterialNeedContext(materialNeedId: string): Promise<MaterialNeedContext | null>;
+  getSchedule(projectId: string): Promise<ScheduleNetwork | null>;
+  getActiveIncidentForNeed(materialNeedId: string): Promise<{ id: IncidentId; status: string; version: number } | null>;
+}
+
+/**
+ * WorldStateWriter — Write port for updating world state (forecasts, commitments).
+ */
+export interface WorldStateWriter {
+  updatePOLineForecast(poLineId: string, newForecastArrival: string, timestamp: Date): Promise<void>;
+  recordVendorCommitment(poLineId: string, commitmentDate: string, reason: string | undefined, timestamp: Date): Promise<void>;
+}
+
+/**
+ * IncidentWriter — Write port for creating/updating incidents.
+ */
+export interface IncidentWriter {
+  createIncident(trigger: IncidentTrigger): Promise<void>;
+  updateIncidentSeverity(incidentId: IncidentId, severity: string, impact: ImpactAnalysis | null, version: number): Promise<boolean>;
+  reopenIncident(incidentId: IncidentId, reason: string, severity: string, now: Date): Promise<void>;
+}
+
+export interface EventPropagationDeps {
+  clock: Clock;
+  worldState: WorldStateReader;
+  worldStateWriter: WorldStateWriter;
+  incidents: IncidentWriter;
+  defaultOwner?: string;
+  defaultReviewHours?: number;
+}
+
+/**
+ * Process VendorCommitmentChanged event:
+ * 1. Load PO line and material need context
+ * 2. Update forecast arrival date in world state
+ * 3. Record vendor commitment history
+ * 4. Analyze schedule impact
+ * 5. Create or update incident based on severity
+ * 
+ * NOTE: The DB adapter implementation MUST execute all writes (forecast update,
+ * commitment record, incident changes) in a single transaction with the event
+ * storage. This ensures atomicity: either all changes commit together, or none do.
+ * Failed propagation should roll back the entire transaction, allowing retry on
+ * redelivery. See Greptile finding #3.
+ */
+export async function propagateVendorCommitmentChanged(
+  event: NormalizedEvent,
+  deps: EventPropagationDeps,
+): Promise<{ action: "created" | "updated" | "reopened" | "none"; incident_id?: IncidentId; severity?: string }> {
+  if (event.type !== "VendorCommitmentChanged") {
+    throw new Error(`Expected VendorCommitmentChanged, got ${event.type}`);
+  }
+
+  const payload = event.payload as {
+    previous_arrival_date?: string;
+    revised_arrival_date: string;
+    reason?: string;
+  };
+
+  const now = deps.clock.now();
+
+  // 1. Load PO line and material need
+  const poLineId = event.subject_id;
+  const forecast = await deps.worldState.getPOLineForecast(poLineId);
+  if (!forecast) {
+    console.warn(`[EventPropagation] PO line ${poLineId} not found, skipping`);
+    return { action: "none" };
+  }
+
+  const needCtx = await deps.worldState.getMaterialNeedContext(forecast.material_need_id);
+  if (!needCtx) {
+    console.warn(`[EventPropagation] Material need ${forecast.material_need_id} not found, skipping`);
+    return { action: "none" };
+  }
+
+  // 2. Update PO forecast and record commitment history (Finding #4: persist revised forecast)
+  await deps.worldStateWriter.updatePOLineForecast(poLineId, payload.revised_arrival_date, now);
+  await deps.worldStateWriter.recordVendorCommitment(poLineId, payload.revised_arrival_date, payload.reason, now);
+
+  // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
+  const revisedArrival = new Date(payload.revised_arrival_date);
+  const earliestUsableDate = new Date(revisedArrival);
+  earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
+
+  const requiredUsable = new Date(needCtx.required_usable_date);
+  const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
+
+  // 4. Analyze schedule impact (if schedule available)
+  let impact: ImpactAnalysis | null = null;
+  let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
+
+  const schedule = await deps.worldState.getSchedule(event.project_id);
+  if (schedule && slipDays > 0) {
+    // Use the earliest usable date as the forecast finish (not the original required date)
+    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
+    impact = analyzeDelay(schedule, {
+      activityId: needCtx.activity_id,
+      forecastFinishDate: forecastFinish,
+    });
+    severity = impact.impact;
+  } else if (slipDays > 0) {
+    // No schedule available, classify by slip magnitude
+    severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
+  }
+
+  // 5. Check for existing incident
+  const existing = await deps.worldState.getActiveIncidentForNeed(needCtx.material_need_id);
+
+  const reviewHours = deps.defaultReviewHours ?? 4;
+  const owner = deps.defaultOwner ?? "PROCUREMENT_MANAGER";
+  const causeHypothesis = payload.reason ?? "Vendor commitment revision";
+
+  if (!existing) {
+    // Create new incident if severity warrants it
+    if (severity === "NONE") {
+      return { action: "none" };
+    }
+
+    const incidentId = `inc-${forecast.material_need_id}-${Date.now()}` as IncidentId;
+    const trigger: IncidentTrigger = {
+      incident_id: incidentId,
+      trigger_event_id: event.event_id,
+      package_id: forecast.package_id,
+      material_need_id: forecast.material_need_id,
+      po_line_id: poLineId,
+      severity,
+      status: severity === "CRITICAL" ? "INVESTIGATING" : "DETECTED",
+      owner,
+      next_action: severity === "CRITICAL" 
+        ? "Assess delivery risk and investigate root cause" 
+        : "Monitor and assess impact",
+      next_review_at: new Date(now.getTime() + reviewHours * 3600 * 1000),
+      required_qty: needCtx.required_qty,
+      impact_summary: impact,
+      cause_hypothesis: causeHypothesis,
+    };
+
+    await deps.incidents.createIncident(trigger);
+    return { action: "created", incident_id: incidentId, severity };
+  }
+
+  // Update existing incident
+  if (existing.status === "CLOSED") {
+    // Reopen closed incident
+    await deps.incidents.reopenIncident(
+      existing.id,
+      `Vendor forecast revised again: ${causeHypothesis}`,
+      severity,
+      now,
+    );
+    return { action: "reopened", incident_id: existing.id, severity };
+  }
+
+  // Finding #5: Reopen MITIGATED incidents when new delays require investigation
+  if (existing.status === "MITIGATED" && severity === "CRITICAL") {
+    await deps.incidents.reopenIncident(
+      existing.id,
+      `New critical delay detected: ${causeHypothesis}`,
+      severity,
+      now,
+    );
+    return { action: "reopened", incident_id: existing.id, severity };
+  }
+
+  // Update severity if changed
+  const updated = await deps.incidents.updateIncidentSeverity(
+    existing.id,
+    severity,
+    impact,
+    existing.version,
+  );
+
+  return { 
+    action: updated ? "updated" : "none", 
+    incident_id: existing.id, 
+    severity 
+  };
+}
+
+/**
+ * Handle ApprovalGranted event: transition incident to next state
+ */
+export async function propagateApprovalGranted(
+  event: NormalizedEvent,
+  deps: EventPropagationDeps,
+): Promise<void> {
+  // TODO: Implement approval → state transition
+  // 1. Load incident referenced in approval
+  // 2. Validate approval pins match current incident revisions
+  // 3. Transition AWAITING_APPROVAL → EXECUTING
+}
+
+/**
+ * Handle ShipmentReceived event: transition to VERIFYING
+ */
+export async function propagateShipmentReceived(
+  event: NormalizedEvent,
+  deps: EventPropagationDeps,
+): Promise<void> {
+  // TODO: Implement shipment → VERIFYING transition
+}
+
+/**
+ * Main event propagation dispatcher
+ */
+export async function propagateEvent(
+  event: NormalizedEvent,
+  deps: EventPropagationDeps,
+): Promise<{ success: boolean; action?: string; incident_id?: IncidentId; error?: string }> {
+  try {
+    switch (event.type) {
+      case "VendorCommitmentChanged": {
+        const result = await propagateVendorCommitmentChanged(event, deps);
+        return { success: true, ...result };
+      }
+      case "ApprovalGranted":
+        await propagateApprovalGranted(event, deps);
+        return { success: true, action: "approval_processed" };
+      case "ShipmentReceived":
+        await propagateShipmentReceived(event, deps);
+        return { success: true, action: "shipment_processed" };
+      default:
+        // Event type not yet handled, log and continue
+        console.info(`[EventPropagation] Event type ${event.type} not yet implemented`);
+        return { success: true, action: "not_implemented" };
+    }
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

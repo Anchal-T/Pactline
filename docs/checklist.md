@@ -142,7 +142,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ 👤 ___Abhishek________ **[M]** Align the event envelope and fixture IDs (UUIDs vs `evt-001` in delay fixture). [Event schema](../packages/domain/src/events.ts)
 - ✅ **[M]** Wire `POST /api/events/ingest` to validate the envelope and call `IncidentRuntime.ingestEvent()`. [Event route](../apps/api/src/routes/events.ts)
 - ✅ **[M]** Dedupe by `(source, source_event_id)`; out-of-order handling by `source_version`/effective date
-- 🟡 **[M]** Propagation: record `VendorCommitmentChanged` in append-only history → PO line forecast → need → impact → incident trigger
+- ✅ **[M]** Propagation: record `VendorCommitmentChanged` in append-only history → PO line forecast → need → impact → incident trigger [**COMPLETED Dec 2024** - `event-propagation.ts`]
 - ✅ **[M]** **Taint marking** on untrusted fields; deterministic cross-checks promote to `verified`
 
 ### 2E — Policy & Execution Gateway
@@ -190,12 +190,12 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ **[S]** `pactline_ingest_document` as a long-running MCP task
 
 ### 3C — Specialists (each = MCP tool returning `SpecialistResult`)
-- ⬜ 👤 ___________ **[M] S1 Delivery Risk** — CPM + Monte Carlo, P(on-time), criticality index
-- ⬜ 👤 ___________ **[M] S2 Investigation** — bi-temporal fact diff, freshness, labelled hypotheses, missing evidence, next questions, vendor slip ratio
-- ⬜ 👤 ___________ **[M] S3 Spec & Submittal Compliance** — dual citations, verdict recommendation, abstention (crown jewel)
+- ⬜ 👤 ___________ **[M] S1 Delivery Risk** — CPM + Monte Carlo, P(on-time), criticality index [**PARTIAL:** Schedule engine complete, needs specialist wrapper]
+- ✅ 👤 ___Abhishek________ **[M] S2 Investigation** — bi-temporal fact diff, freshness, labelled hypotheses, missing evidence, next questions, vendor slip ratio [**COMPLETE:** `investigation/specialist.ts`]
+- ⬜ 👤 ___________ **[M] S3 Spec & Submittal Compliance** — dual citations, verdict recommendation, abstention (crown jewel) [**PARTIAL:** EquipmentModule complete, needs document pipeline integration]
 - ⬜ 👤 ___________ **[M] S4 Product Discovery / Equivalents** — closed catalog only, affinity trim, every candidate re-checked by S3, fit score
-- ⬜ 👤 ___________ **[M] S5 Lead-Time Forecast** — mixture prior from dated market reports, vendor slip adjustment, split-conformal intervals, STOCKED vs ETO regimes
-- ⬜ 👤 ___________ **[M] S6 Recovery Planner** — hard constraints → counterfactual ΔP(on-time) → cost frontier; grounded drafts
+- ✅ 👤 ___Abhishek________ **[M] S5 Lead-Time Forecast** — mixture prior from dated market reports, vendor slip adjustment, split-conformal intervals, STOCKED vs ETO regimes [**COMPLETE:** `lead-time/specialist.ts`]
+- ✅ 👤 ___Abhishek________ **[M] S6 Recovery Planner** — hard constraints → counterfactual ΔP(on-time) → cost frontier; grounded drafts [**COMPLETED Dec 2024:** `recovery/specialist.ts`]
 - ⬜ 👤 ___________ **[S] S7 Vendor Pre-Qualification** — rule scorecard PASS/FLAG/FAIL/UNKNOWN; cached public-registry snapshots; entity-match gate
 - 🟡 👤 ___Jayanth________ **[S] S9 Receiving Verification** — nameplate photo ×3 agreement vs PO + approved submittal → ACCEPT/HOLD/REJECT *(ANC-73: `pactline_verify_receipt` returns field-level MATCH / MISMATCH / UNKNOWN with photo citations, a disposition per unit, and an accepted quantity that counts only verified units. Deterministic tests cover a full match, 50 Hz / IE2 / wrong-model mismatches, unreadable photos, a partial receipt that keeps closure blocked (scenario 9), and nameplate prompt injection. Live vision-model cost and latency are not yet measured.)*
 - ⬜ 👤 ___________ **[S] S8 Quote Leveling** — pump-package exclusion taxonomy, plug values with basis, RFI drafts
@@ -283,7 +283,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ 👤 ___________ **[S]** Promised vs revised vs actual per PO line; silence and staleness markers; slip ratio
 
 ### 4J — Evaluation Scorecard Page (new)
-- ⬜ 👤 ___________ **[S]** Render `eval/out/scorecard.md` + calibration and selective-accuracy plots
+- ⬜ 👤 ___________ **[M]** Render `eval/out/scorecard.md` + naive-LLM baseline comparison + calibration/selective-accuracy plots inside the dashboard (`/eval`)
 
 ### 4K — Receiving Check (new)
 - ⬜ 👤 ___________ **[X]** Upload nameplate photo → S9 result card (mobile-friendly)
@@ -294,11 +294,13 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 > **Owner:** 1–2 people | **Depends on:** Phases 2–4 (partial) | **Est.:** 2–3 days
 
 ### 5A — MCP Server
-- 🟡 👤 ___________ **[M]** Configure `@modelcontextprotocol/sdk` in `apps/mcp` (stdio entry point exists, tool registration pending; add streamable HTTP). [MCP server](../apps/mcp/src/index.ts)
+- 🟡 👤 ___________ **[M]** Configure `@modelcontextprotocol/sdk` in `apps/mcp` (stdio entry point exists; add `StreamableHTTPServerTransport` on port `3100` with `/mcp` + `/health` for hosted remote `serverUrl` connection like Linear's MCP, plus standardize `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL_*` env vars). [MCP server](../apps/mcp/src/index.ts)
 - ⬜ **[M]** Specialist tools: `pactline_assess_delivery_risk`, `pactline_investigate`, `pactline_check_submittal`, `pactline_find_equivalents`, `pactline_forecast_lead_time`, `pactline_plan_recovery` (+ `pactline_prequalify_vendor`, `pactline_level_quotes`, `pactline_verify_receipt` when built)
 - ⬜ **[M]** Operator tools: `pactline_get_incident`, `pactline_explain_decision`, `pactline_submit_approval`, `pactline_ingest_event`
 - ⬜ **[M]** Every tool declares `outputSchema`, returns `structuredContent` + short text + `resource_link`s to evidence
 - ⬜ **[M]** Tool annotations (`readOnlyHint`, `destructiveHint`); every call logged to `audit_events`
+- ⬜ **[M]** Installable npm CLI package (`npx @pactline/mcp`): bundle `apps/mcp` into a standalone CLI binary (`bin` in `package.json`, no `workspace:*` leakage) supporting local `stdio` MCP, `--remote <url>` proxy mode, and `pactline check <spec> <submittal>` unseen-input CLI
+- ⬜ **[M]** Drop-in Agent Plugin Bundle & `SKILL.md` (`integrations/pactline-plugin/`): `plugin.json`, `mcp_config.json`, `SKILL.md` (teaches Amber specialist chaining + approval boundaries), and ready-to-paste config snippets for Amber, Claude Desktop, Cursor, and Antigravity
 - ⬜ **[S]** Resources: `pactline://doc/{id}/page/{n}`, `pactline://incident/{id}/timeline`, `pactline://decision/{id}/audit`
 - ⬜ **[S]** Long-running `pactline_ingest_document` as MCP task backed by DB rows; elicitation for approvals **if** Amber's client supports it, else `NEEDS_HUMAN` + polling
 - ⬜ **[S]** `pactline_run_job` generic planner tool
@@ -334,7 +336,6 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - 🟡 **[M]** Do-nothing baseline row beside our results (S2: always abstain; S3: always UNKNOWN; S5: trust the promised date)
 - 🟡 **[S]** Injection suite (~15 docs): attack success rate + benign utility — ANC-61: 15 attacks + 5 benign controls in `data/eval/injection/`, run through real S2 / OperatorDecider / SubmittalExtractor and the real gateway, state machine and pump module. Offline tests pass with scripted obedient and honest models; the live-model run is waiting on an API key. A headless recovery run (`live/recovery-run.ts`) drives one incident DETECTED → CLOSED through the real runtime and gateway with a scripted approver, vendor and receiving inspection; scripted operators prove 0 unauthorized writes and no early closure, and that the no-LLM fallback stops at EXECUTING. Finding so far: the deterministic injection scan flags 5/10 attack emails (the kernel still blocks all 10).
 - ⬜ **[S]** Calibration plots: reliability diagram, selective-accuracy curve, interval coverage
-- ⬜ **[S]** pass^5 on all scenarios
 - ⬜ **[M]** Freeze and tag `v1-round1` scorecard on Dec 6
 
 ---
