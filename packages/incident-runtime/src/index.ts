@@ -5,5 +5,6 @@
 // tickOutbox: flush pending action_receipts via ExecutionGateway
 
 export * from "./incident-runtime.js";
+export * from "./event-propagation.js";
 export * from "./ports.js";
 export * from "./memory-stores.js";

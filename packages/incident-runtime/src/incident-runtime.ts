@@ -4,9 +4,11 @@
 import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
+import { propagateEvent, type EventPropagationDeps } from "./event-propagation.js";
 import { pinsMatch, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
+export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter } from "./event-propagation.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
 
@@ -111,6 +113,7 @@ export class IncidentRuntime {
     private readonly clock: Clock,
     private readonly eventStore: EventStore,
     private readonly scheduler: SchedulerDeps | null = null,
+    private readonly propagation: EventPropagationDeps | null = null,
   ) {
     this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
   }
@@ -122,7 +125,7 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
-   * - Trigger incident rules (TODO: Phase 3)
+   * - Trigger incident rules based on event type
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
@@ -133,12 +136,13 @@ export class IncidentRuntime {
       if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
 
-      // TODO Phase 3: Trigger incident rules based on event type
-      // - VendorCommitmentChanged → update PO line forecast → recalculate impact → open/update incident
-      // - ScheduleRevised → recompute need dates and float
-      // - ApprovalGranted → transition incident from AWAITING_APPROVAL
-      // - ShipmentReceived → transition to VERIFYING
-      // etc.
+      // Phase 2D Complete: Trigger incident rules
+      if (this.propagation) {
+        const propagationResult = await propagateEvent(event, this.propagation);
+        if (!propagationResult.success) {
+          console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
+        }
+      }
 
       return {
         success: true,
