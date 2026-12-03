@@ -153,6 +153,8 @@ export const UNKNOWN_REASONS = [
   "PHOTOS_CONFLICT",
   "UNIT_NOT_CONVERTIBLE",
   "PARTIALLY_LEGIBLE",
+  /** Same characters as the approved identifier but different spacing: not provably the same model, so a person checks. */
+  "IDENTIFIER_FORMAT_DIFFERS",
   "APPROVED_VALUE_MISSING",
   "DUPLICATE_SERIAL",
   "INJECTION_SUSPECTED",

@@ -147,6 +147,34 @@ describe("S9 receiving verification", () => {
     expect(result.next_suggested[0]?.specialist).toBe("pactline_plan_recovery");
   });
 
+  it("keeps punctuation in model numbers: 12.5BC is not 1.25BC, and equivalent forms match only through aliases", async () => {
+    const noRef = { "Configuration reference": null };
+    const result = await verifyReceipt(request(
+      unit("dot", transcript({ ...noRef, Model: "12.5BC" })),
+      unit("case", transcript({ ...noRef, Model: "1.25bc", Serial: "SBX-2" })),
+      unit("space", transcript({ ...noRef, Model: "1.25 BC", Serial: "SBX-3" })),
+      unit("dash", transcript({ ...noRef, Model: "1-25BC", Serial: "SBX-4" })),
+    ), deps(reader(), snapshot({ po_line: { id: "pol-pump-001", quantity: 4, revision: 3 } })));
+    // Same letters and digits, different pump: never MATCH, and the unit is never accepted without a config reference.
+    expect(matchOf(result, 0, "model")).toMatchObject({ verdict: "MISMATCH", expected: "1.25BC", observed: "12.5BC" });
+    expect(matchOf(result, 3, "model")).toMatchObject({ verdict: "MISMATCH" });
+    expect(result.result.units[0]!.disposition).toBe("REJECT");
+    // Case is layout.
+    expect(matchOf(result, 1, "model")).toMatchObject({ verdict: "MATCH" });
+    // Spacing alone is not proof of the same model: UNKNOWN for a person to check, and not accepted.
+    expect(matchOf(result, 2, "model")).toMatchObject({ verdict: "UNKNOWN", unknown_reason: "IDENTIFIER_FORMAT_DIFFERS" });
+    expect(result.result.units[2]!.disposition).not.toBe("ACCEPT");
+
+    const base = snapshot();
+    const aliased = snapshot({ expected: { ...base.expected, model: { ...base.expected.model!, also: ["e-1510 1.25BC"] } } });
+    const viaAlias = await verifyReceipt(request(
+      unit("alias", transcript({ Model: "E-1510 1.25BC" })),
+      unit("loose", transcript({ Model: "E1510 125BC", Serial: "SBX-2" })),
+    ), deps(reader(), aliased));
+    expect(matchOf(viaAlias, 0, "model")).toMatchObject({ verdict: "MATCH" });
+    expect(matchOf(viaAlias, 1, "model")?.verdict).not.toBe("MATCH");
+  });
+
   it("rejects every unit only when every unit is the wrong pump", async () => {
     const wrong = transcript({ Manufacturer: "Taco", Model: "FI1206D", "Configuration reference": "cfg-taco-fi1206d-625-1760" });
     const result = await verifyReceipt(request(unit("u1", wrong), unit("u2", wrong.replace("A-01", "A-02"))), deps(reader()));

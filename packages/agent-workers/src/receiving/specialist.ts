@@ -173,7 +173,7 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
     for (const field of NAMEPLATE_FIELDS) observations.set(field, mergePhotos(field, unit.readings, evidence));
     const serial = observations.get("serial")!;
     if (serial.kind === "read") {
-      const key = normaliseId(String(serial.reading.value));
+      const key = serialKey(String(serial.reading.value));
       serialCount.set(key, (serialCount.get(key) ?? 0) + 1);
     }
     return { ...unit, observations };
@@ -186,7 +186,7 @@ export async function verifyReceipt(rawInput: ReceivingInput, deps: ReceivingDep
     const matches: FieldMatch[] = COMPARED_FIELDS.map((field) =>
       compare(field, unit.observations.get(field)!, snapshot.expected[field], injection.length > 0));
     const serial = unit.observations.get("serial")!;
-    const duplicate = serial.kind === "read" && (serialCount.get(normaliseId(String(serial.reading.value))) ?? 0) > 1;
+    const duplicate = serial.kind === "read" && (serialCount.get(serialKey(String(serial.reading.value))) ?? 0) > 1;
     matches.push({
       field: "serial",
       expected: null,
@@ -448,7 +448,9 @@ function mergePhotos(
   if (!read.length) return unknown ? { kind: "unknown", reason: unknown } : { kind: "absent" };
   const keyOf = (r: Reading) => {
     const numeric = typeof r.value === "number" && field !== "serial" ? toCanonical(field as NumericField, r) : undefined;
-    return numeric !== undefined ? String(Math.round(numeric * 1000) / 1000) : normaliseId(String(r.value));
+    if (numeric !== undefined) return String(Math.round(numeric * 1000) / 1000);
+    // Photos agree only on the same identifier, punctuation included (1.25BC vs 12.5BC is a conflict).
+    return field === "manufacturer" || field === "efficiency_class" ? normaliseName(String(r.value)) : normaliseCode(String(r.value));
   };
   if (new Set(read.map(({ reading }) => keyOf(reading))).size > 1) return { kind: "unknown", reason: "PHOTOS_CONFLICT" };
   const refs = read.map(({ photo, reading }) => {
@@ -501,16 +503,23 @@ function matches(field: ComparedField, expected: string | number, observed: stri
     const allowed = Math.max(abs ?? 0, (rel ?? 0) * Math.abs(expected));
     return Math.abs(observed - expected) <= allowed + 1e-9;
   }
-  const want = normaliseId(expected);
-  const got = normaliseId(String(observed));
-  if (field === "efficiency_class") {
+  if (field === "efficiency_class" || field === "manufacturer") {
+    // Names and IE classes: punctuation and spacing never tell two values apart ("Bell & Gossett", "IE 3").
+    const want = normaliseName(expected);
+    const got = normaliseName(String(observed));
+    if (field === "manufacturer") return got.length >= 3 && (want.includes(got) || got.includes(want));
     const rank = (value: string) => EFFICIENCY_CLASSES.indexOf(value as EfficiencyClass);
     return rank(got) < 0 || rank(want) < 0 ? "UNIT_NOT_CONVERTIBLE" : rank(got) >= rank(want);
   }
-  if (field === "manufacturer") return got.length >= 3 && (want.includes(got) || got.includes(want));
+  // Model numbers and references keep their punctuation: 1.25BC and 12.5BC are different pumps. Equivalent printed
+  // forms are matched only through the explicit aliases in ExpectedValue.also.
+  const want = normaliseCode(expected);
+  const got = normaliseCode(String(observed));
+  if (want === got) return true;
   // A plate cut off at the photo edge reads as a prefix: that is an unreadable value, not a different pump.
-  if (got !== want && want.startsWith(got)) return "PARTIALLY_LEGIBLE";
-  return want === got;
+  if (want.startsWith(got)) return "PARTIALLY_LEGIBLE";
+  if (stripSpaces(want) === stripSpaces(got)) return "IDENTIFIER_FORMAT_DIFFERS";
+  return false;
 }
 
 function toCanonical(field: NumericField, reading: Reading): number | undefined {
@@ -549,9 +558,23 @@ function unknownReason(observation: Observation): UnknownReason {
   return observation.kind === "unknown" ? observation.reason : "NOT_READ";
 }
 
-function normaliseId(text: string): string {
+/** Loose key for names and classes: letters and digits only. Never used to decide that two identifiers are equal. */
+function normaliseName(text: string): string {
   return text.normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
+
+/** Identifier key: case and runs of whitespace are layout; every other character (`.`, `-`, `/`) is kept. */
+function normaliseCode(text: string): string {
+  return text.normalize("NFKC").toUpperCase().trim().replace(/\s+/g, " ");
+}
+
+const stripSpaces = (code: string) => code.replace(/ /g, "");
+
+/**
+ * Serials that may be the same physical unit. Deliberately loose (SBX-1 and SBX1 collide), because a collision only
+ * holds both units for a person to check, so it fails safe.
+ */
+const serialKey = normaliseName;
 
 function describe(unitId: string, match: FieldMatch): string {
   const unit = match.unit ? ` ${match.unit}` : "";
