@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type {
   EvidenceSourceId,
   OfferId,
@@ -18,6 +18,8 @@ import {
   requirements,
   supplierOffers,
 } from "../schema/engineering.js";
+
+type ProductConfigurationCursor = Pick<typeof productConfigurations.$inferSelect, "manufacturer" | "model" | "id">;
 
 export class EngineeringRepo {
   constructor(private readonly db: DB) {}
@@ -387,11 +389,13 @@ export class EngineeringRepo {
     return row ?? null;
   }
 
-  async listProductConfigurations(limit = 100) {
+  async listProductConfigurations(limit = 100, after?: ProductConfigurationCursor) {
     return this.db
       .select()
       .from(productConfigurations)
-      .orderBy(asc(productConfigurations.manufacturer), asc(productConfigurations.model))
+      .where(after && sql`(${productConfigurations.manufacturer}, ${productConfigurations.model}, ${productConfigurations.id})
+        > (${after.manufacturer}, ${after.model}, ${after.id})`)
+      .orderBy(asc(productConfigurations.manufacturer), asc(productConfigurations.model), asc(productConfigurations.id))
       .limit(Math.max(1, Math.min(limit, 500)));
   }
 

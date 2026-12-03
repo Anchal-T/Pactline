@@ -16,6 +16,7 @@ import {
   registerForecastLeadTimeTool,
   registerInvestigateTool,
 } from "./tools/index.js";
+import { registerFindEquivalentsTool } from "./tools/find-equivalents.js";
 import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
 
@@ -30,6 +31,7 @@ const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRep
 
 registerCheckSubmittalTool(server, () => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
 registerDeliveryRiskTool(server);
+registerFindEquivalentsTool(server);
 registerLevelQuotesTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
@@ -43,7 +45,6 @@ registerPrequalifyVendorTool(server, vendorPrequalificationDeps(process.env.PACT
 
 // Tools still to be registered (each calls into @pactline/incident-runtime):
 // server.tool("analyze_schedule_impact",   ...)
-// server.tool("find_alternatives",         ...)
 // server.tool("get_incident_status",       ...)
 // server.tool("submit_approval",           ...)
 

@@ -87,6 +87,7 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
   let db: DB;
   let pool: PgPool;
   let world: WorldStore;
+  let hasDecisionRecords: boolean;
 
   beforeAll(async () => {
     const testTarget = databaseTarget(TEST_URL!);
@@ -100,6 +101,11 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     db = conn.db;
     pool = conn.pool;
     world = new WorldStore(db);
+    // The shared Neon test branch can have migrations from other development branches.
+    const { rows } = await db.execute<{ present: boolean }>(sql`
+      SELECT pg_catalog.to_regclass('incident_decision_records') IS NOT NULL AS present
+    `);
+    hasDecisionRecords = rows[0]?.present === true;
   }, 60_000);
 
   afterAll(async () => {
@@ -121,6 +127,7 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         approvals,
         recovery_actions,
         recovery_plans,
+        ${hasDecisionRecords ? sql`incident_decision_records,` : sql.empty()}
         incidents,
         subject_revisions,
         supplier_offers,
