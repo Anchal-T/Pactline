@@ -28,7 +28,7 @@ export interface MaterialNeedContext {
   readiness_buffer_days: number;
 }
 
-export interface IncidentTrigger {
+export interface PropagatedIncident {
   incident_id: IncidentId;
   trigger_event_id: string;
   package_id: string;
@@ -67,7 +67,7 @@ export interface WorldStateWriter {
  * IncidentWriter — Write port for creating/updating incidents.
  */
 export interface IncidentWriter {
-  createIncident(trigger: IncidentTrigger): Promise<void>;
+  createIncident(trigger: PropagatedIncident): Promise<void>;
   updateIncidentSeverity(incidentId: IncidentId, severity: string, impact: ImpactAnalysis | null, version: number): Promise<boolean>;
   reopenIncident(incidentId: IncidentId, reason: string, severity: string, now: Date): Promise<void>;
 }
@@ -169,7 +169,7 @@ export async function propagateVendorCommitmentChanged(
     }
 
     const incidentId = `inc-${forecast.material_need_id}-${Date.now()}` as IncidentId;
-    const trigger: IncidentTrigger = {
+    const trigger: PropagatedIncident = {
       incident_id: incidentId,
       trigger_event_id: event.event_id,
       package_id: forecast.package_id,
