@@ -56,6 +56,14 @@ export interface WorldStateReader {
 }
 
 /**
+ * WorldStateWriter — Write port for updating world state (forecasts, commitments).
+ */
+export interface WorldStateWriter {
+  updatePOLineForecast(poLineId: string, newForecastArrival: string, timestamp: Date): Promise<void>;
+  recordVendorCommitment(poLineId: string, commitmentDate: string, reason: string | undefined, timestamp: Date): Promise<void>;
+}
+
+/**
  * IncidentWriter — Write port for creating/updating incidents.
  */
 export interface IncidentWriter {
@@ -67,6 +75,7 @@ export interface IncidentWriter {
 export interface EventPropagationDeps {
   clock: Clock;
   worldState: WorldStateReader;
+  worldStateWriter: WorldStateWriter;
   incidents: IncidentWriter;
   defaultOwner?: string;
   defaultReviewHours?: number;
@@ -75,9 +84,16 @@ export interface EventPropagationDeps {
 /**
  * Process VendorCommitmentChanged event:
  * 1. Load PO line and material need context
- * 2. Update forecast arrival date
- * 3. Analyze schedule impact
- * 4. Create or update incident based on severity
+ * 2. Update forecast arrival date in world state
+ * 3. Record vendor commitment history
+ * 4. Analyze schedule impact
+ * 5. Create or update incident based on severity
+ * 
+ * NOTE: The DB adapter implementation MUST execute all writes (forecast update,
+ * commitment record, incident changes) in a single transaction with the event
+ * storage. This ensures atomicity: either all changes commit together, or none do.
+ * Failed propagation should roll back the entire transaction, allowing retry on
+ * redelivery. See Greptile finding #3.
  */
 export async function propagateVendorCommitmentChanged(
   event: NormalizedEvent,
@@ -93,6 +109,8 @@ export async function propagateVendorCommitmentChanged(
     reason?: string;
   };
 
+  const now = deps.clock.now();
+
   // 1. Load PO line and material need
   const poLineId = event.subject_id;
   const forecast = await deps.worldState.getPOLineForecast(poLineId);
@@ -107,7 +125,11 @@ export async function propagateVendorCommitmentChanged(
     return { action: "none" };
   }
 
-  // 2. Calculate impact: revised arrival + readiness buffer vs required usable date
+  // 2. Update PO forecast and record commitment history (Finding #4: persist revised forecast)
+  await deps.worldStateWriter.updatePOLineForecast(poLineId, payload.revised_arrival_date, now);
+  await deps.worldStateWriter.recordVendorCommitment(poLineId, payload.revised_arrival_date, payload.reason, now);
+
+  // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
   const revisedArrival = new Date(payload.revised_arrival_date);
   const earliestUsableDate = new Date(revisedArrival);
   earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
@@ -115,16 +137,17 @@ export async function propagateVendorCommitmentChanged(
   const requiredUsable = new Date(needCtx.required_usable_date);
   const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
 
-  // 3. Analyze schedule impact (if schedule available)
+  // 4. Analyze schedule impact (if schedule available)
   let impact: ImpactAnalysis | null = null;
   let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
 
   const schedule = await deps.worldState.getSchedule(event.project_id);
   if (schedule && slipDays > 0) {
+    // Use the earliest usable date as the forecast finish (not the original required date)
+    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
     impact = analyzeDelay(schedule, {
       activityId: needCtx.activity_id,
-      forecastFinishDate: needCtx.required_usable_date, // Activity finish is the need date
-      delayWorkdays: slipDays,
+      forecastFinishDate: forecastFinish,
     });
     severity = impact.impact;
   } else if (slipDays > 0) {
@@ -132,10 +155,9 @@ export async function propagateVendorCommitmentChanged(
     severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
   }
 
-  // 4. Check for existing incident
+  // 5. Check for existing incident
   const existing = await deps.worldState.getActiveIncidentForNeed(needCtx.material_need_id);
 
-  const now = deps.clock.now();
   const reviewHours = deps.defaultReviewHours ?? 4;
   const owner = deps.defaultOwner ?? "PROCUREMENT_MANAGER";
   const causeHypothesis = payload.reason ?? "Vendor commitment revision";
@@ -175,6 +197,17 @@ export async function propagateVendorCommitmentChanged(
     await deps.incidents.reopenIncident(
       existing.id,
       `Vendor forecast revised again: ${causeHypothesis}`,
+      severity,
+      now,
+    );
+    return { action: "reopened", incident_id: existing.id, severity };
+  }
+
+  // Finding #5: Reopen MITIGATED incidents when new delays require investigation
+  if (existing.status === "MITIGATED" && severity === "CRITICAL") {
+    await deps.incidents.reopenIncident(
+      existing.id,
+      `New critical delay detected: ${causeHypothesis}`,
       severity,
       now,
     );
