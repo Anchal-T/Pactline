@@ -108,6 +108,20 @@ describe("findEquivalents", () => {
     expect(envelope.model_usage).toEqual([]);
   });
 
+  it.each([[3.95, "UNKNOWN"], [4.05, "UNKNOWN"], [4.5, "PASS"], [3.5, "FAIL"]])(
+    "applies the catalog NPSH reading error at %s m without an approved NPSH requirement",
+    async (npsha_m, verdict) => {
+      const result = await find([candidate(27, { errorBands: { "npsh-margin": 0.1524 } })], {
+        duty: { flow_m3h: 100, head_m: 28, npsha_m, min_npsh_margin_m: 1 },
+      });
+      const rejected = result.result.rejected[0];
+      const match = rejected?.reason_code === "REQUIREMENT_FAIL" ? rejected : result.result.candidates[0];
+      expect(match?.requested_checks.find((check) => check.requirement === "NPSH margin")).toMatchObject({
+        verdict, evidence_refs: [curve.ref_id],
+      });
+    },
+  );
+
   it("keeps scoped quote terms and invalidates expired, old, short, or late offers", async () => {
     const offers = [
       quote("valid"), quote("expired", { expiresAt: now.toISOString() }), quote("late", { arrivalDate: "2026-12-30" }),

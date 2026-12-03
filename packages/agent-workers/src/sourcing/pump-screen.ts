@@ -132,11 +132,14 @@ function approvedDuty(snapshot: ComplianceSnapshot): DutyPoint | undefined {
 }
 
 function readingError(finding: ComplianceFinding, snapshot: ComplianceSnapshot): number {
-  const kind = finding.requirementId === "duty head" ? "HEAD_AT_FLOW"
-    : finding.requirementId === "NPSH margin" ? "NPSH_MARGIN" : null;
-  if (!kind || finding.margin === undefined) return 0;
-  const band = Math.max(0, ...snapshot.requirementSet.requirements.filter((rule) => rule.kind === kind)
-    .map((rule) => snapshot.errorBands?.[rule.id] ?? 0).filter(Number.isFinite));
+  const { errorBands } = snapshot;
+  if (!errorBands || finding.margin === undefined) return 0;
+  const curveReading = finding.requirementId === "duty head" ? { kind: "HEAD_AT_FLOW", id: "head-at-duty" }
+    : finding.requirementId === "NPSH margin" ? { kind: "NPSH_MARGIN", id: "npsh-margin" } : null;
+  if (!curveReading) return 0;
+  const ids = [curveReading.id, ...snapshot.requirementSet.requirements.filter((rule) => rule.kind === curveReading.kind)
+    .map((rule) => rule.id)];
+  const band = Math.max(0, ...ids.map((id) => errorBands[id] ?? 0).filter(Number.isFinite));
   return Math.abs(finding.margin) <= band ? band : 0;
 }
 

@@ -25,6 +25,7 @@ function setup() {
     getRequirementSet: vi.fn().mockResolvedValue(requirementSet),
     getActiveRequirementSet: vi.fn().mockResolvedValue(requirementSet),
     listRequirements: vi.fn().mockResolvedValue([{ id: "head", requirementSetId: "reqset-a", code: "head", kind: "NUMERIC", predicate: { field: "head", operator: "GTE", value: 10, unit: "m" }, mandatory: true, tolerance: null, appliesWhen: null, evidenceNeeded: null, sourceRefs: [] }]),
+    getProductConfiguration: vi.fn().mockResolvedValue(null),
     listProductConfigurations: vi.fn().mockResolvedValue([configuration]),
     getEvidenceSource: vi.fn().mockResolvedValue(null),
     listSupplierOffers: vi.fn().mockResolvedValue([offer]),
@@ -56,5 +57,28 @@ describe("WorldStore discovery source", () => {
     const world = setup();
     world.procurement.getEquipmentPackage.mockResolvedValue({ id: "pkg-a", projectId: "other-project" });
     expect(await worldStoreDiscoverySource(world).load(request, now)).toBeNull();
+  });
+
+  it("finds later-page matches and resolves the submitted basis directly", async () => {
+    const world = setup();
+    const firstPage = Array.from({ length: 500 }, (_, index) => ({
+      ...configuration, id: `cfg-${String(index).padStart(3, "0")}`, manufacturer: "Earlier Manufacturer",
+    }));
+    const basis = { ...configuration, id: "cfg-basis", sourceRefs: ["basis-submittal"] };
+    world.engineering.listProductConfigurations.mockResolvedValueOnce(firstPage).mockResolvedValueOnce([basis, configuration]);
+    world.engineering.getProductConfiguration.mockResolvedValueOnce(null).mockResolvedValueOnce(basis);
+    world.engineering.getEvidenceSource.mockResolvedValueOnce({
+      id: "basis-submittal", kind: "submittal", retrievedAt: now, expiresAt: null,
+      metadata: { product_config_id: basis.id, product_config_revision: basis.revision },
+    });
+
+    const result = await worldStoreDiscoverySource(world).load({
+      ...request, basis_of_design: "basis-submittal", acceptable_manufacturers: ["example pumps"],
+    }, now);
+
+    expect(world.engineering.listProductConfigurations).toHaveBeenNthCalledWith(2, 500, firstPage.at(-1));
+    expect(world.engineering.getProductConfiguration).toHaveBeenCalledWith(basis.id);
+    expect(result?.basisProductConfigId).toBe(basis.id);
+    expect(result?.candidates.map((candidate) => candidate.productConfigId)).toEqual([configuration.id]);
   });
 });
