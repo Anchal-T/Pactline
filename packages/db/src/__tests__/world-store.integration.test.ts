@@ -106,6 +106,8 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     await pool?.end();
   });
 
+  // CASCADE: the test branch is shared by every open PR, so it may hold tables from a newer migration that
+  // reference these (e.g. incident_decision_records -> incidents). Without it, TRUNCATE fails on those FKs.
   async function resetTables() {
     await db.execute(sql`
       TRUNCATE TABLE
@@ -144,6 +146,7 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         activities,
         schedule_revisions,
         projects
+      CASCADE
     `);
   }
 

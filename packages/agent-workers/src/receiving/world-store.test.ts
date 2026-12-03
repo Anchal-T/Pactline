@@ -95,10 +95,15 @@ describe("world-store receiving loader", () => {
     expect(approvedConfigRevision(po, id, [grant(`${id}-alt@2`), grant(null as unknown as string), grant(`${id}@x`)])).toBeNull();
   });
 
-  it("reads bare revision pins on approvals whose subject is the PO line or its configuration", () => {
+  it("reads bare revision pins only on approvals whose subject is the configuration", () => {
     const id = config.id;
     const po = "pol-pump-001";
-    expect(approvedConfigRevision(po, id, [grant("2")])).toBe(2);
+    // A bare pin on a PO-line approval is not bound to a configuration: after the PO line switches to another
+    // configuration at the same revision number, it would approve that one too.
+    expect(approvedConfigRevision(po, id, [grant("2")])).toBeNull();
+    expect(approvedConfigRevision(po, "cfg-other", [grant("2")])).toBeNull();
+    expect(approvedConfigRevision(po, id, [grant(`${id}@2`)])).toBe(2);
+    expect(approvedConfigRevision(po, "cfg-other", [grant(`${id}@2`)])).toBeNull();
     expect(approvedConfigRevision(po, id, [grant(" 2 ", { subjectId: id, incidentPoLineId: po })])).toBe(2);
     // A bare pin on another subject (e.g. a recovery plan) does not say which configuration it is.
     expect(approvedConfigRevision(po, id, [grant("2", { subjectId: "plan-demo-pump-recovery", incidentPoLineId: po })])).toBeNull();

@@ -73,9 +73,10 @@ export function postgresConfigApprovalReader(db: DB): ConfigApprovalReader {
  * bump has invalidated it, and it covers this PO line (its subject, or its incident's PO line). Product
  * configurations are shared catalog records, so an approval for another PO line never counts. The `config_rev` pin
  * may be qualified (`<config_id>@<revision>`, which must name this configuration) or bare (`<revision>`). A bare pin
- * is read only when the approval's subject is this PO line or this configuration, which is what it was checked
- * against. Expiry is not checked: it bounds the authority to execute the approved action, not which revision was
- * approved.
+ * is read only when the approval's subject is this configuration. A bare pin on a PO-line approval does not say which
+ * configuration it approved: if the PO line later switches to another configuration at the same revision number, it
+ * would approve that one too, so it is ignored. Expiry is not checked: it bounds the authority to execute the
+ * approved action, not which revision was approved.
  */
 export function approvedConfigRevision(poLineId: string, configId: string, rows: readonly PoLineApproval[]): number | null {
   const revisions = rows
@@ -84,7 +85,7 @@ export function approvedConfigRevision(poLineId: string, configId: string, rows:
     .map((row) => {
       const pin = row.configRev?.trim() ?? "";
       if (pin.startsWith(`${configId}@`)) return Number(pin.slice(configId.length + 1));
-      return /^\d+$/.test(pin) && (row.subjectId === poLineId || row.subjectId === configId) ? Number(pin) : NaN;
+      return /^\d+$/.test(pin) && row.subjectId === configId ? Number(pin) : NaN;
     })
     .filter((revision) => Number.isInteger(revision) && revision > 0);
   return revisions.length ? Math.max(...revisions) : null;
