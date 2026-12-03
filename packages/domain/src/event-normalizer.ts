@@ -2,9 +2,7 @@
 // Validates incoming events, deduplicates by (source, source_event_id),
 // handles out-of-order events, and marks untrusted fields as tainted
 
-import { z } from "zod";
-import type { EventEnvelope } from "./events.js";
-import { EventEnvelopeSchema } from "./events.js";
+import { DomainEventPayloadSchemas, EVENT_PAYLOAD_IDENTIFIER, EventEnvelopeSchema, type DomainEventType, type EventEnvelope } from "./events.js";
 
 /**
  * Taint marking for untrusted fields from external sources
@@ -54,8 +52,6 @@ const TRUSTED_PAYLOAD_FIELDS: Readonly<Record<string, readonly string[]>> = {
   SubmittalReceived: ["payload.submittal_id"],
   ShipmentReceived: ["payload.po_line_id"],
 };
-
-const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 /** Deepest payload nesting accepted; deeper payloads are rejected before the recursive taint walk runs. */
 export const MAX_PAYLOAD_DEPTH = 32;
@@ -176,10 +172,10 @@ export class EventNormalizer {
     // Default to untrusted: only a source the caller explicitly vouches for is exempt.
     if (trustedSources.includes(envelope.source)) return [];
 
-    const trusted = TRUSTED_PAYLOAD_FIELDS[envelope.type] ?? [];
+    const trusted = Object.hasOwn(TRUSTED_PAYLOAD_FIELDS, envelope.type) ? TRUSTED_PAYLOAD_FIELDS[envelope.type]! : [];
     const tainted: string[] = [];
     const walk = (value: unknown, path: string) => {
-      if (trusted.includes(path) && typeof value === "string" && IDENTIFIER.test(value)) return;
+      if (trusted.includes(path) && typeof value === "string" && EVENT_PAYLOAD_IDENTIFIER.test(value)) return;
       tainted.push(path);
       if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, `${path}.${k}`);
     };
@@ -225,30 +221,14 @@ export class EventNormalizer {
     return incomingVersion <= existingVersion;
   }
 
-  /**
-   * Validate that required payload fields are present for a given event type
-   */
+  /** Validate the payload of a known domain event. */
   static validatePayload(event: NormalizedEvent): string | null {
-    const requiredFields: Record<string, string[]> = {
-      VendorCommitmentChanged: ["revised_arrival_date"],
-      ScheduleRevised: ["schedule_revision_id"],
-      OfferReceived: ["supplier_id", "product_config_id"],
-      ApprovalGranted: ["approval_id"],
-      ApprovalRejected: ["approval_id", "reason"],
-      ShipmentReceived: ["po_line_id", "quantity"],
-    };
-
-    const required = requiredFields[event.type];
-    if (!required) {
-      return null; // No specific requirements
-    }
-
-    for (const field of required) {
-      if (!(field in event.payload)) {
-        return `Missing required payload field: ${field}`;
-      }
-    }
-
-    return null;
+    if (!Object.hasOwn(DomainEventPayloadSchemas, event.type)) return null;
+    const result = DomainEventPayloadSchemas[event.type as DomainEventType].safeParse(event.payload);
+    if (result.success) return null;
+    return result.error.issues.map((issue) => {
+      const path = issue.path.length ? issue.path.join(".") : "payload";
+      return `${path}: ${issue.message}`;
+    }).join("; ");
   }
 }

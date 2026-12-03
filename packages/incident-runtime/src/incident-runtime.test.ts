@@ -1,6 +1,6 @@
 // IncidentRuntime Tests — Phase 2D
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { IncidentRuntime, MemoryEventStore, type Clock, type EventStore } from "./incident-runtime.js";
+import { IncidentRuntime, MemoryEventStore, propagateEvent, type Clock, type EventStore } from "./incident-runtime.js";
 import type { NormalizedEvent } from "@pactline/domain";
 
 describe("IncidentRuntime", () => {
@@ -44,6 +44,15 @@ describe("IncidentRuntime", () => {
       const result = await runtime.ingestEvent(event);
       expect(result).toEqual({ success: true, event_id: event.event_id });
       expect(stored()).toEqual([event]);
+    });
+
+    it.each([
+      [createEvent({ payload: { revised_arrival_date: "2027-02-30" } }), "revised_arrival_date"],
+      [createEvent({ type: "ShipmentReceived", payload: { po_line_id: "pol-001", quantity: -5 } }), "quantity"],
+      [createEvent({ occurred_at: new Date("2099-01-01T00:00:00Z") }), "occurred_at"],
+    ])("rejects an invalid event before storage (%#)", async (event, field) => {
+      expect(await runtime.ingestEvent(event)).toMatchObject({ success: false, error: expect.stringContaining(field) });
+      expect(stored()).toHaveLength(0);
     });
 
     it("rejects an exact redelivery", async () => {
@@ -103,6 +112,31 @@ describe("IncidentRuntime", () => {
       const result = await runtime.ingestEvent(createEvent());
       expect(result.success).toBe(false);
       expect(result.error).toContain("DB error");
+    });
+  });
+
+  describe("propagateEvent", () => {
+    it.each(["2027-02-30", 12345])("rejects invalid arrival %j before reading or writing world state", async (arrival) => {
+      const worldState = {
+        getPOLineForecast: vi.fn(),
+        getMaterialNeedContext: vi.fn(),
+        getSchedule: vi.fn(),
+        getActiveIncidentForNeed: vi.fn(),
+      };
+      const worldStateWriter = {
+        updatePOLineForecast: vi.fn(),
+        recordVendorCommitment: vi.fn(),
+      };
+      const result = await propagateEvent(createEvent({ payload: { revised_arrival_date: arrival } }), {
+        clock,
+        worldState,
+        worldStateWriter,
+      });
+
+      expect(result).toMatchObject({ success: false, error: expect.stringContaining("revised_arrival_date") });
+      expect(worldState.getPOLineForecast).not.toHaveBeenCalled();
+      expect(worldStateWriter.updatePOLineForecast).not.toHaveBeenCalled();
+      expect(worldStateWriter.recordVendorCommitment).not.toHaveBeenCalled();
     });
   });
 

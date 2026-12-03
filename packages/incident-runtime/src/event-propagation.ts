@@ -5,7 +5,7 @@
  * VendorCommitmentChanged → PO forecast update → impact analysis → incident creation/update
  */
 
-import { IncidentStateMachine, type ActivityId, type IncidentId, type NormalizedEvent } from "@pactline/domain";
+import { VendorCommitmentChangedPayloadSchema, type ActivityId, type IncidentId, type NormalizedEvent } from "@pactline/domain";
 import { analyzeDelay, type ImpactAnalysis, type ScheduleNetwork } from "@pactline/schedule-engine";
 import type { Clock } from "./clock.js";
 
@@ -107,12 +107,8 @@ export async function propagateVendorCommitmentChanged(
     throw new Error(`Expected VendorCommitmentChanged, got ${event.type}`);
   }
 
-  const payload = event.payload as {
-    previous_arrival_date?: string;
-    revised_arrival_date: string;
-    reason?: string;
-  };
-
+  const payload = VendorCommitmentChangedPayloadSchema.parse(event.payload);
+  const revisedArrival = new Date(payload.revised_arrival_date);
   const now = deps.clock.now();
 
   // 1. Load PO line and material need
@@ -136,7 +132,6 @@ export async function propagateVendorCommitmentChanged(
   const incidents = deps.incidents;
 
   // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
-  const revisedArrival = new Date(payload.revised_arrival_date);
   const earliestUsableDate = new Date(revisedArrival);
   earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
 
