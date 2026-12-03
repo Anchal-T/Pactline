@@ -120,7 +120,6 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         specialist_result_cache,
         entity_record_history,
         specialist_tasks,
-        incident_decision_records,
         incident_issue_acks,
         incident_action_proposals,
         action_receipts,
