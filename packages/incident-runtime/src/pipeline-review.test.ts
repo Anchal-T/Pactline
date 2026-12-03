@@ -95,13 +95,23 @@ describe("durable incident triggers", () => {
     expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: true, duplicate: true });
   });
 
-  it("propagates a newly stored event even when its incident trigger fails, and only once", async () => {
-    const propagated: string[] = [];
+  it("propagates a newly stored event even when its trigger fails, only once, and leaves incident creation to the trigger", async () => {
+    const writes: string[] = [];
+    const created: string[] = [];
     const propagation = {
       clock: { now: () => new Date(T0) },
-      // Propagation reads the PO line first; recording the read shows it ran. Unknown line: it stops there.
-      worldState: { getPOLineForecast: async (id: string) => { propagated.push(id); return null; } },
-      worldStateWriter: {}, incidents: {},
+      // Enough world for propagation to reach a serious delay and, if it owned incidents, create one.
+      worldState: {
+        getPOLineForecast: async () => ({ po_line_id: "pol-1", material_need_id: "need-1", package_id: "pkg-1" }),
+        getMaterialNeedContext: async () => ({ material_need_id: "need-1", activity_id: "act-1", required_qty: 2, required_usable_date: "2026-12-20", readiness_buffer_days: 2 }),
+        getSchedule: async () => null,
+        getActiveIncidentForNeed: async () => null,
+      },
+      worldStateWriter: {
+        updatePOLineForecast: async (id: string, date: string) => { writes.push(`forecast ${id} ${date}`); },
+        recordVendorCommitment: async (id: string, date: string) => { writes.push(`commitment ${id} ${date}`); },
+      },
+      incidents: { createIncident: async (i: { incident_id: string }) => { created.push(i.incident_id); }, updateIncidentSeverity: async () => true, reopenIncident: async () => undefined },
     } as unknown as EventPropagationDeps;
     let fail = true;
     const h = harness(holdForever, async () => {
@@ -109,12 +119,14 @@ describe("durable incident triggers", () => {
       return IMPACT;
     }, new MemoryEventStore(), propagation);
     expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: false });
-    expect(propagated).toEqual(["pol-1"]);
+    // The failed trigger did not skip the world writes.
+    expect(writes).toEqual(["forecast pol-1 2027-01-07", "commitment pol-1 2027-01-07"]);
     fail = false;
     expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: true, duplicate: true });
+    // The redelivery retried the trigger without propagating twice, and the delay opened exactly one incident.
+    expect(writes).toHaveLength(2);
     expect(h.incidents.get("inc:pol-1" as IncidentId)?.status).toBe("DETECTED");
-    // The redelivery retried the trigger but did not propagate the same event twice.
-    expect(propagated).toEqual(["pol-1"]);
+    expect(created).toEqual([]);
   });
 
   it("retries a failed trigger on the next tickIncidents when the event is never redelivered", async () => {

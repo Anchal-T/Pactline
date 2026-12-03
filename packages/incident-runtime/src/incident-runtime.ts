@@ -179,7 +179,12 @@ export class IncidentRuntime {
   ) {
     this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
     if (scheduler?.onEvent && !isTriggerLog(eventStore)) throw new Error("An onEvent trigger needs an event store that keeps a TriggerLog");
+    // One owner for incident creation: with an onEvent trigger, propagation only records world facts (forecast,
+    // vendor commitment) and the trigger opens or wakes the PO line's incident.
+    this.propagationDeps = propagation && scheduler?.onEvent ? { ...propagation, incidents: undefined } : propagation;
   }
+
+  private readonly propagationDeps: EventPropagationDeps | null;
 
   /**
    * Ingest a normalized event
@@ -189,7 +194,8 @@ export class IncidentRuntime {
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
-   * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it
+   * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it.
+   *   With an onEvent trigger, propagation records world facts only; the trigger alone opens or wakes incidents.
    *
    * The event is stored with its trigger marked pending in one write. This event's trigger runs first; a failure
    * leaves the mark with a backoff, is reported as an ingestion failure, and is retried by the event's redelivery
@@ -205,8 +211,8 @@ export class IncidentRuntime {
 
       // Propagation (forecast and vendor commitment writes) runs for a newly stored event before the incident
       // triggers, so a failed trigger can never skip it, and the trigger assesses against the updated forecast.
-      if (outcome === "stored" && this.propagation) {
-        const propagationResult = await propagateEvent(event, this.propagation);
+      if (outcome === "stored" && this.propagationDeps) {
+        const propagationResult = await propagateEvent(event, this.propagationDeps);
         if (!propagationResult.success) {
           console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
         }

@@ -76,7 +76,11 @@ export interface EventPropagationDeps {
   clock: Clock;
   worldState: WorldStateReader;
   worldStateWriter: WorldStateWriter;
-  incidents: IncidentWriter;
+  /**
+   * Omit when another component owns incident creation (the runtime's onEvent trigger, which opens or wakes the PO
+   * line's incident). Propagation then only records world facts, so one delay can never open two incidents.
+   */
+  incidents?: IncidentWriter;
   defaultOwner?: string;
   defaultReviewHours?: number;
 }
@@ -128,6 +132,8 @@ export async function propagateVendorCommitmentChanged(
   // 2. Update PO forecast and record commitment history (Finding #4: persist revised forecast)
   await deps.worldStateWriter.updatePOLineForecast(poLineId, payload.revised_arrival_date, now);
   await deps.worldStateWriter.recordVendorCommitment(poLineId, payload.revised_arrival_date, payload.reason, now);
+  if (!deps.incidents) return { action: "none" };
+  const incidents = deps.incidents;
 
   // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
   const revisedArrival = new Date(payload.revised_arrival_date);
@@ -187,14 +193,14 @@ export async function propagateVendorCommitmentChanged(
       cause_hypothesis: causeHypothesis,
     };
 
-    await deps.incidents.createIncident(trigger);
+    await incidents.createIncident(trigger);
     return { action: "created", incident_id: incidentId, severity };
   }
 
   // Update existing incident
   if (existing.status === "CLOSED") {
     // Reopen closed incident
-    await deps.incidents.reopenIncident(
+    await incidents.reopenIncident(
       existing.id,
       `Vendor forecast revised again: ${causeHypothesis}`,
       severity,
@@ -205,7 +211,7 @@ export async function propagateVendorCommitmentChanged(
 
   // Finding #5: Reopen MITIGATED incidents when new delays require investigation
   if (existing.status === "MITIGATED" && severity === "CRITICAL") {
-    await deps.incidents.reopenIncident(
+    await incidents.reopenIncident(
       existing.id,
       `New critical delay detected: ${causeHypothesis}`,
       severity,
@@ -215,7 +221,7 @@ export async function propagateVendorCommitmentChanged(
   }
 
   // Update severity if changed
-  const updated = await deps.incidents.updateIncidentSeverity(
+  const updated = await incidents.updateIncidentSeverity(
     existing.id,
     severity,
     impact,
