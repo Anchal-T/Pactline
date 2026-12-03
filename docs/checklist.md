@@ -177,7 +177,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 ### 3A — Agent Framework Setup
 - ✅ 👤 ___Abhishek________ **[M]** Stateless, read-only LangChain `ChatOpenAI` workers (`AgentWorkers`, `OperatorDecider`) via Cloudflare AI Gateway or OpenAI-compatible endpoint; role tiers `extraction | vision | operator`; Neon owns durable execution state. [Agent workers package](../packages/agent-workers/package.json) · [Environment example](../.env.example)
 - ✅ **[M]** Delegation contract (task_id, incident_id, role, objective, StatePin, evidence refs, budget, deadline, output schema)
-- 🟡 **[M]** `tickTasks` with `FOR UPDATE SKIP LOCKED`; stale-pin results kept for audit, not executed *(interface & executor done; Postgres `TaskStore` pending)*
+- ✅ **[M]** `tickTasks` with `FOR UPDATE SKIP LOCKED`; stale-pin results kept for audit, not executed (`PostgresTaskQueue`; tasks are queued inside the incident commit, ANC-52)
 - ✅ **[M]** Bounded delegation (max depth, parallelism, timeout → escalate)
 - ✅ **[M]** `model_usage` capture (model, tokens, cost, ms) on every call
 - ✅ **[M]** Quarantined extraction helper (narrow schema, spotlighting/datamarking of untrusted text)
@@ -197,7 +197,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ 👤 ___Abhishek________ **[M] S5 Lead-Time Forecast** — mixture prior from dated market reports, vendor slip adjustment, split-conformal intervals, STOCKED vs ETO regimes [**COMPLETE:** `lead-time/specialist.ts`]
 - ✅ 👤 ___Abhishek________ **[M] S6 Recovery Planner** — hard constraints → counterfactual ΔP(on-time) → cost frontier; grounded drafts [**COMPLETED Dec 2024:** `recovery/specialist.ts`]
 - ⬜ 👤 ___________ **[S] S7 Vendor Pre-Qualification** — rule scorecard PASS/FLAG/FAIL/UNKNOWN; cached public-registry snapshots; entity-match gate
-- 🟡 👤 ___Jayanth________ **[S] S9 Receiving Verification** — nameplate photo ×3 agreement vs PO + approved submittal → ACCEPT/HOLD/REJECT *(ANC-73: `pactline_verify_receipt` returns field-level MATCH / MISMATCH / UNKNOWN with photo citations, a disposition per unit, and an accepted quantity that counts only verified units. Deterministic tests cover a full match, 50 Hz / IE2 / wrong-model mismatches, unreadable photos, a partial receipt that keeps closure blocked (scenario 9), and nameplate prompt injection. Live vision-model cost and latency are not yet measured.)*
+- ✅ 👤 ___Jayanth________ **[S] S9 Receiving Verification** — nameplate photo ×3 agreement vs PO + approved submittal → ACCEPT/HOLD/REJECT *(ANC-73: `pactline_verify_receipt` returns field-level MATCH / MISMATCH / UNKNOWN with photo citations, a disposition per unit, and an accepted quantity that counts only verified units. Deterministic tests cover a full match, 50 Hz / IE2 / wrong-model mismatches, unreadable photos, a partial receipt that keeps closure blocked (scenario 9), and nameplate prompt injection. Live vision-model cost and latency are not yet measured.)*
 - ⬜ 👤 ___________ **[S] S8 Quote Leveling** — pump-package exclusion taxonomy, plug values with basis, RFI drafts
 - ⬜ **[X]** Vendor discovery (rep locators / directories, source-required)
 
@@ -308,9 +308,10 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ **[S]** **[Keploy](https://github.com/keploy/keploy):** record MCP calls during E2E replay → `apps/mcp/keploy/`
 
 ### 5B — End-to-End Pipeline Wiring
-- ⬜ 👤 ___________ **[M]** Seed → ingress → world state → incident → operator → specialists → plan → approval → outbox → verification → closure
+- ✅ 👤 ___Jayanth________ **[M]** Ingress → incident trigger → operator → specialists → plan → approval → outbox → verification → closure, wired in [`pipeline.ts`](../packages/incident-runtime/src/pipeline.ts) (ANC-52): `delayIncidentTrigger` (ingestEvent), `operatorDecider` (tickIncidents; `parallel_specialists` become revision-pinned tasks committed with the incident), `specialistRunner` over a one-entry-per-specialist registry (tickTasks; [`liveSpecialists`](../packages/incident-runtime/src/live-specialists.ts) wires S1, S2, S3, S5, S6, S7, S8; S9 is not yet registered (ANC-73 merged; one registry entry). Incident triggers are durable (`domain_events.trigger_pending`). Plans and approval requests commit with the review (`incident_decision_records`), gateway outbox (tickOutbox). Deterministic offline test: [`pipeline-e2e.test.ts`](../packages/eval-harness/src/pipeline-e2e.test.ts)
+- ✅ **[M]** Reopen on second delay; approval invalidation on offer revision (same test file)
+- ⬜ **[M]** Postgres-backed `PipelineWorld` and incident opener (world view, approval queue, `openOrWake` over `incidents`) for demo mode (ANC-53)
 - ⬜ **[M]** Runs the full [docs/05 trace](05_Reference_Execution_Trace.md); outputs frozen into the doc
-- ⬜ **[M]** Reopen on second delay; approval invalidation on offer/spec revision
 
 ### 5C — Demo Mode & Replay
 - ✅ **[M]** Replay ordered events through `IncidentRuntime.ingestEvent()` with an event-time clock in memory or an isolated Postgres schema. Verify persisted incident, receipt, acceptance, forecast and sandbox dispatch outcomes. [Replay commands](../data/fixtures/demo-events/README.md)

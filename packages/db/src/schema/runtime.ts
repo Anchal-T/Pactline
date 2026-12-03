@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -42,6 +43,12 @@ export const domainEvents = pgTable(
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** Set with the insert; cleared once the runtime's incident trigger has run for this event. */
+    triggerPending: boolean("trigger_pending").notNull().default(false),
+    /** Failed trigger attempts so far; a failure defers the next attempt with backoff. */
+    triggerAttempts: integer("trigger_attempts").notNull().default(0),
+    /** When the pending trigger is next due. */
+    triggerDueAt: timestamp("trigger_due_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -51,6 +58,9 @@ export const domainEvents = pgTable(
       .on(t.dedupeKey)
       .where(sql`${t.dedupeKey} IS NOT NULL`),
     index("domain_events_project_occurred_idx").on(t.projectId, t.occurredAt),
+    index("domain_events_trigger_due_idx")
+      .on(t.triggerDueAt, t.id)
+      .where(sql`${t.triggerPending}`),
   ],
 );
 
@@ -269,5 +279,29 @@ export const entityRecordHistory = pgTable(
       sql`${t.operation} IN ('UPDATE', 'DELETE')`,
     ),
     check("entity_record_history_version_chk", sql`${t.version} > 0`),
+  ],
+);
+
+/**
+ * Operator output that exists only if its review commits: plan revisions and approval requests, inserted in the
+ * incident commit's transaction (ON CONFLICT (record_id) DO NOTHING). The human approval queue reads APPROVAL_REQUEST rows.
+ */
+export const incidentDecisionRecords = pgTable(
+  "incident_decision_records",
+  {
+    recordId: text("record_id").primaryKey(),
+    incidentId: text("incident_id")
+      .notNull()
+      .references(() => incidents.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    body: jsonb("body").$type<Record<string, unknown>>().notNull(),
+    recordedAt: timestamp("recorded_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull(),
+  },
+  (t) => [
+    index("incident_decision_records_incident_kind_idx").on(t.incidentId, t.kind, t.recordedAt),
+    check("incident_decision_records_kind_chk", sql`${t.kind} IN ('PLAN', 'APPROVAL_REQUEST')`),
   ],
 );

@@ -1,4 +1,4 @@
-import { canonicalJson, type IncidentId, type IncidentState, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId, type TransitionRequest } from "@pactline/domain";
+import { canonicalJson, type IncidentId, type NormalizedEvent, type IncidentState, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId, type TransitionRequest } from "@pactline/domain";
 import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/execution-gateway";
 
 /*
@@ -29,6 +29,13 @@ import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/
  * which the gateway's idempotency key turns into the existing receipt. A refused handoff has no receipt, so the
  * stamp also makes its incident due at once and refusedActions reports it, and the next review escalates.
  *
+ * Specialist dispatch: a decision's tasks are inserted into specialist_tasks in the same transaction as the incident
+ * commit (INSERT ... ON CONFLICT (task_id) DO NOTHING, ids derived from the incident version), so a crash cannot
+ * lose a dispatch and a lost lease dispatches nothing.
+ *
+ * Decision records (plan revisions, approval requests) are inserted in the same transaction too
+ * (INSERT INTO incident_decision_records ... ON CONFLICT (record_id) DO NOTHING).
+ *
  * Issue acknowledgement: refused handoffs (keyed by action_id) and UNCERTAIN/FAILED receipts (keyed by
  * receipt_id:status) stay on record for good, so every review would escalate again. A human acknowledges them explicitly
  * through IncidentRuntime.acknowledgeIssues, which rejects keys that are not issues of that incident, records
@@ -38,6 +45,30 @@ import type { ActionProposal, ActionReceipt, ExecutionGateway } from "@pactline/
  */
 
 export const pinsMatch = (a: StatePin, b: StatePin): boolean => canonicalJson(a) === canonicalJson(b);
+
+/**
+ * Why a specialist's reported input_versions contradict the task pin, or null. Only revisions both name are
+ * compared: specialists also report their own counters (commitment_count, vendor_registry, ...), and a pinned
+ * revision a specialist never reads cannot drift under it. The completion transaction still re-checks the whole
+ * pin against the world.
+ */
+export function pinConflict(reported: StatePin, pinned: StatePin): string | null {
+  for (const [key, value] of Object.entries(pinned)) {
+    const read = reported[key];
+    if (value !== undefined && read !== undefined && String(read) !== String(value)) return `read ${key}=${read}, pinned ${value}`;
+  }
+  return null;
+}
+
+/** Opens incidents for triggers (ANC-53 adds the Postgres opener). */
+export interface IncidentOpener {
+  /**
+   * Open `incident` if absent, or make the open incident due now, recording `cause` (an event id) in the same
+   * write. CLOSED when the incident exists and is closed (nothing written). HANDLED when `cause` already opened or
+   * woke an incident (nothing written), so a replayed trigger cannot act twice.
+   */
+  openOrWake(incident: IncidentRecord, now: Date, cause: string): Promise<"OPENED" | "WOKEN" | "CLOSED" | "HANDLED">;
+}
 
 export type LeaseToken = string & { readonly _brand: "LeaseToken" };
 
@@ -65,10 +96,19 @@ export interface IncidentQueue {
   /** Due: status <> 'CLOSED' AND next_review_at <= $now, oldest first. */
   claimDue(owner: string, now: Date, leaseMs: number, limit: number): Promise<Lease<IncidentRecord>[]>;
   /**
-   * CAS as above, recording `actions` for handoff in the same transaction. `next` must satisfy the invariant-8
-   * CHECK constraint, or the transaction fails and nothing is recorded.
+   * CAS as above, recording `actions` for handoff, queueing `tasks` and inserting `records` in the same
+   * transaction. `next` must satisfy the invariant-8 CHECK constraint, or the transaction fails and nothing is recorded.
    */
-  commit(lease: Lease<IncidentRecord>, now: Date, next: IncidentRecord, actions: readonly ActionProposal[]): Promise<CommitOutcome>;
+  commit(
+    lease: Lease<IncidentRecord>,
+    now: Date,
+    next: IncidentRecord,
+    actions: readonly ActionProposal[],
+    tasks: readonly TaskRecord[],
+    records: readonly DecisionRecord[],
+  ): Promise<CommitOutcome>;
+  /** Committed decision records of one kind for the incident, oldest first. */
+  decisionRecords(incidentId: IncidentId, kind: DecisionRecordKind): Promise<DecisionRecord[]>;
   /** Committed actions not yet handed to the gateway, oldest first. Includes ones left by a crashed worker. */
   pendingActions(limit: number): Promise<ActionProposal[]>;
   /**
@@ -105,6 +145,8 @@ export interface TaskRecord {
   input: unknown;
   /** Revisions the task must be answered against. */
   pin: StatePin;
+  /** Subject whose current revisions the pin is checked against on completion. */
+  subject_id?: string | null;
   status: TaskStatus;
   /** Claims so far, including ones whose worker died. Incremented by the claim. */
   attempts: number;
@@ -128,6 +170,8 @@ export interface TaskQueue {
    * `pin`: equal stores COMPLETED, drifted stores STALE (result kept, never executable). RETRY re-queues at retry_at.
    */
   complete(lease: Lease<TaskRecord>, now: Date, outcome: TaskOutcome): Promise<TaskStatus | "LEASE_LOST">;
+  /** Every task of the incident, oldest first: what the decider reads back as specialist results. */
+  forIncident(incidentId: IncidentId): Promise<TaskRecord[]>;
 }
 
 export interface ReceiptReader {
@@ -135,7 +179,7 @@ export interface ReceiptReader {
   unresolved(incidentId: IncidentId): Promise<ActionReceipt[]>;
 }
 
-export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED" | "ISSUE_ACKNOWLEDGED";
+export type AuditKind = "STALE_COMMIT" | "STALE_TASK_RESULT" | "DECISION_REJECTED" | "ACTION_REJECTED" | "ESCALATED" | "ISSUE_ACKNOWLEDGED" | "TRIGGER_FAILED";
 
 export interface AuditEntry {
   at: Date;
@@ -154,13 +198,57 @@ export type Outbox = Pick<ExecutionGateway, "authorize" | "enqueue" | "tickOutbo
 /** An action the decider wants. The runtime assigns action_id and incident_id so retries share one idempotency key. */
 export type ProposedAction = Omit<ActionProposal, "action_id" | "incident_id">;
 
+/** A specialist the decider wants run. The runtime assigns the task id, so a retried review dispatches nothing twice. */
+export interface TaskRequest {
+  specialist: SpecialistRole;
+  input: unknown;
+  pin: StatePin;
+  subject_id?: string | null;
+}
+
+export type DecisionRecordKind = "PLAN" | "APPROVAL_REQUEST";
+
+/**
+ * Operator output that must exist only if its review commits: a plan revision, or an approval request for the human
+ * queue. Inserted in the incident commit (ON CONFLICT (id) DO NOTHING), so a discarded review leaves nothing behind.
+ */
+export interface DecisionRecord {
+  id: string;
+  kind: DecisionRecordKind;
+  body: Record<string, unknown>;
+  /**
+   * A PLAN record makes its plan the subject's current plan revision when it commits, in the same transaction:
+   * `subject_revisions.plan_rev` becomes `plan_rev`, and granted approvals pinned to another plan are invalidated
+   * (invariant 4). Without this, an approval request pinned to the new plan could never authorize an action.
+   */
+  advances_plan_rev?: { subject_id: string; plan_rev: string };
+}
+
+/** The subject revisions a committed plan advances. In memory, MemoryGatewayStore; in Postgres, the commit's own transaction. */
+export interface PlanRevisionStore {
+  /** Make `planRev` the subject's current plan revision; a no-op when it already is. */
+  advancePlanRevision(subjectId: string, planRev: string, now: Date): Promise<void>;
+}
+
+/** What every decision may carry besides its kind: specialist tasks to queue and records to keep. */
+interface DecisionWrites {
+  tasks?: TaskRequest[];
+  records?: DecisionRecord[];
+}
+
 export type Decision =
-  | { kind: "HOLD"; next_review_at: Date; next_action?: string }
-  | { kind: "TRANSITION"; request: TransitionRequest; actions?: ProposedAction[] }
+  | ({ kind: "HOLD"; next_review_at: Date; next_action?: string } & DecisionWrites)
+  | ({ kind: "TRANSITION"; request: TransitionRequest; actions?: ProposedAction[] } & DecisionWrites)
   /** Chase the supplier and look again at next_review_at. The runtime escalates once the follow-up budget is spent. */
-  | { kind: "FOLLOW_UP"; action: ProposedAction; next_review_at: Date };
+  | ({ kind: "FOLLOW_UP"; action: ProposedAction; next_review_at: Date } & Pick<DecisionWrites, "records">);
 
 /** Read-only judgement over one due incident. Deterministic script in tests, OperatorDecider (LLM) in production. */
 export type Decider = (incident: IncidentRecord, now: Date) => Promise<Decision>;
 
 export type SpecialistRunner = (task: TaskRecord) => Promise<SpecialistResult>;
+
+/**
+ * Incident rules run on every newly stored event (docs/04 Observe -> Interpret): open an incident or make an open
+ * one due now. Must be idempotent, and must not run the decider or any specialist itself.
+ */
+export type IncidentTrigger = (event: NormalizedEvent, now: Date) => Promise<void>;

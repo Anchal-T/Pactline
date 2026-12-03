@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import type { NormalizedEvent } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { domainEvents, eventSeriesVersions } from "../schema/runtime.js";
@@ -100,6 +100,9 @@ export class PostgresEventStore {
           correlationId: event.correlation_id,
           payload: event.payload,
           taintedFields: event.tainted_fields,
+          triggerPending: true,
+          triggerDueAt: this.clock(),
+          createdAt: this.clock(),
         })
         .onConflictDoNothing({
           target: domainEvents.dedupeKey,
@@ -110,4 +113,63 @@ export class PostgresEventStore {
       return inserted.length === 0 ? "duplicate" : "stored";
     });
   }
+
+  /** Pending incident triggers due at `now`, earliest due first (TriggerLog). */
+  async pendingTriggers(now: Date, limit: number): Promise<PendingTrigger[]> {
+    const rows = await this.db
+      .select()
+      .from(domainEvents)
+      .where(and(eq(domainEvents.triggerPending, true), lte(domainEvents.triggerDueAt, now)))
+      .orderBy(asc(domainEvents.triggerDueAt), asc(domainEvents.id))
+      .limit(limit);
+    return rows.map(toPending);
+  }
+
+  /** The event's trigger if it is still pending, due or not (TriggerLog). */
+  async pendingTrigger(eventId: string): Promise<PendingTrigger | null> {
+    const [row] = await this.db
+      .select()
+      .from(domainEvents)
+      .where(and(eq(domainEvents.eventId, eventId), eq(domainEvents.triggerPending, true)));
+    return row ? toPending(row) : null;
+  }
+
+  async markTriggered(eventId: string): Promise<void> {
+    await this.db.update(domainEvents).set({ triggerPending: false }).where(eq(domainEvents.eventId, eventId));
+  }
+
+  /** Record a failed trigger attempt and when it is next due (TriggerLog). */
+  async deferTrigger(eventId: string, attempts: number, dueAt: Date): Promise<void> {
+    await this.db
+      .update(domainEvents)
+      .set({ triggerAttempts: attempts, triggerDueAt: dueAt })
+      .where(and(eq(domainEvents.eventId, eventId), eq(domainEvents.triggerPending, true)));
+  }
+}
+
+export interface PendingTrigger {
+  readonly event: NormalizedEvent;
+  readonly attempts: number;
+}
+
+function toPending(r: typeof domainEvents.$inferSelect): PendingTrigger {
+  return {
+    attempts: r.triggerAttempts,
+    event: {
+      event_id: r.eventId,
+      type: r.type,
+      project_id: r.projectId,
+      subject_type: r.subjectType,
+      subject_id: r.subjectId,
+      occurred_at: r.occurredAt,
+      received_at: r.receivedAt,
+      source: r.source,
+      source_event_id: r.sourceEventId,
+      source_version: r.sourceVersion,
+      evidence_ref: r.evidenceRef,
+      correlation_id: r.correlationId,
+      payload: r.payload,
+      tainted_fields: r.taintedFields,
+    },
+  };
 }

@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { IncidentStateMachine, type IncidentId, type IncidentState, type IncidentStatus, type SpecialistResult, type SpecialistRole, type StatePin, type TaskId } from "@pactline/domain";
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
-import { actionReceipts, incidentActionProposals, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
+import { actionReceipts, incidentActionProposals, incidentDecisionRecords, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
 
 /*
@@ -46,6 +47,17 @@ export interface ActionProposalRecord {
   recipient?: string;
   template_id?: string;
   metadata?: Record<string, unknown>;
+}
+
+export type DecisionRecordKind = "PLAN" | "APPROVAL_REQUEST";
+
+/** Mirrors the runtime's DecisionRecord: a plan revision or an approval request, kept only if its review commits. */
+export interface DecisionRecordRow {
+  id: string;
+  kind: DecisionRecordKind;
+  body: Record<string, unknown>;
+  /** A PLAN record's plan becomes the subject's current plan_rev in the commit (see advancePlanRevision). */
+  advances_plan_rev?: { subject_id: string; plan_rev: string };
 }
 
 export interface ActionHandoff {
@@ -110,12 +122,17 @@ export class PostgresIncidentQueue {
       }));
   }
 
-  /** Compare-and-set on lease token, lease expiry and version; the decided actions are recorded in the same transaction. */
+  /**
+   * Compare-and-set on lease token, lease expiry and version; the decided actions are recorded, the dispatched
+   * specialist tasks queued and the decision records (plans, approval requests) inserted in the same transaction.
+   */
   async commit(
     lease: SchedulerLease<SchedulerIncident>,
     now: Date,
     next: SchedulerIncident,
     actions: readonly ActionProposalRecord[],
+    tasks: readonly SchedulerTask[] = [],
+    records: readonly DecisionRecordRow[] = [],
   ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
       if (next.status !== lease.row.status) {
@@ -153,8 +170,29 @@ export class PostgresIncidentQueue {
             eq(incidents.version, lease.version),
           ),
         )
-        .returning({ id: incidents.id });
+        .returning({ id: incidents.id, projectId: incidents.projectId });
       if (updated.length === 0) return "LEASE_LOST";
+
+      if (tasks.length > 0) {
+        await tx
+          .insert(specialistTasks)
+          .values(
+            tasks.map((t) => ({
+              taskId: taskUuid(t.id),
+              incidentId: lease.row.id,
+              projectId: updated[0]!.projectId,
+              role: t.specialist,
+              objective: `${t.specialist} for ${lease.row.id}`,
+              inputPayload: { ...(t.input as Record<string, unknown>) },
+              statePin: { ...t.pin } as Record<string, unknown>,
+              pinSubjectId: t.subject_id ?? null,
+              status: TASK_STATUS.QUEUED,
+              availableAt: t.available_at,
+              createdAt: now,
+            })),
+          )
+          .onConflictDoNothing({ target: specialistTasks.taskId });
+      }
 
       if (actions.length > 0) {
         await tx
@@ -169,6 +207,13 @@ export class PostgresIncidentQueue {
           )
           .onConflictDoNothing({ target: incidentActionProposals.actionId });
       }
+      if (records.length > 0) {
+        await tx
+          .insert(incidentDecisionRecords)
+          .values(records.map((r) => ({ recordId: r.id, incidentId: lease.row.id, kind: r.kind, body: r.body, recordedAt: now })))
+          .onConflictDoNothing({ target: incidentDecisionRecords.recordId });
+        for (const r of records) if (r.advances_plan_rev) await advancePlanRevision(tx, r.advances_plan_rev.subject_id, r.advances_plan_rev.plan_rev, now);
+      }
       if (next.status !== lease.row.status) {
         await tx.insert(incidentAuditEvents).values({
           incidentId: lease.row.id,
@@ -182,6 +227,16 @@ export class PostgresIncidentQueue {
       }
       return "COMMITTED";
     });
+  }
+
+  /** Committed decision records of one kind for the incident, oldest first. */
+  async decisionRecords(incidentId: IncidentId, kind: DecisionRecordKind): Promise<DecisionRecordRow[]> {
+    const rows = await this.db
+      .select()
+      .from(incidentDecisionRecords)
+      .where(and(eq(incidentDecisionRecords.incidentId, incidentId), eq(incidentDecisionRecords.kind, kind)))
+      .orderBy(asc(incidentDecisionRecords.recordedAt), asc(incidentDecisionRecords.recordId));
+    return rows.map((r) => ({ id: r.recordId, kind: r.kind as DecisionRecordKind, body: r.body }));
   }
 
   async pendingActions(limit: number): Promise<ActionProposalRecord[]> {
@@ -266,6 +321,7 @@ export interface SchedulerTask {
   specialist: SpecialistRole;
   input: unknown;
   pin: StatePin;
+  subject_id?: string | null;
   status: SchedulerTaskStatus;
   attempts: number;
   available_at: Date;
@@ -280,6 +336,29 @@ export type SchedulerTaskOutcome =
   | { kind: "FAILED"; error: string };
 
 const TASK_STATUS = { QUEUED: "PENDING", RUNNING: "CLAIMED", COMPLETED: "COMPLETED", STALE: "STALE", FAILED: "FAILED" } as const;
+const FROM_DB: Record<string, SchedulerTaskStatus> = { PENDING: "QUEUED", CLAIMED: "RUNNING", COMPLETED: "COMPLETED", STALE: "STALE", FAILED: "FAILED", CANCELLED: "FAILED" };
+
+/** specialist_tasks.task_id is a UUID; runtime task ids are deterministic strings, so the UUID is derived from them. */
+export function taskUuid(id: string): string {
+  const h = createHash("sha256").update(id).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+function toTask(row: typeof specialistTasks.$inferSelect): SchedulerTask {
+  return {
+    id: row.taskId as TaskId,
+    incident_id: row.incidentId as IncidentId,
+    specialist: row.role as SpecialistRole,
+    input: row.inputPayload,
+    pin: row.statePin as StatePin,
+    subject_id: row.pinSubjectId,
+    status: FROM_DB[row.status] ?? "FAILED",
+    attempts: row.attemptCount,
+    available_at: row.availableAt,
+    result: row.resultEnvelope as SpecialistResult | null,
+    error: row.error,
+  };
+}
 
 export class PostgresTaskQueue {
   constructor(private readonly db: DB) {}
@@ -317,18 +396,7 @@ export class PostgresTaskQueue {
     return rows
       .sort((a, b) => a.availableAt.getTime() - b.availableAt.getTime())
       .map((row) => ({
-        row: {
-          id: row.taskId as TaskId,
-          incident_id: row.incidentId as IncidentId,
-          specialist: row.role as SpecialistRole,
-          input: row.inputPayload,
-          pin: row.statePin as StatePin,
-          status: "RUNNING",
-          attempts: row.attemptCount,
-          available_at: row.availableAt,
-          result: row.resultEnvelope as SpecialistResult | null,
-          error: row.error,
-        },
+        row: toTask(row),
         token: row.leaseToken as SchedulerLeaseToken,
         owner,
         expires_at: expires,
@@ -385,6 +453,16 @@ export class PostgresTaskQueue {
     });
   }
 
+  /** Every task of the incident, oldest first. */
+  async forIncident(incidentId: IncidentId): Promise<SchedulerTask[]> {
+    const rows = await this.db
+      .select()
+      .from(specialistTasks)
+      .where(eq(specialistTasks.incidentId, incidentId))
+      .orderBy(asc(specialistTasks.createdAt), asc(specialistTasks.taskId));
+    return rows.map(toTask);
+  }
+
   /** Null when every pinned revision is still current. A pin that cannot be checked counts as drifted. */
   private async pinDrift(tx: DrizzleTx, taskId: string, pin: StatePin): Promise<string | null> {
     const [task] = await tx.select({ subjectId: specialistTasks.pinSubjectId }).from(specialistTasks).where(eq(specialistTasks.taskId, taskId));
@@ -434,4 +512,32 @@ export class PostgresReceiptReader {
       return receipts;
     });
   }
+}
+
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+/**
+ * Invariant 4 for a committed plan: the subject's plan_rev becomes `planRev`, and every granted approval pinned to
+ * another plan is invalidated, in the caller's transaction. Approvals that pin no plan are unaffected. A no-op when
+ * the plan is already current, so a retried commit changes nothing.
+ */
+async function advancePlanRevision(tx: Tx, subjectId: string, planRev: string, now: Date): Promise<void> {
+  const [current] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).for("update");
+  if (current?.planRev === planRev) return;
+  if (current) {
+    await tx.update(subjectRevisions).set({ planRev, updatedAt: now }).where(eq(subjectRevisions.subjectId, subjectId));
+  } else {
+    // The pipeline's subject is the incident's PO line.
+    await tx.insert(subjectRevisions).values({ subjectId, subjectType: "POLine", planRev, updatedAt: now });
+  }
+  await tx
+    .update(approvals)
+    .set({ invalidatedAt: now, invalidationReason: `Plan revised to ${planRev}` })
+    .where(and(
+      eq(approvals.subjectId, subjectId),
+      eq(approvals.outcome, "GRANTED"),
+      isNull(approvals.invalidatedAt),
+      isNotNull(approvals.planRev),
+      ne(approvals.planRev, planRev),
+    ));
 }

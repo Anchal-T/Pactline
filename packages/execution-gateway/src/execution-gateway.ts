@@ -710,6 +710,17 @@ export class MemoryGatewayStore implements GatewayStore {
     });
   }
 
+  /**
+   * A committed plan becomes the subject's current plan revision. An approval pinned to another plan no longer
+   * matches the subject's pins, so the gateway refuses it from now on (invariant 4).
+   */
+  advancePlanRevision(subjectId: string, planRev: string): Promise<void> {
+    return this.transaction(async () => {
+      const current = this.revisions.get(subjectId) ?? {};
+      if (current.plan_rev !== planRev) this.revisions.set(subjectId, { ...current, plan_rev: planRev });
+    });
+  }
+
   setApproval(approval: Approval): Promise<void> {
     return this.transaction(async () => {
       this.approvals.set(approval.approval_id, approval);

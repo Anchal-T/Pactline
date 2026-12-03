@@ -1,11 +1,11 @@
 // IncidentRuntime — ingestEvent (Phase 2D) and the durable scheduler ticks (ANC-59)
 // Four stateless ticks driven by injected Clock per AGENTS.md §4
 
-import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent } from "@pactline/domain";
+import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
 import { propagateEvent, type EventPropagationDeps } from "./event-propagation.js";
-import { pinsMatch, type AuditKind, type AuditSink, type Decider, type Decision, type IncidentQueue, type IncidentRecord, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord } from "./ports.js";
+import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type DecisionRecord, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
 export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter } from "./event-propagation.js";
@@ -30,11 +30,70 @@ export interface EventStore {
   storeIfNew(event: NormalizedEvent, keys: EventKeys): Promise<StoreOutcome>;
 }
 
+/** A stored event whose incident trigger has not yet succeeded, and how many times it has failed. */
+export interface PendingTrigger {
+  readonly event: NormalizedEvent;
+  readonly attempts: number;
+}
+
+/**
+ * An event store that also records, in the same write as each stored event, that the event's incident trigger
+ * has not run yet (due now). The mark is cleared only after the trigger succeeds. A failed trigger is deferred
+ * with backoff, so it is retried by the redelivery of that event and by later ticks without ever holding back the
+ * triggers of other events. Required when the runtime has an onEvent trigger.
+ */
+export interface TriggerLog {
+  /** Pending triggers due at `now`, earliest due first. */
+  pendingTriggers(now: Date, limit: number): Promise<PendingTrigger[]>;
+  /** The event's trigger if it is still pending, due or not. */
+  pendingTrigger(eventId: string): Promise<PendingTrigger | null>;
+  markTriggered(eventId: string, now: Date): Promise<void>;
+  /** Record a failed attempt and when the trigger is next due. */
+  deferTrigger(eventId: string, attempts: number, dueAt: Date): Promise<void>;
+}
+
+const TRIGGER_LOG_METHODS = ["pendingTriggers", "pendingTrigger", "markTriggered", "deferTrigger"] as const;
+const isTriggerLog = (store: EventStore): store is EventStore & TriggerLog =>
+  TRIGGER_LOG_METHODS.every((m) => typeof (store as Partial<TriggerLog>)[m] === "function");
+
+/** Longest wait between retries of a failing trigger. */
+const MAX_TRIGGER_BACKOFF_MS = 6 * 3_600_000;
+
 /** In-process store. Atomic because nothing awaits between the check and the write. For tests and local runs. */
-export class MemoryEventStore implements EventStore {
+export class MemoryEventStore implements EventStore, TriggerLog {
   readonly events: NormalizedEvent[] = [];
   private readonly seen = new Set<string>();
   private readonly latestVersion = new Map<string, number>();
+  private readonly untriggered = new Map<string, { attempts: number; due: Date; seq: number }>();
+  private seq = 0;
+
+  constructor(private readonly clock: () => Date = () => new Date(0)) {}
+
+  async pendingTriggers(now: Date, limit: number): Promise<PendingTrigger[]> {
+    return this.events
+      .flatMap((event) => {
+        const mark = this.untriggered.get(event.event_id);
+        return mark && mark.due <= now ? [{ event, mark }] : [];
+      })
+      .sort((a, b) => a.mark.due.getTime() - b.mark.due.getTime() || a.mark.seq - b.mark.seq)
+      .slice(0, limit)
+      .map(({ event, mark }) => ({ event, attempts: mark.attempts }));
+  }
+
+  async pendingTrigger(eventId: string): Promise<PendingTrigger | null> {
+    const mark = this.untriggered.get(eventId);
+    const event = mark && this.events.find((e) => e.event_id === eventId);
+    return mark && event ? { event, attempts: mark.attempts } : null;
+  }
+
+  async markTriggered(eventId: string): Promise<void> {
+    this.untriggered.delete(eventId);
+  }
+
+  async deferTrigger(eventId: string, attempts: number, dueAt: Date): Promise<void> {
+    const mark = this.untriggered.get(eventId);
+    if (mark) this.untriggered.set(eventId, { ...mark, attempts, due: dueAt });
+  }
 
   async storeIfNew(event: NormalizedEvent, { dedupeKey, seriesKey }: EventKeys): Promise<StoreOutcome> {
     if (dedupeKey && this.seen.has(dedupeKey)) return "duplicate";
@@ -45,6 +104,7 @@ export class MemoryEventStore implements EventStore {
     }
     if (dedupeKey) this.seen.add(dedupeKey);
     this.events.push(event);
+    this.untriggered.set(event.event_id, { attempts: 0, due: this.clock(), seq: this.seq++ });
     return "stored";
   }
 }
@@ -94,6 +154,8 @@ export interface SchedulerDeps {
   audit: AuditSink;
   decide: Decider;
   runTask: SpecialistRunner;
+  /** Incident rules run on each newly stored event. Without it ingestEvent only stores. */
+  onEvent?: IncidentTrigger;
   policy?: Partial<SchedulerPolicy>;
 }
 
@@ -116,7 +178,13 @@ export class IncidentRuntime {
     private readonly propagation: EventPropagationDeps | null = null,
   ) {
     this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
+    if (scheduler?.onEvent && !isTriggerLog(eventStore)) throw new Error("An onEvent trigger needs an event store that keeps a TriggerLog");
+    // One owner for incident creation: with an onEvent trigger, propagation only records world facts (forecast,
+    // vendor commitment) and the trigger opens or wakes the PO line's incident.
+    this.propagationDeps = propagation && scheduler?.onEvent ? { ...propagation, incidents: undefined } : propagation;
   }
+
+  private readonly propagationDeps: EventPropagationDeps | null;
 
   /**
    * Ingest a normalized event
@@ -125,7 +193,13 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
-   * - Trigger incident rules based on event type
+   * - Run pending incident triggers (open an incident, or make an open one due), this event's included
+   * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it.
+   *   With an onEvent trigger, propagation records world facts only; the trigger alone opens or wakes incidents.
+   *
+   * The event is stored with its trigger marked pending in one write. This event's trigger runs first; a failure
+   * leaves the mark with a backoff, is reported as an ingestion failure, and is retried by the event's redelivery
+   * (a duplicate included) and by later ticks until it succeeds. Other due triggers run after it.
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
@@ -133,16 +207,20 @@ export class IncidentRuntime {
         dedupeKey: EventNormalizer.getDeduplicationKey(event),
         seriesKey: EventNormalizer.getSeriesKey(event),
       });
-      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
 
-      // Phase 2D Complete: Trigger incident rules
-      if (this.propagation) {
-        const propagationResult = await propagateEvent(event, this.propagation);
+      // Propagation (forecast and vendor commitment writes) runs for a newly stored event before the incident
+      // triggers, so a failed trigger can never skip it, and the trigger assesses against the updated forecast.
+      if (outcome === "stored" && this.propagationDeps) {
+        const propagationResult = await propagateEvent(event, this.propagationDeps);
         if (!propagationResult.success) {
           console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
         }
       }
+
+      const failed = await this.runPendingTriggers(event.event_id);
+      if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
+      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
 
       return {
         success: true,
@@ -165,6 +243,7 @@ export class IncidentRuntime {
    */
   async tickIncidents(): Promise<number> {
     const s = this.requireScheduler();
+    await this.runPendingTriggers();
     await this.drainActions(s);
     const reviewed = await this.oneAtATime(() => s.incidents.claimDue(s.workerId, this.clock.now(), this.policy.leaseMs, 1), (lease) => this.review(s, lease));
     await this.drainActions(s);
@@ -217,6 +296,37 @@ export class IncidentRuntime {
     return claimed;
   }
 
+  /**
+   * Run `first`'s trigger if it is still pending, then up to a batch of other due triggers, earliest due first.
+   * A mark is cleared only on success; a failure is deferred with exponential backoff (retryDelayMs doubling, at
+   * most 6 h), so failing events never hold back the others. Triggers are idempotent per event, so two workers
+   * retrying the same event is harmless. Returns `first`'s failure, if any.
+   */
+  private async runPendingTriggers(first?: string): Promise<{ error: string } | null> {
+    const trigger = this.scheduler?.onEvent;
+    const log = this.eventStore;
+    if (!trigger || !isTriggerLog(log)) return null;
+    const attempt = async ({ event, attempts }: PendingTrigger): Promise<string | null> => {
+      const now = this.clock.now();
+      try {
+        await trigger(event, now);
+        await log.markTriggered(event.event_id, now);
+        return null;
+      } catch (err) {
+        const backoff = Math.min(this.policy.retryDelayMs * 2 ** Math.min(attempts, 20), MAX_TRIGGER_BACKOFF_MS);
+        await log.deferTrigger(event.event_id, attempts + 1, new Date(now.getTime() + backoff));
+        await this.audit(this.scheduler!, "TRIGGER_FAILED", event.event_id, `Attempt ${attempts + 1}: ${errorMessage(err)}`);
+        return errorMessage(err);
+      }
+    };
+    const own = first ? await log.pendingTrigger(first) : null;
+    const ownError = own ? await attempt(own) : null;
+    for (const pending of await log.pendingTriggers(this.clock.now(), this.policy.batchSize)) {
+      if (pending.event.event_id !== first) await attempt(pending);
+    }
+    return ownError === null ? null : { error: ownError };
+  }
+
   private requireScheduler(): SchedulerDeps {
     if (!this.scheduler) throw new Error("IncidentRuntime was built without scheduler dependencies");
     return this.scheduler;
@@ -240,10 +350,10 @@ export class IncidentRuntime {
       plan = await this.preauthorize(s, incident, plan, now);
     }
 
-    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+    let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
     if (outcome === "APPROVAL_INVALID") {
       plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
-      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions);
+      outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
     }
     if (outcome !== "COMMITTED") {
       await this.audit(s, "STALE_COMMIT", incident.id, `Lease ${lease.token} lost before commit; decision discarded`);
@@ -282,7 +392,11 @@ export class IncidentRuntime {
     const next = ((): Plan | string => {
       switch (decision.kind) {
         case "HOLD":
-          return keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action });
+          return {
+            ...keep({ ...incident, failures: 0, next_review_at: decision.next_review_at, next_action: decision.next_action ?? incident.next_action }),
+            tasks: this.toTasks(incident, version, decision.tasks, now),
+            records: decision.records ?? [],
+          };
         case "FOLLOW_UP": {
           if (incident.follow_ups >= this.policy.maxFollowUps) {
             return this.escalate(incident, now, `Supplier silent after ${incident.follow_ups} follow-ups`);
@@ -291,6 +405,8 @@ export class IncidentRuntime {
           return {
             next: { ...incident, failures: 0, follow_ups: n, next_review_at: decision.next_review_at, next_action: incident.next_action ?? "Await supplier response" },
             actions: [this.toProposal(incident, `v${version + 1}:follow-up:${n}`, decision.action)],
+            tasks: [],
+            records: decision.records ?? [],
             notes: [],
           };
         }
@@ -310,6 +426,8 @@ export class IncidentRuntime {
               failures: 0,
             },
             actions: (decision.actions ?? []).map((a, i) => this.toProposal(incident, `v${version + 1}:${i}`, a)),
+            tasks: this.toTasks(incident, version, decision.tasks, now),
+            records: decision.records ?? [],
             notes: [],
           };
         }
@@ -346,12 +464,31 @@ export class IncidentRuntime {
     return {
       next: { ...incident, status, owner: this.policy.escalationOwner, blocker, next_review_at: this.after(now, this.policy.escalationReviewMs), follow_ups: 0, failures: 0 },
       actions: [],
+      tasks: [],
+      records: [],
       notes: [["ESCALATED", blocker]],
     };
   }
 
   private toProposal(incident: IncidentRecord, suffix: string, action: ProposedAction): ActionProposal {
     return { ...action, action_id: `${incident.id}:${suffix}`, incident_id: incident.id };
+  }
+
+  /** Ids derive from the version the commit creates, so a review retried after a lost lease dispatches nothing twice. */
+  private toTasks(incident: IncidentRecord, version: number, requests: readonly TaskRequest[] | undefined, now: Date): TaskRecord[] {
+    return (requests ?? []).map((r, i) => ({
+      id: `${incident.id}:v${version + 1}:task:${i}:${r.specialist}` as TaskId,
+      incident_id: incident.id,
+      specialist: r.specialist,
+      input: structuredClone(r.input),
+      pin: { ...r.pin },
+      subject_id: r.subject_id ?? null,
+      status: "QUEUED",
+      attempts: 0,
+      available_at: now,
+      result: null,
+      error: null,
+    }));
   }
 
   /** False when the lease was lost before the completion. */
@@ -368,8 +505,9 @@ export class IncidentRuntime {
     } else {
       try {
         const result = await s.runTask(structuredClone(task));
+        const conflict = result.status === "ERROR" ? null : pinConflict(result.input_versions, task.pin);
         if (result.status === "ERROR") outcome = retryOrFail("Specialist returned ERROR");
-        else if (!pinsMatch(result.input_versions, task.pin)) outcome = { kind: "STALE", result, reason: "Specialist read other revisions than the task pin" };
+        else if (conflict) outcome = { kind: "STALE", result, reason: `Specialist read other revisions than the task pin: ${conflict}` };
         else outcome = { kind: "RESULT", result };
       } catch (err) {
         outcome = retryOrFail(errorMessage(err));
@@ -397,9 +535,11 @@ const HELD: readonly IncidentStatus[] = ["ESCALATED", "BLOCKED"];
 interface Plan {
   next: IncidentRecord;
   actions: ActionProposal[];
+  tasks: TaskRecord[];
+  records: DecisionRecord[];
   notes: Array<[AuditKind, string]>;
 }
 
-const keep = (next: IncidentRecord): Plan => ({ next, actions: [], notes: [] });
+const keep = (next: IncidentRecord): Plan => ({ next, actions: [], tasks: [], records: [], notes: [] });
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));

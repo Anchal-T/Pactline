@@ -1,15 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import pg from "pg";
 import { asId, type ActivityId, type ApprovalId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId, type RevisionSubjectId } from "@pactline/domain";
 import {
+  approvals,
   createDb,
   migrate,
+  PostgresEventStore,
   PostgresGatewayStore,
   PostgresIncidentQueue,
   PostgresReceiptReader,
   PostgresTaskQueue,
   specialistTasks,
+  subjectRevisions,
+  taskUuid,
   WorldStore,
   type ActionProposalRecord,
   type DB,
@@ -77,7 +81,7 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
   });
 
   beforeEach(async () => {
-    await db.execute(sql`TRUNCATE TABLE incident_issue_acks, incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
+    await db.execute(sql`TRUNCATE TABLE domain_events, event_series_versions, incident_decision_records, incident_issue_acks, incident_action_proposals, action_receipts, specialist_tasks, incident_audit_events, approvals, incidents, subject_revisions, material_needs, equipment_packages, projects CASCADE`);
     await world.schedule.upsertProject({ id: ids.project, name: "Scheduler test" });
     await world.procurement.upsertEquipmentPackage({ id: ids.pkg, projectId: ids.project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: ids.need, projectId: ids.project, packageId: ids.pkg, activityId: asId<ActivityId>("act-sched"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
@@ -265,6 +269,114 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await tasks.complete(expired!, at(5 + LEASE_MS), { kind: "RESULT", result })).toBe("LEASE_LOST");
     const [reclaimed] = await tasks.claim("w2", at(5 + LEASE_MS), LEASE_MS, 1);
     expect(reclaimed?.row.attempts).toBe(2);
+  });
+
+  it("queues the tasks a commit dispatches in the same transaction, once, and reads them back per incident", async () => {
+    await openIncident("inc-d1");
+    await world.incidents.upsertSubjectRevisions({ subjectId: ids.pol, subjectType: "POLine", pins: { schedule_rev: "s1" }, now: T0 });
+    const dispatched = (id: string) => ({
+      id: id as never,
+      incident_id: asId<IncidentId>("inc-d1"),
+      specialist: "S2_INVESTIGATION" as const,
+      input: { po_line_id: ids.pol },
+      pin: { schedule_rev: "s1" },
+      subject_id: ids.pol,
+      status: "QUEUED" as const,
+      attempts: 0,
+      available_at: at(1),
+      result: null,
+      error: null,
+    });
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-d1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [dispatched("inc-d1:v2:task:0:S2_INVESTIGATION")])).toBe("LEASE_LOST");
+    expect(await tasks.forIncident(asId<IncidentId>("inc-d1"))).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    const task = dispatched("inc-d1:v3:task:0:S2_INVESTIGATION");
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [task, task])).toBe("COMMITTED");
+    const queued = await tasks.forIncident(asId<IncidentId>("inc-d1"));
+    expect(queued).toEqual([expect.objectContaining({ id: taskUuid(task.id), specialist: "S2_INVESTIGATION", status: "QUEUED", pin: { schedule_rev: "s1" }, subject_id: ids.pol })]);
+
+    const [claimed] = await tasks.claim("w2", at(LEASE_MS + 3), LEASE_MS, 1);
+    const result = { status: "OK", input_versions: { schedule_rev: "s1" } } as never;
+    expect(await tasks.complete(claimed!, at(LEASE_MS + 4), { kind: "RESULT", result })).toBe("COMPLETED");
+    expect((await tasks.forIncident(asId<IncidentId>("inc-d1")))[0]).toMatchObject({ status: "COMPLETED", result });
+  });
+
+  it("keeps decision records only for a committed review, once each, oldest first", async () => {
+    await openIncident("inc-r1");
+    const plan = { id: "plan:p1:r1", kind: "PLAN" as const, body: { plan_id: "p1", revision: 1 } };
+    const request = { id: "apr-req-inc-r1", kind: "APPROVAL_REQUEST" as const, body: { scope: "substitute_product" } };
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-r1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [], [plan, request])).toBe("LEASE_LOST");
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([]);
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan, request, plan])).toBe("COMMITTED");
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([plan]);
+    expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([request]);
+  });
+
+  it("makes a committed plan the subject's plan_rev and invalidates approvals pinned to another plan, only on commit", async () => {
+    await openIncident("inc-p1");
+    await world.incidents.upsertSubjectRevisions({ subjectId: ids.pol, subjectType: "POLine", pins: { config_rev: "1", plan_rev: "plan-old" }, now: T0 });
+    const grant = (id: string, plan_rev?: string) => world.incidents.createApproval({
+      id: asId<ApprovalId>(id), incidentId: asId<IncidentId>("inc-p1"), scope: "substitute_product", subjectId: ids.pol,
+      grantedBy: "eor-1", grantedRole: "ENGINEER_OF_RECORD", outcome: "GRANTED", grantedAt: T0, expiresAt: at(3_600_000),
+      pins: { config_rev: "1", ...(plan_rev ? { plan_rev } : {}) },
+    });
+    await grant("apr-old-plan", "plan-old");
+    await grant("apr-no-plan");
+    const plan = { id: "plan:plan-new:r2", kind: "PLAN" as const, body: { plan_id: "plan-new", revision: 2 }, advances_plan_rev: { subject_id: ids.pol, plan_rev: "plan-new" } };
+    const planRev = async () => (await db.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, ids.pol)))[0]?.planRev;
+    const invalidated = async () => (await db.select().from(approvals).where(isNotNull(approvals.invalidatedAt))).map((a) => a.id).sort();
+
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-p1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [], [plan])).toBe("LEASE_LOST");
+    expect(await planRev()).toBe("plan-old");
+    expect(await invalidated()).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan])).toBe("COMMITTED");
+    expect(await planRev()).toBe("plan-new");
+    // Only the approval pinned to the old plan is invalidated; one that pins no plan is unaffected.
+    expect(await invalidated()).toEqual(["apr-old-plan"]);
+
+    // An approval of the new plan survives a later commit of the same plan.
+    await grant("apr-new-plan", "plan-new");
+    const due = 48 * 3_600_000 + 1; // reviewed() sets the next review 48 h out
+    const [again] = await incidents.claimDue("w1", at(due), LEASE_MS, 10);
+    expect(await incidents.commit(again!, at(due + 1), reviewed(again!.row, 0), [], [], [plan])).toBe("COMMITTED");
+    expect(await invalidated()).toEqual(["apr-old-plan"]);
+  });
+
+  it("stores an event with its trigger pending in the same write, defers a failed one past later events, and clears it only when marked", async () => {
+    const events = new PostgresEventStore(db, () => T0);
+    const make = (n: number) => ({
+      event_id: `11111111-1111-5111-8111-11111111111${n}`, type: "VendorCommitmentChanged", project_id: ids.project, subject_type: "POLine", subject_id: ids.pol,
+      occurred_at: T0, received_at: T0, source: "vendor-email", source_event_id: `forecast-${n}-v1`, source_version: null, evidence_ref: null,
+      correlation_id: null, payload: { revised_arrival_date: "2027-01-07" }, tainted_fields: ["payload.revised_arrival_date"],
+    });
+    const [first, second] = [make(1), make(2)];
+    expect(await events.storeIfNew(first, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("stored");
+    expect(await events.storeIfNew(first, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("duplicate");
+    expect(await events.storeIfNew(second, { dedupeKey: "vendor-email:forecast-2-v1", seriesKey: null })).toBe("stored");
+    expect(await events.pendingTriggers(T0, 1)).toEqual([{ event: first, attempts: 0 }]);
+
+    // A failed trigger is deferred: the next batch of one reaches the later event instead of retrying it.
+    await events.deferTrigger(first.event_id, 1, at(60_000));
+    expect(await events.pendingTriggers(T0, 1)).toEqual([{ event: second, attempts: 0 }]);
+    expect(await events.pendingTrigger(first.event_id)).toEqual({ event: first, attempts: 1 });
+    expect(await events.pendingTriggers(at(60_000), 10)).toEqual([{ event: second, attempts: 0 }, { event: first, attempts: 1 }]);
+
+    await events.markTriggered(first.event_id);
+    await events.markTriggered(second.event_id);
+    expect(await events.pendingTriggers(at(60_000), 10)).toEqual([]);
+    expect(await events.pendingTrigger(first.event_id)).toBeNull();
   });
 
   it("reads UNCERTAIN and FAILED receipts for an incident", async () => {
