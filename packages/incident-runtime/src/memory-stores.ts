@@ -12,6 +12,7 @@ import {
   type Lease,
   type LeaseToken,
   pinsMatch,
+  type PlanRevisionStore,
   type ReceiptReader,
   type RefusedAction,
   type TaskOutcome,
@@ -93,10 +94,12 @@ export class MemoryIncidentQueue implements IncidentQueue {
   /**
    * `approvals` stands in for the approvals table; without it the flags stored on the record are used as-is.
    * `tasks` is the specialist_tasks table a commit queues dispatched tasks into; a commit with tasks needs it.
+   * `revisions` holds subject revisions (MemoryGatewayStore); a commit with a plan record needs it.
    */
   constructor(
     private readonly approvals?: (incident: IncidentRecord, now: Date) => ApprovalFlags,
     private readonly tasks?: MemoryTaskQueue,
+    private readonly revisions?: PlanRevisionStore,
   ) {}
 
   put(incident: IncidentRecord): void {
@@ -151,6 +154,8 @@ export class MemoryIncidentQueue implements IncidentQueue {
   ): Promise<CommitOutcome> {
     this.assertInvariant8(next);
     if (tasks.length > 0 && !this.tasks) throw new Error("MemoryIncidentQueue was built without a task table");
+    const plans = records.flatMap((r) => (r.advances_plan_rev ? [r.advances_plan_rev] : []));
+    if (plans.length > 0 && !this.revisions) throw new Error("MemoryIncidentQueue was built without a subject revisions store");
     if (this.table.holds(lease, now) && IncidentStateMachine.recheckTransition({ ...this.withApprovals(lease.row, now), version: lease.version }, next)) {
       return "APPROVAL_INVALID";
     }
@@ -159,6 +164,7 @@ export class MemoryIncidentQueue implements IncidentQueue {
       for (const action of actions) if (!this.actions.has(action.action_id)) this.actions.set(action.action_id, { action: structuredClone(action), handoff: null });
       for (const task of tasks) this.tasks!.insert(task);
       for (const record of records) if (!this.records.has(record.id)) this.records.set(record.id, { incident_id: lease.row.id, record: structuredClone(record) });
+      for (const plan of plans) await this.revisions!.advancePlanRevision(plan.subject_id, plan.plan_rev, now);
     }
     return outcome;
   }

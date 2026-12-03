@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import pg from "pg";
 import { asId, type ActivityId, type ApprovalId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId, type RevisionSubjectId } from "@pactline/domain";
 import {
+  approvals,
   createDb,
   migrate,
   PostgresEventStore,
@@ -11,6 +12,7 @@ import {
   PostgresReceiptReader,
   PostgresTaskQueue,
   specialistTasks,
+  subjectRevisions,
   taskUuid,
   WorldStore,
   type ActionProposalRecord,
@@ -316,6 +318,40 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan, request, plan])).toBe("COMMITTED");
     expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([plan]);
     expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([request]);
+  });
+
+  it("makes a committed plan the subject's plan_rev and invalidates approvals pinned to another plan, only on commit", async () => {
+    await openIncident("inc-p1");
+    await world.incidents.upsertSubjectRevisions({ subjectId: ids.pol, subjectType: "POLine", pins: { config_rev: "1", plan_rev: "plan-old" }, now: T0 });
+    const grant = (id: string, plan_rev?: string) => world.incidents.createApproval({
+      id: asId<ApprovalId>(id), incidentId: asId<IncidentId>("inc-p1"), scope: "substitute_product", subjectId: ids.pol,
+      grantedBy: "eor-1", grantedRole: "ENGINEER_OF_RECORD", outcome: "GRANTED", grantedAt: T0, expiresAt: at(3_600_000),
+      pins: { config_rev: "1", ...(plan_rev ? { plan_rev } : {}) },
+    });
+    await grant("apr-old-plan", "plan-old");
+    await grant("apr-no-plan");
+    const plan = { id: "plan:plan-new:r2", kind: "PLAN" as const, body: { plan_id: "plan-new", revision: 2 }, advances_plan_rev: { subject_id: ids.pol, plan_rev: "plan-new" } };
+    const planRev = async () => (await db.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, ids.pol)))[0]?.planRev;
+    const invalidated = async () => (await db.select().from(approvals).where(isNotNull(approvals.invalidatedAt))).map((a) => a.id).sort();
+
+    const [lost] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    await db.execute(sql`UPDATE incidents SET version = version + 1 WHERE id = 'inc-p1'`);
+    expect(await incidents.commit(lost!, at(1), reviewed(lost!.row, 0), [], [], [plan])).toBe("LEASE_LOST");
+    expect(await planRev()).toBe("plan-old");
+    expect(await invalidated()).toEqual([]);
+
+    const [lease] = await incidents.claimDue("w1", at(LEASE_MS + 1), LEASE_MS, 10);
+    expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan])).toBe("COMMITTED");
+    expect(await planRev()).toBe("plan-new");
+    // Only the approval pinned to the old plan is invalidated; one that pins no plan is unaffected.
+    expect(await invalidated()).toEqual(["apr-old-plan"]);
+
+    // An approval of the new plan survives a later commit of the same plan.
+    await grant("apr-new-plan", "plan-new");
+    const due = 48 * 3_600_000 + 1; // reviewed() sets the next review 48 h out
+    const [again] = await incidents.claimDue("w1", at(due), LEASE_MS, 10);
+    expect(await incidents.commit(again!, at(due + 1), reviewed(again!.row, 0), [], [], [plan])).toBe("COMMITTED");
+    expect(await invalidated()).toEqual(["apr-old-plan"]);
   });
 
   it("stores an event with its trigger pending in the same write, defers a failed one past later events, and clears it only when marked", async () => {

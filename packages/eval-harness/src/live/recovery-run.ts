@@ -120,7 +120,8 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
     events: [event("VendorCommitmentChanged:1", clock.now(), `Vendor moved ship date for ${SUBJECT} (2 chilled-water pumps) from 2026-12-28 to 2027-01-14. Need-on-site 2027-01-06.`)],
   };
   // The approvals table: an approval counts only once the engineer has granted it.
-  const incidents = new MemoryIncidentQueue(() => ({ has_valid_waiver: false, has_valid_approval: world.granted, approval_expired: false }));
+  // A committed plan advances the subject's plan_rev in the gateway's revisions.
+  const incidents = new MemoryIncidentQueue(() => ({ has_valid_waiver: false, has_valid_approval: world.granted, approval_expired: false }), undefined, store);
   incidents.put({
     id: INCIDENT,
     status: "DETECTED",

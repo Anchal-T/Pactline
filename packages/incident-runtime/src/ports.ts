@@ -216,6 +216,18 @@ export interface DecisionRecord {
   id: string;
   kind: DecisionRecordKind;
   body: Record<string, unknown>;
+  /**
+   * A PLAN record makes its plan the subject's current plan revision when it commits, in the same transaction:
+   * `subject_revisions.plan_rev` becomes `plan_rev`, and granted approvals pinned to another plan are invalidated
+   * (invariant 4). Without this, an approval request pinned to the new plan could never authorize an action.
+   */
+  advances_plan_rev?: { subject_id: string; plan_rev: string };
+}
+
+/** The subject revisions a committed plan advances. In memory, MemoryGatewayStore; in Postgres, the commit's own transaction. */
+export interface PlanRevisionStore {
+  /** Make `planRev` the subject's current plan revision; a no-op when it already is. */
+  advancePlanRevision(subjectId: string, planRev: string, now: Date): Promise<void>;
 }
 
 /** What every decision may carry besides its kind: specialist tasks to queue and records to keep. */

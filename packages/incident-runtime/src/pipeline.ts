@@ -219,12 +219,19 @@ export function approvalRequestRecordId(request: ApprovalRequest, committed: rea
 /**
  * The turn's plan and approval request, as records that commit with the incident. The plan is recorded every turn:
  * a replan is a new revision (a new id), an unchanged plan is the committed revision and its insert is a no-op.
+ * Committing a plan also makes it the subject's current plan_rev (DecisionRecord.advances_plan_rev).
  * The approval request is keyed by what it asks for (approvalRequestRecordId), so a retried commit stays a no-op.
  */
-function turnRecords(turn: Pick<OperatorTurnResult, "plan" | "approval_request">, requests: readonly DecisionRecord[], now: Date): DecisionRecord[] {
+function turnRecords(turn: Pick<OperatorTurnResult, "plan" | "approval_request">, subjectId: string, requests: readonly DecisionRecord[], now: Date): DecisionRecord[] {
   const records: DecisionRecord[] = [];
   if (turn.plan) {
-    records.push({ id: `plan:${turn.plan.plan_id}:r${turn.plan.revision}`, kind: "PLAN", body: structuredClone(turn.plan) as unknown as Record<string, unknown> });
+    records.push({
+      id: `plan:${turn.plan.plan_id}:r${turn.plan.revision}`,
+      kind: "PLAN",
+      body: structuredClone(turn.plan) as unknown as Record<string, unknown>,
+      // Approval requests pin plan_rev to this plan's id, so the subject's plan_rev must become it on commit.
+      advances_plan_rev: { subject_id: subjectId, plan_rev: turn.plan.plan_id },
+    });
   }
   if (turn.approval_request) {
     const id = approvalRequestRecordId(turn.approval_request, requests, now);
@@ -244,7 +251,7 @@ export function turnToDecision(
 ): Decision {
   const actions: ProposedAction[] = turn.decision.proposed_actions.map(({ action_id: _ignored, ...a }) => ({ ...a, actor: ctx.actor, subject_id: ctx.subject_id }));
   const tasks = ctx.tasks ?? [];
-  const records = turnRecords({ plan: turn.plan ?? null, approval_request: turn.approval_request ?? null }, ctx.requests ?? [], ctx.now);
+  const records = turnRecords({ plan: turn.plan ?? null, approval_request: turn.approval_request ?? null }, ctx.subject_id, ctx.requests ?? [], ctx.now);
   const next_review_at = new Date(ctx.now.getTime() + turn.decision.next_review_hours * 3_600_000);
   if (turn.transition) return { kind: "TRANSITION", request: turn.transition, actions, tasks, records };
   if (actions.length > 1) {

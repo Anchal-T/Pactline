@@ -97,8 +97,9 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
         return recovery?.options_hint?.length ? { ...recovery, incident_id: incident.id } : null;
       },
       run: (task) => planRecovery(task.input as PlanRecoveryInput, { ...s6, now }),
-      // Reports `<set>@<n>` and the scenario schedule it read through its own source.
-      ownVersions: ["requirement_rev", "schedule_rev"],
+      // Reports the requirement revision as `<set>@<n>`. schedule_rev stays comparable: S6 loads its schedule through
+      // its own source, so a schedule other than the pinned one must make the result STALE.
+      ownVersions: ["requirement_rev"],
     };
   }
   const s7 = deps.vendorPrequal;

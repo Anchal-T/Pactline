@@ -56,6 +56,8 @@ export interface DecisionRecordRow {
   id: string;
   kind: DecisionRecordKind;
   body: Record<string, unknown>;
+  /** A PLAN record's plan becomes the subject's current plan_rev in the commit (see advancePlanRevision). */
+  advances_plan_rev?: { subject_id: string; plan_rev: string };
 }
 
 export interface ActionHandoff {
@@ -210,6 +212,7 @@ export class PostgresIncidentQueue {
           .insert(incidentDecisionRecords)
           .values(records.map((r) => ({ recordId: r.id, incidentId: lease.row.id, kind: r.kind, body: r.body, recordedAt: now })))
           .onConflictDoNothing({ target: incidentDecisionRecords.recordId });
+        for (const r of records) if (r.advances_plan_rev) await advancePlanRevision(tx, r.advances_plan_rev.subject_id, r.advances_plan_rev.plan_rev, now);
       }
       if (next.status !== lease.row.status) {
         await tx.insert(incidentAuditEvents).values({
@@ -509,4 +512,32 @@ export class PostgresReceiptReader {
       return receipts;
     });
   }
+}
+
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+/**
+ * Invariant 4 for a committed plan: the subject's plan_rev becomes `planRev`, and every granted approval pinned to
+ * another plan is invalidated, in the caller's transaction. Approvals that pin no plan are unaffected. A no-op when
+ * the plan is already current, so a retried commit changes nothing.
+ */
+async function advancePlanRevision(tx: Tx, subjectId: string, planRev: string, now: Date): Promise<void> {
+  const [current] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).for("update");
+  if (current?.planRev === planRev) return;
+  if (current) {
+    await tx.update(subjectRevisions).set({ planRev, updatedAt: now }).where(eq(subjectRevisions.subjectId, subjectId));
+  } else {
+    // The pipeline's subject is the incident's PO line.
+    await tx.insert(subjectRevisions).values({ subjectId, subjectType: "POLine", planRev, updatedAt: now });
+  }
+  await tx
+    .update(approvals)
+    .set({ invalidatedAt: now, invalidationReason: `Plan revised to ${planRev}` })
+    .where(and(
+      eq(approvals.subjectId, subjectId),
+      eq(approvals.outcome, "GRANTED"),
+      isNull(approvals.invalidatedAt),
+      isNotNull(approvals.planRev),
+      ne(approvals.planRev, planRev),
+    ));
 }

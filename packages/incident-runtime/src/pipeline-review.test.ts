@@ -199,7 +199,9 @@ describe("operator records commit with the review", () => {
     };
     const clock = new VirtualClock(T0);
     const tasks = new MemoryTaskQueue();
-    const incidents = new MemoryIncidentQueue(undefined, tasks);
+    const revisions = new MemoryGatewayStore(() => clock.now());
+    await revisions.setRevisions("pol-1", { ...view.pins });
+    const incidents = new MemoryIncidentQueue(undefined, tasks, revisions);
     incidents.put(detected("inc-1"));
     const decide = operatorDecider({
       operator: { invoker: plan },
@@ -220,6 +222,8 @@ describe("operator records commit with the review", () => {
     expect(incidents.get("inc-1" as IncidentId)?.status).toBe("DETECTED");
     expect(await incidents.decisionRecords("inc-1" as IncidentId, "PLAN")).toEqual([]);
     expect(await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST")).toEqual([]);
+    // Nor does it advance the subject's plan revision.
+    expect(revisions.revisions.get("pol-1")?.plan_rev).toBe(view.pins.plan_rev);
 
     interfere = null;
     clock.advance(61_000); // the refused review's lease expires
@@ -231,6 +235,12 @@ describe("operator records commit with the review", () => {
     expect(await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST")).toEqual([
       expect.objectContaining({ kind: "APPROVAL_REQUEST", body: expect.objectContaining({ scope: "substitute_product", subject_id: "pol-1" }) }),
     ]);
+    // The committed plan is now the subject's plan revision, so an approval of the request's pins can authorize
+    // the action: the gateway compares exactly these pins with the subject's current revisions.
+    const [request] = await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST");
+    const planId = (plans[0]!.body as { plan_id: string }).plan_id;
+    expect((request!.body as { pins: { plan_rev: string } }).pins.plan_rev).toBe(planId);
+    expect(revisions.revisions.get("pol-1")).toEqual({ ...view.pins, plan_rev: planId });
   });
 });
 
