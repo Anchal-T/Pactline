@@ -7,8 +7,8 @@ import { MemoryGatewayStore } from "@pactline/execution-gateway";
 import { IncidentRuntime, MemoryEventStore, VirtualClock, type EventStore } from "./incident-runtime.js";
 import { MemoryAuditLog, MemoryIncidentQueue, MemoryReceiptReader, MemoryTaskQueue } from "./memory-stores.js";
 import { liveSpecialists } from "./live-specialists.js";
-import { delayIncidentTrigger, operatorDecider, pinStillCurrent, specialistRunner, type DelayImpact, type IncidentView } from "./pipeline.js";
-import type { Decider, IncidentRecord, Outbox, TaskRecord } from "./ports.js";
+import { approvalRequestRecordId, delayIncidentTrigger, operatorDecider, pinStillCurrent, specialistRunner, type DelayImpact, type IncidentView } from "./pipeline.js";
+import type { Decider, DecisionRecord, IncidentRecord, Outbox, TaskRecord } from "./ports.js";
 
 const T0 = "2026-12-14T09:05:00Z";
 const IMPACT: DelayImpact = { po_line_id: "pol-1", severity: "CRITICAL", required_qty: 2 };
@@ -55,7 +55,7 @@ const NO_OUTBOX: Outbox = {
   tickOutbox: async () => undefined,
 };
 
-function harness(decide: Decider, assess: () => Promise<DelayImpact | null>, events: EventStore & Partial<MemoryEventStore> = new MemoryEventStore()) {
+function harness(decide: Decider, assess: (e: NormalizedEvent) => Promise<DelayImpact | null>, events: EventStore & Partial<MemoryEventStore> = new MemoryEventStore()) {
   const clock = new VirtualClock(T0);
   const tasks = new MemoryTaskQueue();
   const incidents = new MemoryIncidentQueue(undefined, tasks);
@@ -71,7 +71,7 @@ function harness(decide: Decider, assess: () => Promise<DelayImpact | null>, eve
     runTask: async () => Promise.reject(new Error("no specialists")),
     onEvent: delayIncidentTrigger({ incidents, assess }),
   });
-  return { clock, tasks, incidents, audit, runtime };
+  return { clock, tasks, incidents, audit, runtime, events };
 }
 
 const holdForever: Decider = async (_i, now) => ({ kind: "HOLD", next_review_at: new Date(now.getTime() + 3_600_000) });
@@ -104,8 +104,49 @@ describe("durable incident triggers", () => {
     await h.runtime.ingestEvent(delay());
     fail = false;
     await h.runtime.tickIncidents();
+    // Backed off: not retried before its retry is due.
+    expect(h.incidents.get("inc:pol-1" as IncidentId)).toBeUndefined();
+    h.clock.advance(5 * 60_000);
+    await h.runtime.tickIncidents();
     expect(h.incidents.get("inc:pol-1" as IncidentId)?.status).toBe("DETECTED");
     expect(await (h as unknown as { runtime: IncidentRuntime }).runtime.tickIncidents()).toBe(0);
+  });
+
+  it("defers failing triggers so they never hold back later events", async () => {
+    const failing = new Set(Array.from({ length: 12 }, (_, i) => `pol-bad-${i}`));
+    const events = new MemoryEventStore(() => h.clock.now());
+    const h = harness(holdForever, async (e) => {
+      if (failing.has(e.subject_id)) throw new Error("unresolvable PO line");
+      return { ...IMPACT, po_line_id: e.subject_id };
+    }, events);
+    // More failing events than one batch (10), stored before a good one.
+    for (const [i, bad] of [...failing].entries()) {
+      await h.runtime.ingestEvent(delay({ event_id: `00000000-0000-5000-8000-0000000000${String(i).padStart(2, "0")}`, subject_id: bad, source_event_id: bad }));
+    }
+    const good = delay({ event_id: "22222222-2222-5222-8222-222222222222", subject_id: "pol-good", source_event_id: "good" });
+    expect(await h.runtime.ingestEvent(good)).toMatchObject({ success: true });
+    expect(h.incidents.get("inc:pol-good" as IncidentId)?.status).toBe("DETECTED");
+
+    // A later event that arrives while the failures are backing off is triggered on the next tick too.
+    const other = delay({ event_id: "33333333-3333-5333-8333-333333333333", subject_id: "pol-other", source_event_id: "other" });
+    await events.storeIfNew(other, { dedupeKey: "other", seriesKey: null });
+    await h.runtime.tickIncidents();
+    expect(h.incidents.get("inc:pol-other" as IncidentId)?.status).toBe("DETECTED");
+    // The failures were retried with backoff, not dropped.
+    expect((await events.pendingTrigger(delay({ event_id: "00000000-0000-5000-8000-000000000000" }).event_id))?.attempts).toBe(1);
+  });
+
+  it("does not open a new generation when an already-handled event is replayed after the incident closed", async () => {
+    const h = harness(holdForever, async () => IMPACT);
+    await h.runtime.ingestEvent(delay());
+    const opened = h.incidents.get("inc:pol-1" as IncidentId)!;
+    h.incidents.put({ ...opened, status: "CLOSED", accepted_qty: 2, next_review_at: null, owner: null, next_action: null });
+    // The pending mark failed to clear (or a second worker read it earlier): the same event runs again.
+    await delayIncidentTrigger({ incidents: h.incidents, assess: async () => IMPACT })(delay(), new Date(T0));
+    expect(h.incidents.get("inc:pol-1:2" as IncidentId)).toBeUndefined();
+    // A new delay still opens the next generation.
+    await h.runtime.ingestEvent(delay({ event_id: "44444444-4444-5444-8444-444444444444", source_event_id: "forecast-1-v2" }));
+    expect(h.incidents.get("inc:pol-1:2" as IncidentId)?.status).toBe("DETECTED");
   });
 
   it("refuses an onEvent trigger over an event store that cannot keep trigger work pending", () => {
@@ -190,6 +231,74 @@ describe("operator records commit with the review", () => {
     expect(await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST")).toEqual([
       expect.objectContaining({ kind: "APPROVAL_REQUEST", body: expect.objectContaining({ scope: "substitute_product", subject_id: "pol-1" }) }),
     ]);
+  });
+});
+
+describe("approval request records", () => {
+  const request = {
+    approval_request_id: "apr-req-inc-1-substitute_product-plan-r1", incident_id: "inc-1", recovery_plan_id: null, subject_id: "pol-1",
+    scope: "substitute_product", required_role: "ENGINEER_OF_RECORD", pins: { offer_rev: "o1", plan_rev: "plan-r1" },
+    expires_at: "2026-12-15T09:00:00.000Z", rationale: "r", evidence_refs: [],
+  } as never as Parameters<typeof approvalRequestRecordId>[0];
+  const record = (id: string, body = request): DecisionRecord => ({ id, kind: "APPROVAL_REQUEST", body: body as never });
+  const now = new Date(T0);
+
+  it("gives a request with changed pins a new record while re-asking for the same thing keeps one", () => {
+    const first = approvalRequestRecordId(request, [], now);
+    expect(approvalRequestRecordId({ ...request, rationale: "reworded", expires_at: "2026-12-16T00:00:00.000Z" }, [record(first)], now)).toBe(first);
+    const revised = approvalRequestRecordId({ ...request, pins: { ...request.pins, offer_rev: "o2" } }, [record(first)], now);
+    expect(revised).not.toBe(first);
+    expect(revised.startsWith(request.approval_request_id)).toBe(true);
+  });
+
+  it("issues the next generation once the committed copy has expired", () => {
+    const first = approvalRequestRecordId(request, [], now);
+    const later = new Date("2026-12-15T10:00:00Z");
+    expect(approvalRequestRecordId(request, [record(first)], later)).toBe(`${first}:2`);
+  });
+
+  it("keeps the replacement request with current pins in the human queue through the commit", async () => {
+    const tasks = new MemoryTaskQueue();
+    const incidents = new MemoryIncidentQueue(undefined, tasks);
+    incidents.put(detected("inc-1"));
+    const leaseAndCommit = async (pins: Record<string, string>, at: Date) => {
+      const body = { ...request, pins };
+      const [lease] = await incidents.claimDue("w1", at, 60_000, 1);
+      const committed = await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST");
+      const id = approvalRequestRecordId(body, committed, at);
+      await incidents.commit(lease!, at, { ...lease!.row, next_review_at: at }, [], [], [record(id, body)]);
+    };
+    await leaseAndCommit({ offer_rev: "o1", plan_rev: "plan-r1" }, now);
+    await leaseAndCommit({ offer_rev: "o2", plan_rev: "plan-r1" }, new Date(now.getTime() + 61_000));
+    const queue = await incidents.decisionRecords("inc-1" as IncidentId, "APPROVAL_REQUEST");
+    expect(queue.map((r) => (r.body as { pins: { offer_rev: string } }).pins.offer_rev)).toEqual(["o1", "o2"]);
+  });
+});
+
+describe("specialist versions in their own vocabulary", () => {
+  it("files own-vocabulary revisions apart from the subject pin, so a current result is not marked STALE", async () => {
+    const clock = new VirtualClock(T0);
+    const pin = { requirement_rev: "reqset-chwp-r3", schedule_rev: "sched-7" };
+    const tasks = new MemoryTaskQueue(() => pin);
+    const incidents = new MemoryIncidentQueue(undefined, tasks);
+    const registry = {
+      S3_COMPLIANCE: { prepare: () => ({}), ownVersions: ["requirement_rev", "config_rev"], run: async () => ({ status: "COMPLETED", input_versions: { requirement_rev: "3", config_rev: "1" } }) as never },
+      S6_RECOVERY_PLANNER: { prepare: () => ({}), ownVersions: ["requirement_rev"], run: async () => ({ status: "COMPLETED", input_versions: { requirement_rev: "reqset-chwp@3", schedule_rev: "sched-6" } }) as never },
+    };
+    const runtime = new IncidentRuntime(clock, new MemoryEventStore(), {
+      workerId: "w1", incidents, tasks, outbox: NO_OUTBOX, receipts: new MemoryReceiptReader(new MemoryGatewayStore()), audit: new MemoryAuditLog(), decide: holdForever, runTask: specialistRunner(registry),
+    });
+    const queued = (id: string, specialist: TaskRecord["specialist"]): TaskRecord => ({
+      id: id as TaskId, incident_id: "inc-1" as IncidentId, specialist, input: {}, pin, status: "QUEUED", attempts: 0, available_at: new Date(T0), result: null, error: null,
+    });
+    tasks.insert(queued("t-s3", "S3_COMPLIANCE"));
+    tasks.insert(queued("t-s6", "S6_RECOVERY_PLANNER"));
+    await runtime.tickTasks();
+    await runtime.tickTasks();
+    const [s3, s6] = await tasks.forIncident("inc-1" as IncidentId);
+    expect(s3).toMatchObject({ status: "COMPLETED", result: { input_versions: { "S3_COMPLIANCE.requirement_rev": "3", "S3_COMPLIANCE.config_rev": "1" } } });
+    // The subject-vocabulary key S6 still reports is compared: a schedule it read that is not the pinned one is STALE.
+    expect(s6).toMatchObject({ status: "STALE", result: { input_versions: { "S6_RECOVERY_PLANNER.requirement_rev": "reqset-chwp@3", schedule_rev: "sched-6" } } });
   });
 });
 

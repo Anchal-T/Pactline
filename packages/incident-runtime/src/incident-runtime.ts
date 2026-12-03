@@ -28,33 +28,69 @@ export interface EventStore {
   storeIfNew(event: NormalizedEvent, keys: EventKeys): Promise<StoreOutcome>;
 }
 
-/**
- * An event store that also records, in the same write as each stored event, that the event's incident trigger
- * has not run yet. The mark is cleared only after the trigger succeeds, so a failed trigger is retried by the next
- * delivery of any event and by every tickIncidents until it succeeds. Required when the runtime has an onEvent trigger.
- */
-export interface TriggerLog {
-  /** Stored events whose trigger has not yet succeeded, oldest first. */
-  pendingTriggers(limit: number): Promise<NormalizedEvent[]>;
-  markTriggered(eventId: string, now: Date): Promise<void>;
+/** A stored event whose incident trigger has not yet succeeded, and how many times it has failed. */
+export interface PendingTrigger {
+  readonly event: NormalizedEvent;
+  readonly attempts: number;
 }
 
+/**
+ * An event store that also records, in the same write as each stored event, that the event's incident trigger
+ * has not run yet (due now). The mark is cleared only after the trigger succeeds. A failed trigger is deferred
+ * with backoff, so it is retried by the redelivery of that event and by later ticks without ever holding back the
+ * triggers of other events. Required when the runtime has an onEvent trigger.
+ */
+export interface TriggerLog {
+  /** Pending triggers due at `now`, earliest due first. */
+  pendingTriggers(now: Date, limit: number): Promise<PendingTrigger[]>;
+  /** The event's trigger if it is still pending, due or not. */
+  pendingTrigger(eventId: string): Promise<PendingTrigger | null>;
+  markTriggered(eventId: string, now: Date): Promise<void>;
+  /** Record a failed attempt and when the trigger is next due. */
+  deferTrigger(eventId: string, attempts: number, dueAt: Date): Promise<void>;
+}
+
+const TRIGGER_LOG_METHODS = ["pendingTriggers", "pendingTrigger", "markTriggered", "deferTrigger"] as const;
 const isTriggerLog = (store: EventStore): store is EventStore & TriggerLog =>
-  typeof (store as Partial<TriggerLog>).pendingTriggers === "function" && typeof (store as Partial<TriggerLog>).markTriggered === "function";
+  TRIGGER_LOG_METHODS.every((m) => typeof (store as Partial<TriggerLog>)[m] === "function");
+
+/** Longest wait between retries of a failing trigger. */
+const MAX_TRIGGER_BACKOFF_MS = 6 * 3_600_000;
 
 /** In-process store. Atomic because nothing awaits between the check and the write. For tests and local runs. */
 export class MemoryEventStore implements EventStore, TriggerLog {
   readonly events: NormalizedEvent[] = [];
   private readonly seen = new Set<string>();
   private readonly latestVersion = new Map<string, number>();
-  private readonly untriggered = new Set<string>();
+  private readonly untriggered = new Map<string, { attempts: number; due: Date; seq: number }>();
+  private seq = 0;
 
-  async pendingTriggers(limit: number): Promise<NormalizedEvent[]> {
-    return this.events.filter((e) => this.untriggered.has(e.event_id)).slice(0, limit);
+  constructor(private readonly clock: () => Date = () => new Date(0)) {}
+
+  async pendingTriggers(now: Date, limit: number): Promise<PendingTrigger[]> {
+    return this.events
+      .flatMap((event) => {
+        const mark = this.untriggered.get(event.event_id);
+        return mark && mark.due <= now ? [{ event, mark }] : [];
+      })
+      .sort((a, b) => a.mark.due.getTime() - b.mark.due.getTime() || a.mark.seq - b.mark.seq)
+      .slice(0, limit)
+      .map(({ event, mark }) => ({ event, attempts: mark.attempts }));
+  }
+
+  async pendingTrigger(eventId: string): Promise<PendingTrigger | null> {
+    const mark = this.untriggered.get(eventId);
+    const event = mark && this.events.find((e) => e.event_id === eventId);
+    return mark && event ? { event, attempts: mark.attempts } : null;
   }
 
   async markTriggered(eventId: string): Promise<void> {
     this.untriggered.delete(eventId);
+  }
+
+  async deferTrigger(eventId: string, attempts: number, dueAt: Date): Promise<void> {
+    const mark = this.untriggered.get(eventId);
+    if (mark) this.untriggered.set(eventId, { ...mark, attempts, due: dueAt });
   }
 
   async storeIfNew(event: NormalizedEvent, { dedupeKey, seriesKey }: EventKeys): Promise<StoreOutcome> {
@@ -66,7 +102,7 @@ export class MemoryEventStore implements EventStore, TriggerLog {
     }
     if (dedupeKey) this.seen.add(dedupeKey);
     this.events.push(event);
-    this.untriggered.add(event.event_id);
+    this.untriggered.set(event.event_id, { attempts: 0, due: this.clock(), seq: this.seq++ });
     return "stored";
   }
 }
@@ -151,9 +187,9 @@ export class IncidentRuntime {
    * - Store event in append-only log
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
    *
-   * The event is stored with its trigger marked pending in one write. A trigger that fails leaves the mark, is
-   * reported as an ingestion failure, and is retried by any later delivery (a duplicate included) and by
-   * tickIncidents until it succeeds.
+   * The event is stored with its trigger marked pending in one write. This event's trigger runs first; a failure
+   * leaves the mark with a backoff, is reported as an ingestion failure, and is retried by the event's redelivery
+   * (a duplicate included) and by later ticks until it succeeds. Other due triggers run after it.
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
@@ -162,7 +198,7 @@ export class IncidentRuntime {
         seriesKey: EventNormalizer.getSeriesKey(event),
       });
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
-      const failed = (await this.runPendingTriggers()).find((f) => f.event_id === event.event_id);
+      const failed = await this.runPendingTriggers(event.event_id);
       if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
       if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
       return {
@@ -240,23 +276,34 @@ export class IncidentRuntime {
   }
 
   /**
-   * Run the trigger of every stored event still marked pending, oldest first, clearing each mark only on success.
-   * Triggers are idempotent, so two workers retrying the same event is harmless. Returns the failures.
+   * Run `first`'s trigger if it is still pending, then up to a batch of other due triggers, earliest due first.
+   * A mark is cleared only on success; a failure is deferred with exponential backoff (retryDelayMs doubling, at
+   * most 6 h), so failing events never hold back the others. Triggers are idempotent per event, so two workers
+   * retrying the same event is harmless. Returns `first`'s failure, if any.
    */
-  private async runPendingTriggers(): Promise<Array<{ event_id: string; error: string }>> {
+  private async runPendingTriggers(first?: string): Promise<{ error: string } | null> {
     const trigger = this.scheduler?.onEvent;
-    if (!trigger || !isTriggerLog(this.eventStore)) return [];
-    const failures: Array<{ event_id: string; error: string }> = [];
-    for (const event of await this.eventStore.pendingTriggers(this.policy.batchSize)) {
+    const log = this.eventStore;
+    if (!trigger || !isTriggerLog(log)) return null;
+    const attempt = async ({ event, attempts }: PendingTrigger): Promise<string | null> => {
+      const now = this.clock.now();
       try {
-        await trigger(event, this.clock.now());
-        await this.eventStore.markTriggered(event.event_id, this.clock.now());
+        await trigger(event, now);
+        await log.markTriggered(event.event_id, now);
+        return null;
       } catch (err) {
-        failures.push({ event_id: event.event_id, error: errorMessage(err) });
-        await this.audit(this.scheduler!, "TRIGGER_FAILED", event.event_id, errorMessage(err));
+        const backoff = Math.min(this.policy.retryDelayMs * 2 ** Math.min(attempts, 20), MAX_TRIGGER_BACKOFF_MS);
+        await log.deferTrigger(event.event_id, attempts + 1, new Date(now.getTime() + backoff));
+        await this.audit(this.scheduler!, "TRIGGER_FAILED", event.event_id, `Attempt ${attempts + 1}: ${errorMessage(err)}`);
+        return errorMessage(err);
       }
+    };
+    const own = first ? await log.pendingTrigger(first) : null;
+    const ownError = own ? await attempt(own) : null;
+    for (const pending of await log.pendingTriggers(this.clock.now(), this.policy.batchSize)) {
+      if (pending.event.event_id !== first) await attempt(pending);
     }
-    return failures;
+    return ownError === null ? null : { error: ownError };
   }
 
   private requireScheduler(): SchedulerDeps {

@@ -60,6 +60,16 @@ export function pinConflict(reported: StatePin, pinned: StatePin): string | null
   return null;
 }
 
+/** Opens incidents for triggers (ANC-53 adds the Postgres opener). */
+export interface IncidentOpener {
+  /**
+   * Open `incident` if absent, or make the open incident due now, recording `cause` (an event id) in the same
+   * write. CLOSED when the incident exists and is closed (nothing written). HANDLED when `cause` already opened or
+   * woke an incident (nothing written), so a replayed trigger cannot act twice.
+   */
+  openOrWake(incident: IncidentRecord, now: Date, cause: string): Promise<"OPENED" | "WOKEN" | "CLOSED" | "HANDLED">;
+}
+
 export type LeaseToken = string & { readonly _brand: "LeaseToken" };
 
 export interface Lease<T> {

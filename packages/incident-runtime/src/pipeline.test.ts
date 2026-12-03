@@ -71,9 +71,9 @@ describe("task dispatch through the incident commit", () => {
 
   it("opens an incident once and wakes it afterwards", async () => {
     const incidents = new MemoryIncidentQueue();
-    expect(await incidents.openOrWake({ ...incident, next_review_at: NOW }, NOW)).toBe("OPENED");
+    expect(await incidents.openOrWake({ ...incident, next_review_at: NOW }, NOW, "evt-1")).toBe("OPENED");
     const later = new Date(NOW.getTime() + 1000);
-    expect(await incidents.openOrWake({ ...incident, status: "DETECTED" }, later)).toBe("WOKEN");
+    expect(await incidents.openOrWake({ ...incident, status: "DETECTED" }, later, "evt-2")).toBe("WOKEN");
     expect(incidents.get(INC)?.next_review_at).toEqual(later);
   });
 });

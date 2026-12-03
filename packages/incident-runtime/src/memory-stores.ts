@@ -104,17 +104,23 @@ export class MemoryIncidentQueue implements IncidentQueue {
     this.table.put(incident);
   }
 
+  /** Event id -> the incident it opened or woke. */
+  readonly causes = new Map<string, IncidentId>();
+
   /**
    * Opens `incident` if its id is new, or makes the open incident with that id due now (bumping its version, so a
-   * review in flight cannot commit over the news). A closed incident is left alone.
+   * review in flight cannot commit over the news). A closed incident is left alone. An event that already opened or
+   * woke an incident is HANDLED, so a replayed trigger cannot act twice.
    */
-  async openOrWake(incident: IncidentRecord, now: Date): Promise<"OPENED" | "WOKEN" | "CLOSED"> {
+  async openOrWake(incident: IncidentRecord, now: Date, cause: string): Promise<"OPENED" | "WOKEN" | "CLOSED" | "HANDLED"> {
+    if (this.causes.has(cause)) return "HANDLED";
     const current = this.table.get(incident.id);
+    if (current?.status === "CLOSED") return "CLOSED";
+    this.causes.set(cause, incident.id);
     if (!current) {
       this.put(incident);
       return "OPENED";
     }
-    if (current.status === "CLOSED") return "CLOSED";
     this.table.put({ ...current, next_review_at: now });
     return "WOKEN";
   }

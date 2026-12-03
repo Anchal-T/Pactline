@@ -45,6 +45,10 @@ export const domainEvents = pgTable(
       .default(sql`'[]'::jsonb`),
     /** Set with the insert; cleared once the runtime's incident trigger has run for this event. */
     triggerPending: boolean("trigger_pending").notNull().default(false),
+    /** Failed trigger attempts so far; a failure defers the next attempt with backoff. */
+    triggerAttempts: integer("trigger_attempts").notNull().default(0),
+    /** When the pending trigger is next due. */
+    triggerDueAt: timestamp("trigger_due_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -54,8 +58,8 @@ export const domainEvents = pgTable(
       .on(t.dedupeKey)
       .where(sql`${t.dedupeKey} IS NOT NULL`),
     index("domain_events_project_occurred_idx").on(t.projectId, t.occurredAt),
-    index("domain_events_trigger_pending_idx")
-      .on(t.createdAt, t.id)
+    index("domain_events_trigger_due_idx")
+      .on(t.triggerDueAt, t.id)
       .where(sql`${t.triggerPending}`),
   ],
 );

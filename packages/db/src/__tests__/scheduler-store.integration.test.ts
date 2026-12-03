@@ -318,18 +318,29 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([request]);
   });
 
-  it("stores an event with its trigger pending in the same write and clears it only when marked", async () => {
+  it("stores an event with its trigger pending in the same write, defers a failed one past later events, and clears it only when marked", async () => {
     const events = new PostgresEventStore(db, () => T0);
-    const event = {
-      event_id: "11111111-1111-5111-8111-111111111111", type: "VendorCommitmentChanged", project_id: ids.project, subject_type: "POLine", subject_id: ids.pol,
-      occurred_at: T0, received_at: T0, source: "vendor-email", source_event_id: "forecast-1-v1", source_version: null, evidence_ref: null,
+    const make = (n: number) => ({
+      event_id: `11111111-1111-5111-8111-11111111111${n}`, type: "VendorCommitmentChanged", project_id: ids.project, subject_type: "POLine", subject_id: ids.pol,
+      occurred_at: T0, received_at: T0, source: "vendor-email", source_event_id: `forecast-${n}-v1`, source_version: null, evidence_ref: null,
       correlation_id: null, payload: { revised_arrival_date: "2027-01-07" }, tainted_fields: ["payload.revised_arrival_date"],
-    };
-    expect(await events.storeIfNew(event, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("stored");
-    expect(await events.storeIfNew(event, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("duplicate");
-    expect(await events.pendingTriggers(10)).toEqual([event]);
-    await events.markTriggered(event.event_id);
-    expect(await events.pendingTriggers(10)).toEqual([]);
+    });
+    const [first, second] = [make(1), make(2)];
+    expect(await events.storeIfNew(first, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("stored");
+    expect(await events.storeIfNew(first, { dedupeKey: "vendor-email:forecast-1-v1", seriesKey: null })).toBe("duplicate");
+    expect(await events.storeIfNew(second, { dedupeKey: "vendor-email:forecast-2-v1", seriesKey: null })).toBe("stored");
+    expect(await events.pendingTriggers(T0, 1)).toEqual([{ event: first, attempts: 0 }]);
+
+    // A failed trigger is deferred: the next batch of one reaches the later event instead of retrying it.
+    await events.deferTrigger(first.event_id, 1, at(60_000));
+    expect(await events.pendingTriggers(T0, 1)).toEqual([{ event: second, attempts: 0 }]);
+    expect(await events.pendingTrigger(first.event_id)).toEqual({ event: first, attempts: 1 });
+    expect(await events.pendingTriggers(at(60_000), 10)).toEqual([{ event: second, attempts: 0 }, { event: first, attempts: 1 }]);
+
+    await events.markTriggered(first.event_id);
+    await events.markTriggered(second.event_id);
+    expect(await events.pendingTriggers(at(60_000), 10)).toEqual([]);
+    expect(await events.pendingTrigger(first.event_id)).toBeNull();
   });
 
   it("reads UNCERTAIN and FAILED receipts for an incident", async () => {

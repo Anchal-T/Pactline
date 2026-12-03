@@ -71,6 +71,8 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
         return requirement_set_id && product_config_id ? { requirement_set_id, product_config_id, case_id: incident.id } : null;
       },
       run: (task) => runCompliance(task.input as ComplianceInput, { ...s3, now }),
+      // Reports the requirement set and configuration revision numbers, not the subject's revision ids.
+      ownVersions: ["requirement_rev", "config_rev"],
     };
   }
   const s5 = deps.leadTime;
@@ -95,6 +97,8 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
         return recovery?.options_hint?.length ? { ...recovery, incident_id: incident.id } : null;
       },
       run: (task) => planRecovery(task.input as PlanRecoveryInput, { ...s6, now }),
+      // Reports `<set>@<n>` and the scenario schedule it read through its own source.
+      ownVersions: ["requirement_rev", "schedule_rev"],
     };
   }
   const s7 = deps.vendorPrequal;
@@ -114,6 +118,8 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
     registry.S8_QUOTE_LEVELING = {
       prepare: (view, incident): LevelQuotesInput | null => (view.refs?.quotes ? { ...view.refs.quotes, case_id: incident.id } : null),
       run: (task) => levelQuotes(task.input as LevelQuotesInput, { ...s8, now }),
+      // Reports the scope ref it levelled against as requirement_rev.
+      ownVersions: ["requirement_rev"],
     };
   }
   return registry;

@@ -57,6 +57,13 @@
       "when": 1795880000000,
       "tag": "0007_trigger_log_decision_records",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795890000000,
+      "tag": "0008_trigger_backoff",
+      "breakpoints": true
     }
   ]
 }

@@ -6,10 +6,12 @@
 //   tickOutbox   -> ExecutionGateway: RBAC, approval pins, idempotent receipts                  Act / Coordinate
 // The decider and every specialist only read. Their output becomes durable state solely through the runtime's
 // compare-and-set commits, and external effects solely through the gateway.
+import { createHash } from "node:crypto";
 import type { IncidentId, IncidentSeverity, NormalizedEvent, SpecialistResult, StatePin } from "@pactline/domain";
 import {
   OperatorDecider,
   OperatorSpecialistSchema,
+  type ApprovalRequest,
   type ForecastLeadTimeInput,
   type ModelUsage,
   type OperatorDeciderOptions,
@@ -26,6 +28,7 @@ import type {
   Decider,
   Decision,
   DecisionRecord,
+  IncidentOpener,
   IncidentQueue,
   IncidentRecord,
   IncidentTrigger,
@@ -73,16 +76,33 @@ export interface SpecialistEntry {
   prepare(view: IncidentView, incident: IncidentRecord): unknown;
   /** Answer a claimed task. Read-only: no world writes and no external credentials. */
   run(task: TaskRecord): Promise<SpecialistResult>;
+  /**
+   * Revision keys this specialist reports in its own vocabulary rather than as the subject's revision ids (S3
+   * reports requirement_rev as the set's revision number, S6 as `<set>@<n>`, S8 as the scope ref). The runner
+   * files them under `<specialist>.<key>`, kept for audit, so they are never compared with the subject pin. The
+   * subject revisions themselves are still checked: at completion against the store, and whenever the result is read.
+   */
+  readonly ownVersions?: readonly string[];
 }
 
 export type SpecialistRegistry = Readonly<Partial<Record<OperatorSpecialist, SpecialistEntry>>>;
 
-/** tickTasks' runner over the registry. A task for an unregistered specialist fails through the runtime's retry budget. */
+/**
+ * tickTasks' runner over the registry. A task for an unregistered specialist fails through the runtime's retry
+ * budget. Reported versions in the specialist's own vocabulary are namespaced (see SpecialistEntry.ownVersions); the
+ * rest are compared with the task pin by the runtime.
+ */
 export function specialistRunner(registry: SpecialistRegistry): SpecialistRunner {
   return async (task) => {
     const entry = registry[task.specialist as OperatorSpecialist];
     if (!entry) throw new Error(`No specialist registered for ${task.specialist}`);
-    return entry.run(structuredClone(task));
+    const result = await entry.run(structuredClone(task));
+    const own = new Set(entry.ownVersions ?? []);
+    if (own.size === 0) return result;
+    const input_versions = Object.fromEntries(
+      Object.entries(result.input_versions).map(([key, value]) => [own.has(key) ? `${task.specialist}.${key}` : key, value]),
+    ) as StatePin;
+    return { ...result, input_versions };
   };
 }
 
@@ -128,6 +148,7 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
   return async (incident, now) => {
     const view = await deps.world.view(incident, now);
     const plans = await deps.incidents.decisionRecords(incident.id, "PLAN");
+    const requests = await deps.incidents.decisionRecords(incident.id, "APPROVAL_REQUEST");
     const snapshot: OperatorWorldSnapshot = {
       incident: { ...incident, version: 1, severity: view.severity, project_id: view.project_id, package_id: view.package_id, po_line_id: view.po_line_id },
       subject_id: view.subject_id,
@@ -143,7 +164,7 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
     };
     const { turn, model_usage } = await operator.decide(snapshot);
     deps.onTurn?.(turn, model_usage);
-    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, tasks: dispatch(deps.registry, turn.decision.parallel_specialists, view, incident) });
+    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, requests, tasks: dispatch(deps.registry, turn.decision.parallel_specialists, view, incident) });
   };
 }
 
@@ -177,16 +198,37 @@ function dispatch(registry: SpecialistRegistry, wanted: readonly OperatorSpecial
 }
 
 /**
+ * Record id of an approval request: what a human would approve (subject, scope, role, recovery plan and every
+ * pinned revision), so a request with changed pins is a new record while re-asking for the same thing is not. A
+ * request whose committed copy has expired by `now` gets the next generation (`:2`, `:3`, ...), so the queue
+ * always holds a live copy with the current expiry.
+ */
+export function approvalRequestRecordId(request: ApprovalRequest, committed: readonly DecisionRecord[], now: Date): string {
+  const pins = Object.entries(request.pins).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b));
+  const what = JSON.stringify([request.subject_id, request.scope, request.required_role, request.recovery_plan_id, pins]);
+  const base = `${request.approval_request_id}:${createHash("sha256").update(what).digest("hex").slice(0, 16)}`;
+  const expired = (id: string) => {
+    const copy = committed.find((r) => r.id === id);
+    return copy !== undefined && new Date(String(copy.body.expires_at)).getTime() <= now.getTime();
+  };
+  let id = base;
+  for (let generation = 2; expired(id); generation++) id = `${base}:${generation}`;
+  return id;
+}
+
+/**
  * The turn's plan and approval request, as records that commit with the incident. The plan is recorded every turn:
  * a replan is a new revision (a new id), an unchanged plan is the committed revision and its insert is a no-op.
+ * The approval request is keyed by what it asks for (approvalRequestRecordId), so a retried commit stays a no-op.
  */
-function turnRecords(turn: Pick<OperatorTurnResult, "plan" | "approval_request">): DecisionRecord[] {
+function turnRecords(turn: Pick<OperatorTurnResult, "plan" | "approval_request">, requests: readonly DecisionRecord[], now: Date): DecisionRecord[] {
   const records: DecisionRecord[] = [];
   if (turn.plan) {
     records.push({ id: `plan:${turn.plan.plan_id}:r${turn.plan.revision}`, kind: "PLAN", body: structuredClone(turn.plan) as unknown as Record<string, unknown> });
   }
   if (turn.approval_request) {
-    records.push({ id: turn.approval_request.approval_request_id, kind: "APPROVAL_REQUEST", body: structuredClone(turn.approval_request) as unknown as Record<string, unknown> });
+    const id = approvalRequestRecordId(turn.approval_request, requests, now);
+    records.push({ id, kind: "APPROVAL_REQUEST", body: structuredClone(turn.approval_request) as unknown as Record<string, unknown> });
   }
   return records;
 }
@@ -198,11 +240,11 @@ function turnRecords(turn: Pick<OperatorTurnResult, "plan" | "approval_request">
  */
 export function turnToDecision(
   turn: Pick<OperatorTurnResult, "decision" | "transition"> & Partial<Pick<OperatorTurnResult, "plan" | "approval_request">>,
-  ctx: { now: Date; actor: string; subject_id: string; tasks?: TaskRequest[] },
+  ctx: { now: Date; actor: string; subject_id: string; tasks?: TaskRequest[]; requests?: readonly DecisionRecord[] },
 ): Decision {
   const actions: ProposedAction[] = turn.decision.proposed_actions.map(({ action_id: _ignored, ...a }) => ({ ...a, actor: ctx.actor, subject_id: ctx.subject_id }));
   const tasks = ctx.tasks ?? [];
-  const records = turnRecords({ plan: turn.plan ?? null, approval_request: turn.approval_request ?? null });
+  const records = turnRecords({ plan: turn.plan ?? null, approval_request: turn.approval_request ?? null }, ctx.requests ?? [], ctx.now);
   const next_review_at = new Date(ctx.now.getTime() + turn.decision.next_review_hours * 3_600_000);
   if (turn.transition) return { kind: "TRANSITION", request: turn.transition, actions, tasks, records };
   if (actions.length > 1) {
@@ -227,7 +269,7 @@ export interface DelayImpact {
 }
 
 export interface DelayTriggerDeps {
-  readonly incidents: { openOrWake(incident: IncidentRecord, now: Date): Promise<"OPENED" | "WOKEN" | "CLOSED"> };
+  readonly incidents: IncidentOpener;
   readonly assess: (event: NormalizedEvent) => Promise<DelayImpact | null>;
   /**
    * Incident id for the delay. Default: derived from the resolved internal PO line, never from event fields a
@@ -244,7 +286,9 @@ const MAX_GENERATIONS = 1_000;
  * Incident rule for vendor commitment changes on a PO line: a WARNING or CRITICAL impact opens a DETECTED incident
  * due now, or makes the open one due now so the operator sees the news (a MITIGATED incident reopens through that
  * review). NONE and FLOAT_ABSORBED open nothing (scenario 1). Once a line's incident is CLOSED, a later delay opens
- * the next generation (`inc:<po line>`, `inc:<po line>:2`, ...).
+ * the next generation (`inc:<po line>`, `inc:<po line>:2`, ...). Every open or wake records the event that caused
+ * it, so replaying an event that was already handled (a retry after its pending mark failed to clear, or a second
+ * worker) is a no-op rather than a new generation.
  */
 export function delayIncidentTrigger(deps: DelayTriggerDeps): IncidentTrigger {
   const incidentId = deps.incidentId ?? ((impact: DelayImpact) => `inc:${impact.po_line_id}`);
@@ -272,6 +316,7 @@ export function delayIncidentTrigger(deps: DelayTriggerDeps): IncidentTrigger {
           failures: 0,
         },
         now,
+        event.event_id,
       );
       if (outcome !== "CLOSED") return;
     }
