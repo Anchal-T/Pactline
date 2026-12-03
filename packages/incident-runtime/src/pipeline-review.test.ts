@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { asId, type ActivityId, type IncidentId, type NormalizedEvent, type SourceRef, type TaskId } from "@pactline/domain";
 import { loadLeadTimeData, type OperatorDeciderOptions, type RecoverySource } from "@pactline/agent-workers";
 import { MemoryGatewayStore } from "@pactline/execution-gateway";
-import { IncidentRuntime, MemoryEventStore, VirtualClock, type EventStore } from "./incident-runtime.js";
+import { IncidentRuntime, MemoryEventStore, VirtualClock, type EventPropagationDeps, type EventStore } from "./incident-runtime.js";
 import { MemoryAuditLog, MemoryIncidentQueue, MemoryReceiptReader, MemoryTaskQueue } from "./memory-stores.js";
 import { liveSpecialists } from "./live-specialists.js";
 import { approvalRequestRecordId, delayIncidentTrigger, operatorDecider, pinStillCurrent, specialistRunner, type DelayImpact, type IncidentView } from "./pipeline.js";
@@ -55,7 +55,7 @@ const NO_OUTBOX: Outbox = {
   tickOutbox: async () => undefined,
 };
 
-function harness(decide: Decider, assess: (e: NormalizedEvent) => Promise<DelayImpact | null>, events: EventStore & Partial<MemoryEventStore> = new MemoryEventStore()) {
+function harness(decide: Decider, assess: (e: NormalizedEvent) => Promise<DelayImpact | null>, events: EventStore & Partial<MemoryEventStore> = new MemoryEventStore(), propagation: EventPropagationDeps | null = null) {
   const clock = new VirtualClock(T0);
   const tasks = new MemoryTaskQueue();
   const incidents = new MemoryIncidentQueue(undefined, tasks);
@@ -70,7 +70,7 @@ function harness(decide: Decider, assess: (e: NormalizedEvent) => Promise<DelayI
     decide,
     runTask: async () => Promise.reject(new Error("no specialists")),
     onEvent: delayIncidentTrigger({ incidents, assess }),
-  });
+  }, propagation);
   return { clock, tasks, incidents, audit, runtime, events };
 }
 
@@ -93,6 +93,28 @@ describe("durable incident triggers", () => {
     // Retried once and done: a third delivery runs nothing.
     fail = true;
     expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: true, duplicate: true });
+  });
+
+  it("propagates a newly stored event even when its incident trigger fails, and only once", async () => {
+    const propagated: string[] = [];
+    const propagation = {
+      clock: { now: () => new Date(T0) },
+      // Propagation reads the PO line first; recording the read shows it ran. Unknown line: it stops there.
+      worldState: { getPOLineForecast: async (id: string) => { propagated.push(id); return null; } },
+      worldStateWriter: {}, incidents: {},
+    } as unknown as EventPropagationDeps;
+    let fail = true;
+    const h = harness(holdForever, async () => {
+      if (fail) throw new Error("schedule engine unavailable");
+      return IMPACT;
+    }, new MemoryEventStore(), propagation);
+    expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: false });
+    expect(propagated).toEqual(["pol-1"]);
+    fail = false;
+    expect(await h.runtime.ingestEvent(delay())).toMatchObject({ success: true, duplicate: true });
+    expect(h.incidents.get("inc:pol-1" as IncidentId)?.status).toBe("DETECTED");
+    // The redelivery retried the trigger but did not propagate the same event twice.
+    expect(propagated).toEqual(["pol-1"]);
   });
 
   it("retries a failed trigger on the next tickIncidents when the event is never redelivered", async () => {
@@ -265,6 +287,39 @@ describe("approval request records", () => {
     const first = approvalRequestRecordId(request, [], now);
     const later = new Date("2026-12-15T10:00:00Z");
     expect(approvalRequestRecordId(request, [record(first)], later)).toBe(`${first}:2`);
+  });
+
+  it("pins the tasks a replanning turn dispatches to the plan its commit makes current, so they are not STALE", async () => {
+    const usage = { model: "scripted", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 };
+    const view: IncidentView = { severity: "CRITICAL", project_id: "proj-1", package_id: "pkg-1", po_line_id: "pol-1", subject_id: "pol-1", pins: { plan_rev: "plan-r1", schedule_rev: "s1" }, recent_events: [] };
+    const replan: NonNullable<OperatorDeciderOptions["invoker"]> = async () => ({
+      result: {
+        action_kind: "TRANSITION", next_status: "INVESTIGATING", reason: "replan", next_action: "Investigate", next_review_hours: 2,
+        parallel_specialists: ["S1_DELIVERY_RISK"], proposed_actions: [], replan_reason: "New plan",
+        replan_steps: [{ step_id: "s1", seq: 1, kind: "SPECIALIST_CALL", title: "S1", depends_on: [], status: "PENDING", rationale: "risk", evidence_refs: [] }],
+      } as never,
+      usage,
+    });
+    const clock = new VirtualClock(T0);
+    const tasks = new MemoryTaskQueue();
+    const revisions = new MemoryGatewayStore(() => clock.now());
+    await revisions.setRevisions("pol-1", { ...view.pins });
+    const incidents = new MemoryIncidentQueue(undefined, tasks, revisions);
+    incidents.put(detected("inc-2"));
+    const decide = operatorDecider({
+      operator: { invoker: replan }, clock, world: { view: async () => view },
+      registry: { S1_DELIVERY_RISK: { prepare: () => ({ po_line_id: "pol-1" }), run: async () => Promise.reject(new Error("not run")) } },
+      tasks, receipts: new MemoryReceiptReader(new MemoryGatewayStore()), incidents,
+    });
+    const runtime = new IncidentRuntime(clock, new MemoryEventStore(), {
+      workerId: "w1", incidents, tasks, outbox: NO_OUTBOX, receipts: new MemoryReceiptReader(new MemoryGatewayStore()), audit: new MemoryAuditLog(), decide, runTask: async () => Promise.reject(new Error("none")),
+    });
+    await runtime.tickIncidents();
+    const [task] = await tasks.forIncident("inc-2" as IncidentId);
+    const current = revisions.revisions.get("pol-1")!;
+    expect(current.plan_rev).not.toBe(view.pins.plan_rev);
+    expect(task!.pin.plan_rev).toBe(current.plan_rev);
+    expect(pinStillCurrent(task!.pin, current)).toBe(true);
   });
 
   it("keeps the replacement request with current pins in the human queue through the commit", async () => {

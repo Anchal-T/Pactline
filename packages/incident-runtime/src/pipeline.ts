@@ -164,7 +164,10 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
     };
     const { turn, model_usage } = await operator.decide(snapshot);
     deps.onTurn?.(turn, model_usage);
-    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, requests, tasks: dispatch(deps.registry, turn.decision.parallel_specialists, view, incident) });
+    // A turn that (re)plans commits its plan as the subject's plan_rev, so the tasks it dispatches are pinned to that
+    // plan; pinned to the old one, they would fail the completion check and come back STALE.
+    const committed = turn.plan ? { ...view, pins: { ...view.pins, plan_rev: turn.plan.plan_id } } : view;
+    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, requests, tasks: dispatch(deps.registry, turn.decision.parallel_specialists, committed, incident) });
   };
 }
 

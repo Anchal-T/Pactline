@@ -189,7 +189,7 @@ export class IncidentRuntime {
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
-   * - Then, if configured, propagate the event to its incident rules (EventPropagationDeps)
+   * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it
    *
    * The event is stored with its trigger marked pending in one write. This event's trigger runs first; a failure
    * leaves the mark with a backoff, is reported as an ingestion failure, and is retried by the event's redelivery
@@ -202,17 +202,19 @@ export class IncidentRuntime {
         seriesKey: EventNormalizer.getSeriesKey(event),
       });
       if (outcome === "out_of_order") return { success: true, event_id: event.event_id, out_of_order: true };
-      const failed = await this.runPendingTriggers(event.event_id);
-      if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
-      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
 
-      // Phase 2D Complete: Trigger incident rules
-      if (this.propagation) {
+      // Propagation (forecast and vendor commitment writes) runs for a newly stored event before the incident
+      // triggers, so a failed trigger can never skip it, and the trigger assesses against the updated forecast.
+      if (outcome === "stored" && this.propagation) {
         const propagationResult = await propagateEvent(event, this.propagation);
         if (!propagationResult.success) {
           console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
         }
       }
+
+      const failed = await this.runPendingTriggers(event.event_id);
+      if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
+      if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
 
       return {
         success: true,
