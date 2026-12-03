@@ -16,8 +16,11 @@ import {
   registerForecastLeadTimeTool,
   registerInvestigateTool,
 } from "./tools/index.js";
+import { registerFindEquivalentsTool } from "./tools/find-equivalents.js";
 import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
+import { createWorldStoreReceivingLoader, postgresConfigApprovalReader } from "@pactline/agent-workers";
+import { optionalNameplateReader, registerVerifyReceiptTool } from "./tools/verify-receipt.js";
 
 const server = new McpServer({
   name: "pactline",
@@ -30,6 +33,7 @@ const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRep
 
 registerCheckSubmittalTool(server, () => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
 registerDeliveryRiskTool(server);
+registerFindEquivalentsTool(server);
 registerLevelQuotesTool(server);
 registerInvestigateTool(server, () => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));
 registerForecastLeadTimeTool(server, () => ({
@@ -43,11 +47,18 @@ registerPrequalifyVendorTool(server, vendorPrequalificationDeps(process.env.PACT
 
 // Tools still to be registered (each calls into @pactline/incident-runtime):
 // server.tool("analyze_schedule_impact",   ...)
-// server.tool("find_alternatives",         ...)
 // server.tool("get_incident_status",       ...)
 // server.tool("submit_approval",           ...)
 
 registerPlanRecoveryTool(server);
+registerVerifyReceiptTool(server, () => ({
+  load: createWorldStoreReceivingLoader(
+    () => new ProcurementRepo(getDb()),
+    () => new EngineeringRepo(getDb()),
+    () => postgresConfigApprovalReader(getDb()),
+  ),
+  reader: optionalNameplateReader(),
+}));
 const transport = new StdioServerTransport();
 await server.connect(transport);
 console.error("Pactline MCP server running on stdio");
