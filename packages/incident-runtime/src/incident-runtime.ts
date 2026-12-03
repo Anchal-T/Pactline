@@ -1,7 +1,7 @@
 // IncidentRuntime — ingestEvent (Phase 2D) and the durable scheduler ticks (ANC-59)
 // Four stateless ticks driven by injected Clock per AGENTS.md §4
 
-import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
+import { EventNormalizer, IncidentStateMachine, validateEventTimestampOrder, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
 import { propagateEvent, type EventPropagationDeps } from "./event-propagation.js";
@@ -203,6 +203,9 @@ export class IncidentRuntime {
    */
   async ingestEvent(event: NormalizedEvent): Promise<IngestionResult> {
     try {
+      const validationError = validateEventTimestampOrder(event.occurred_at, event.received_at) ?? EventNormalizer.validatePayload(event);
+      if (validationError) return { success: false, event_id: event.event_id, error: validationError };
+
       const outcome = await this.eventStore.storeIfNew(event, {
         dedupeKey: EventNormalizer.getDeduplicationKey(event),
         seriesKey: EventNormalizer.getSeriesKey(event),
