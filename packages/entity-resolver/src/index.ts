@@ -24,3 +24,4 @@ export {
   type ResolverRecord,
 } from "./matcher.js";
 export { detectConflicts, type AssertionWitness, type DisagreementRaised } from "./conflicts.js";
+export { matchVendorIdentity, VENDOR_REGISTRY_IDS, VENDOR_REGISTRY_ID_FORMATS, type VendorIdentity } from "./vendor.js";

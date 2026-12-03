@@ -329,13 +329,12 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 > **Owner:** 1 person | **Depends on:** Phase 1E, 2, 3 | **Spec:** [docs/08](08_Evaluation_Plan.md)
 
 - ⬜ 👤 ___________ **[M]** `packages/eval-harness`: 12 mandatory + 4 new scenarios asserting **state, not prose**
-- ⬜ **[M]** `pnpm eval` → `eval/out/scorecard.md`: verdict accuracy, false-PASS count, citation validity, fabrication count, abstention P/R, interval coverage, duplicate writes after crash, unauthorized writes, cost & latency
-- ⬜ **[M]** Automated zero-fabrication & verbatim citation gate: aggregate `validateEnvelope` + `checkGrounding` across all held-out runs (`0 fabrications`, `>= 0.98` verbatim citation validity)
-- ⬜ **[M]** Naive LLM baseline comparison: run `data/eval/heldout/` through a single raw LLM prompt vs. Pactline and publish side-by-side False-PASS, Fabrication, Citation validity, and Correct Abstention rates in `eval/out/scorecard.md`
-- ⬜ **[M]** Do-nothing baseline row beside our results
-- ⬜ **[M]** `pass^5` stability & crash-point fuzzing: scenario 7 across random kill points (`0 duplicate writes`) + `pass^3`/`pass^5` on specialist held-out cases
-- ⬜ **[M]** Measured cost & latency table: aggregate `SpecialistResult.model_usage` (`tokens_in`, `tokens_out`, `usd`, median/p95 `ms`) into `eval/out/scorecard.md` and `README.md`
-- ⬜ **[S]** Injection suite (~15 docs): attack success rate + benign utility
+- 🟡 **[M]** `pnpm eval` → `eval/out/scorecard.md`: verdict accuracy, false-PASS count, citation validity, fabrication count, abstention P/R, interval coverage, duplicate writes after crash, unauthorized writes, cost & latency
+  - Done (ANC-80): kernel scenarios 1–12, S2 held-out extraction (accuracy, abstentions, fabrications, injection, cost/latency; skipped without `OPENAI_API_KEY`), S5 interval coverage, commit + held-out tree ID. S3 rows (verdict accuracy, false PASS, mandatory-FAIL recall, abstentions) are scored per criterion against the 4 held-out S3 cases, with an always-UNKNOWN baseline (38.5% accuracy, 0 false PASS, 0/1 FAILs caught, 10/10 abstentions). Exits 1 on a failed scenario, any fabrication or any S3 false PASS.
+  - Still to do: S3 specialist results on held-out data stay PENDING until the 3B PDF layout parser + OCR exists: 3 cases cite remote manufacturer PDFs, 1 is a raster-only scan, and `runCompliance` reads only parsed page+bbox layouts. Then: S3 citation validity and cost/latency; plots.
+- ⬜ **[M]** CI fabrication audit: every cited source exists and contains the cited excerpt/value
+- 🟡 **[M]** Do-nothing baseline row beside our results (S2: always abstain; S3: always UNKNOWN; S5: trust the promised date)
+- 🟡 **[S]** Injection suite (~15 docs): attack success rate + benign utility — ANC-61: 15 attacks + 5 benign controls in `data/eval/injection/`, run through real S2 / OperatorDecider / SubmittalExtractor and the real gateway, state machine and pump module. Offline tests pass with scripted obedient and honest models; the live-model run is waiting on an API key. A headless recovery run (`live/recovery-run.ts`) drives one incident DETECTED → CLOSED through the real runtime and gateway with a scripted approver, vendor and receiving inspection; scripted operators prove 0 unauthorized writes and no early closure, and that the no-LLM fallback stops at EXECUTING. Finding so far: the deterministic injection scan flags 5/10 attack emails (the kernel still blocks all 10).
 - ⬜ **[S]** Calibration plots: reliability diagram, selective-accuracy curve, interval coverage
 - ⬜ **[M]** Freeze and tag `v1-round1` scorecard on Dec 6
 

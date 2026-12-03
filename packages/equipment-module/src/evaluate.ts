@@ -63,12 +63,13 @@ export function evaluateGeneric(requirement: GenericRequirement, attributes: Att
       if (unit !== requirement.unit) {
         return unknown(`"${requirement.property}" is stated in ${unit ?? "no unit"}, requirement uses ${requirement.unit}`, refs);
       }
-      const pass = compare(value, requirement.comparison);
+      const margin = comparisonMargin(value, comparison);
       return {
-        result: pass ? "PASS" : "FAIL",
+        result: margin >= -EPSILON ? "PASS" : "FAIL",
         explanation: `${requirement.property} = ${value} ${unit}; required ${describe(requirement.comparison)} ${unit}`,
         evidenceRefs: refs,
         observed: value,
+        margin,
       };
     }
     case "STRING_MATCH": {
@@ -122,6 +123,8 @@ export function toFinding(
         evidenceRefs: [attribute.evidenceRef],
       };
     }
+    const verdict = evaluate();
+    return { ...base, ...verdict, evidenceRefs: [...new Set([...verdict.evidenceRefs, attribute.evidenceRef])] };
   }
   return { ...base, ...evaluate() };
 }
@@ -133,16 +136,16 @@ export function overallStatus(findings: readonly ComplianceFinding[]): Complianc
   return "COMPLIANT";
 }
 
-function compare(value: number, comparison: NumericComparison): boolean {
+function comparisonMargin(value: number, comparison: NumericComparison): number {
   switch (comparison.op) {
     case "GTE":
-      return value >= comparison.value - EPSILON;
+      return value - comparison.value;
     case "LTE":
-      return value <= comparison.value + EPSILON;
+      return comparison.value - value;
     case "EQ":
-      return Math.abs(value - comparison.value) <= EPSILON;
+      return -Math.abs(value - comparison.value);
     case "RANGE":
-      return value >= comparison.min - EPSILON && value <= comparison.max + EPSILON;
+      return Math.min(value - comparison.min, comparison.max - value);
   }
 }
 

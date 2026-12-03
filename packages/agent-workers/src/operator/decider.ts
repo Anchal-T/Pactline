@@ -202,7 +202,7 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
   }
 
   if (incident.status === "AWAITING_APPROVAL") {
-    if (snapshot.pins.approval_id) {
+    if (snapshot.approval_id) {
       return {
         action_kind: "TRANSITION",
         next_status: "EXECUTING",
@@ -305,7 +305,7 @@ export class OperatorDecider {
       // Ensure we reference the latest plan revision in approval pins
       const approvalPins = {
         ...snapshot.pins,
-        plan_rev: nextPlan?.revision ?? snapshot.pins.plan_rev,
+        plan_rev: nextPlan?.plan_id ?? snapshot.pins.plan_rev,
       };
       
       approvalRequest = buildApprovalRequest({

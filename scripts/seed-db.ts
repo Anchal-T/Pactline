@@ -29,7 +29,7 @@ async function main() {
     console.log(`Applied ${applied.length} migrations:`, applied);
 
     console.log("\nSeeding database...");
-    const summary = await seed(dbHandle.db, ROOT);
+    const summary = await seed(dbHandle.db, ROOT, { sampleIncidents: true });
     
     console.log("\n✅ Seed completed successfully!");
     console.log("────────────────────────────────");

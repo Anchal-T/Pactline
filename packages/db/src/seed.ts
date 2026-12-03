@@ -59,7 +59,11 @@ export function transcriptionDocuments(reference: Json): Array<{ document: typeo
   }));
 }
 
-export async function seed(db: DB, root: string): Promise<SeedSummary> {
+/**
+ * `sampleIncidents` adds the dashboard sample incidents. Off by default: the demo replay, eval scenarios and
+ * integration tests need the canonical world with no pre-existing incidents.
+ */
+export async function seed(db: DB, root: string, opts: { sampleIncidents?: boolean } = {}): Promise<SeedSummary> {
   const schedule = read(root, "data/fixtures/project-schedule.json");
   const procurement = read(root, "data/fixtures/equipment-packages.json");
   const reference = read(root, "data/specs/pump-reference.json");
@@ -324,8 +328,8 @@ export async function seed(db: DB, root: string): Promise<SeedSummary> {
         .onConflictDoNothing();
     }
 
-    // Seed sample incidents for dashboard
-    const incidentCount = await seedIncidents(tx, projectId);
+    // Sample incidents for the dashboard (opt-in, see above)
+    const incidentCount = opts.sampleIncidents ? await seedIncidents(tx, projectId) : 0;
 
     return {
       project: projectId,

@@ -1,5 +1,5 @@
 // Integration test against the real Neon database, isolated in a throwaway schema that is dropped afterwards.
-// Skipped when no database URL is configured.
+// Prefers the isolated TEST_DATABASE_URL branch (as CI sets); skipped when no database URL is configured.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import * as t from "../src/schema/index.js";
 
 const ROOT = join(__dirname, "..", "..", "..");
 if (existsSync(join(ROOT, ".env"))) process.loadEnvFile(join(ROOT, ".env"));
-const URL_ = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
+const URL_ = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 const SCHEMA = `pl_test_${process.pid}_${Date.now().toString(36)}`;
 
 describe.skipIf(!URL_)("world store on Neon", () => {

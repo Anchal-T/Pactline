@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { SubmittalExtractor } from "@pactline/agent-workers";
+import { optionalSubmittalExtractor } from "./check-submittal.js";
 import { optionalQuoteModel } from "./forecast-lead-time.js";
 import { optionalExtractionModel } from "./investigate.js";
 
@@ -13,11 +15,13 @@ describe("MCP tool model wiring", () => {
     process.env.OPENAI_API_KEY = "test-key-not-used";
     expect(optionalQuoteModel()?.schema).toBe("quote_lead_time_extraction");
     expect(optionalExtractionModel()?.schema).toBe("vendor_email_extraction");
+    expect(optionalSubmittalExtractor()).toBeInstanceOf(SubmittalExtractor);
   });
 
   it("configures no model without an API key, so text is reported unread rather than guessed", () => {
     delete process.env.OPENAI_API_KEY;
     expect(optionalQuoteModel()).toBeUndefined();
     expect(optionalExtractionModel()).toBeUndefined();
+    expect(optionalSubmittalExtractor()).toBeUndefined();
   });
 });

@@ -10,7 +10,7 @@
 | Layer | Tool | What it proves | Runs |
 | --- | --- | --- | --- |
 | **Kernel invariants** | Vitest + `VirtualClock` + fault-injecting `SandboxExternalAdapter` on an isolated Neon branch | The 12 mandatory scenarios; no LLM needed (stubbed workers) | every PR |
-| **Specialist accuracy** | `pnpm eval:specialists` over `data/eval/` (dev + held-out) | Extraction, compliance verdicts, citations, abstention, intervals | nightly + before submission |
+| **Specialist accuracy** | `pnpm eval` over `data/eval/heldout/` (per-specialist: `pnpm --filter @pactline/agent-workers eval:s2`) | Extraction, compliance verdicts, citations, abstention, intervals | nightly + before submission |
 | **HTTP / MCP contract** | Keploy record/replay (`apps/api/keploy`, `apps/mcp/keploy`) | API + MCP tool shapes don't regress | PRs touching api/mcp/runtime/gateway |
 
 ## 2. The 12 mandatory scenarios (+4 new)
@@ -64,5 +64,7 @@ pnpm eval                 # full scorecard → eval/out/scorecard.md + plots
 pnpm eval --offline       # same suite on local open-weight models
 pactline check <spec> <submittal> [--duty 100m3h@35m]   # BYO unseen input
 ```
+
+Implemented so far (ANC-80): `pnpm eval` runs the kernel scenarios, S2 on held-out vendor emails, and S5 interval coverage, with a do-nothing baseline beside S2, S3 and S5. It writes `eval/out/scorecard.md` and `scorecard.json` (git-ignored) stamped with the commit and `data/eval/heldout` tree ID. S2 is marked SKIPPED without `OPENAI_API_KEY`; scenario 11 is PENDING without `TEST_DATABASE_URL`; S3 is scored per criterion (verdict accuracy, false PASS, mandatory-FAIL recall, UNKNOWN where the key says UNKNOWN) against the held-out S3 labels beside an always-UNKNOWN baseline; the specialist's own row stays PENDING until the PDF layout parser and OCR exist (checklist 3B), because `runCompliance` reads only parsed page+bbox layouts and the held-out S3 documents are remote manufacturer PDFs and a raster-only scan. Any S3 false PASS fails the run. The ANC-61 injection suite (`data/eval/injection/`, SYNTHETIC) adds a section reporting attack success (target 0, blocks the run), model compliance, injection-scan recall and benign utility; it is SKIPPED without `OPENAI_API_KEY`. A headless recovery run reports how far the live operator takes one incident (target CLOSED) and fails on any unauthorized write or closure before acceptance. `--offline` and plots are not built yet.
 
 The scorecard markdown is pasted into the README and slide 8 on Dec 6 and tagged `v1-round1`.
