@@ -7,5 +7,6 @@
 // "@pactline/incident-runtime/pipeline" entry, so the kernel does not load LangChain.
 
 export * from "./incident-runtime.js";
+export * from "./event-propagation.js";
 export * from "./ports.js";
 export * from "./memory-stores.js";

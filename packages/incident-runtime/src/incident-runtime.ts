@@ -4,9 +4,11 @@
 import { EventNormalizer, IncidentStateMachine, type IncidentId, type IncidentStatus, type NormalizedEvent, type TaskId } from "@pactline/domain";
 import type { ActionProposal } from "@pactline/execution-gateway";
 import type { Clock } from "./clock.js";
+import { propagateEvent, type EventPropagationDeps } from "./event-propagation.js";
 import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type DecisionRecord, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
+export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter } from "./event-propagation.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
 
@@ -173,6 +175,7 @@ export class IncidentRuntime {
     private readonly clock: Clock,
     private readonly eventStore: EventStore,
     private readonly scheduler: SchedulerDeps | null = null,
+    private readonly propagation: EventPropagationDeps | null = null,
   ) {
     this.policy = { ...DEFAULT_SCHEDULER_POLICY, ...scheduler?.policy };
     if (scheduler?.onEvent && !isTriggerLog(eventStore)) throw new Error("An onEvent trigger needs an event store that keeps a TriggerLog");
@@ -186,6 +189,7 @@ export class IncidentRuntime {
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
+   * - Then, if configured, propagate the event to its incident rules (EventPropagationDeps)
    *
    * The event is stored with its trigger marked pending in one write. This event's trigger runs first; a failure
    * leaves the mark with a backoff, is reported as an ingestion failure, and is retried by the event's redelivery
@@ -201,6 +205,15 @@ export class IncidentRuntime {
       const failed = await this.runPendingTriggers(event.event_id);
       if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
       if (outcome === "duplicate") return { success: true, event_id: event.event_id, duplicate: true };
+
+      // Phase 2D Complete: Trigger incident rules
+      if (this.propagation) {
+        const propagationResult = await propagateEvent(event, this.propagation);
+        if (!propagationResult.success) {
+          console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
+        }
+      }
+
       return {
         success: true,
         event_id: event.event_id,
