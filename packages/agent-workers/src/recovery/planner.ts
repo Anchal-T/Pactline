@@ -15,7 +15,7 @@ type Projection = NonNullable<RecoveryPlan["baseline"]>;
 type LoadedOffers = ReadonlyMap<string, RecoveryOffer | null>;
 type Lot = RecoveryOptionHint["lots"][number];
 const specialist = "recovery_planner";
-const version = "1.0.0";
+const version = "1.1.0";
 const envelope = specialistResultSchema(RecoveryPlanSchema);
 const DAY = 86_400_000;
 const narrativeSchema = z.object({ explanation: z.string().trim().min(1).max(800) }).strict();
@@ -138,7 +138,7 @@ export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPl
 
     if (reasons.length === 0 && context && baseline) reasons.push(...hardConstraints(hint, offers, context, remaining, now));
     if (reasons.length) {
-      eliminated.push({ option_id: hint.option_id, reasons, evidence: [...refs] });
+      eliminated.push({ option_id: hint.option_id, kind: hint.kind, reasons, evidence: [...refs] });
       continue;
     }
     if (!context || !baseline) continue;
@@ -188,7 +188,7 @@ export async function planRecovery(rawInput: PlanRecoveryInput, deps: RecoveryPl
           return offer && orderDate > today && orderDate >= dateInProject.format(new Date(offer.expiresAt)) ? [offer.offerId] : [];
         });
         if (expiredBeforeOrder.length) {
-          eliminated.push({ option_id: hint.option_id, reasons: expiredBeforeOrder.map((id) => "Offer " + id + " expires before the modeled approval work can finish."), evidence: [...refs] });
+          eliminated.push({ option_id: hint.option_id, kind: hint.kind, reasons: expiredBeforeOrder.map((id) => "Offer " + id + " expires before the modeled approval work can finish."), evidence: [...refs] });
           continue;
         }
         const lastArrival = arrivals.reduce<string>((last, date) => date && date > last ? date : last, today);

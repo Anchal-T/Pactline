@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Clock, TrendUp, Package } from "@phosphor-icons/react";
 import type { IncidentDetail } from "@/types/incident";
 import { IncidentTimeline } from "./incident-timeline";
+import { RecoveryComparison } from "@/components/recovery/recovery-comparison";
 import { Button } from "@/components/ui/button";
 import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -235,6 +236,8 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
           </div>
         </div>
       )}
+
+      <RecoveryComparison incidentId={incident.id} />
 
       {/* Timeline */}
       <div>

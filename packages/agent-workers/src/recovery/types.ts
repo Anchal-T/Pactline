@@ -82,7 +82,8 @@ export const RecoveryPlanSchema = z.object({
   required_usable_date: date.nullable(),
   baseline: forecast.nullable(),
   options: z.array(planOption),
-  eliminated: z.array(z.object({ option_id: id, reasons: z.array(z.string()).min(1), evidence: refs }).strict()),
+  // `kind` is optional so results recorded before 1.1.0 still parse.
+  eliminated: z.array(z.object({ option_id: id, kind: kind.optional(), reasons: z.array(z.string()).min(1), evidence: refs }).strict()),
   frontier: z.array(z.object({ option_id: id, p_on_time: probability, cost_delta: cost }).strict()),
   recommended: id.nullable(),
   explanation: z.object({ text: z.string(), provenance: z.enum(["model", "template_fallback"]) }).strict(),
