@@ -10,6 +10,7 @@ import { complianceRoute } from "./routes/compliance.js";
 import { recoveryRoute } from "./routes/recovery.js";
 import { approvalsRoute } from "./routes/approvals.js";
 import { agentActivityRoute } from "./routes/agent-activity.js";
+import { authRoute } from "./routes/auth.js";
 
 export function createApp(): Hono {
   const app = new Hono();
@@ -24,6 +25,7 @@ export function createApp(): Hono {
   });
   app.use("*", cors({ origin: allowedWebOrigins(), credentials: true }));
   app.get("/health", (c) => c.json({ status: "ok", service: "pactline-api", websocket_clients: wsManager.clientCount }));
+  app.route("/auth", authRoute);
   app.use("/api/*", apiAuth(), requireJsonForWrites());
   app.route("/api/events", eventsRoute);
   app.route("/api/incidents", incidentsRoute);
