@@ -13,8 +13,8 @@ export interface LoopOptions {
   intervalMs: Record<LoopName, number>;
   /** Upper bound on the wait after consecutive failures. Never shorter than the loop's own interval. */
   maxBackoffMs: number;
-  /** Called after every tick attempt with the error it threw, or null. Must not throw. */
-  onSettled?: (loop: LoopName, error: unknown) => void;
+  /** Called after each attempt with any error and the delay before the next tick. Must not throw. */
+  onSettled?: (loop: LoopName, error: unknown, nextDelayMs: number) => void;
 }
 
 export interface RunningLoops {
@@ -53,9 +53,9 @@ export function startLoops(targets: TickTargets, { intervalMs, maxBackoffMs, onS
         error = err ?? new Error("tick failed");
         failures++;
       }
-      onSettled?.(name, error);
       const base = intervalMs[name];
       const wait = failures === 0 ? base : Math.min(base * 2 ** Math.min(failures, 20), Math.max(maxBackoffMs, base));
+      onSettled?.(name, error, wait);
       await sleep(wait, stopping.signal);
     }
   });

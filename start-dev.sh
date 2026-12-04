@@ -56,8 +56,9 @@ if [ "$DOCKER_RUNNING" = true ]; then
     
     echo ""
     echo "🗄️  Running database migrations..."
-    export DATABASE_URL="postgresql://pactline:pactline_dev@localhost:5432/pactline"
-    pnpm db:migrate
+    export DATABASE_URL="postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable"
+    export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+    pnpm --filter @pactline/db db:migrate
     
     echo ""
     echo "🌱 Seeding database..."

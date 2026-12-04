@@ -70,8 +70,9 @@ if ($dockerRunning) {
     
     Write-Host ""
     Write-Host "🗄️  Running database migrations..." -ForegroundColor Cyan
-    $env:DATABASE_URL = "postgresql://pactline:pactline_dev@localhost:5432/pactline"
-    pnpm db:migrate
+    $env:DATABASE_URL = "postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable"
+    $env:DATABASE_URL_UNPOOLED = $env:DATABASE_URL
+    pnpm --filter @pactline/db db:migrate
     
     Write-Host ""
     Write-Host "🌱 Seeding database..." -ForegroundColor Cyan

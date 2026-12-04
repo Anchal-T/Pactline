@@ -50,6 +50,7 @@ services:
       PORT: "3001"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
       WEB_ORIGIN: ${WEB_ORIGIN:?WEB_ORIGIN is required (comma-separated browser origins allowed by CORS, no trailing slash)}
+      API_ACCESS_LOG: ${API_ACCESS_LOG:-0}
       NODE_OPTIONS: --max-old-space-size=96
     # Loopback by default. Publish on 0.0.0.0 only after ANC-81 (API authentication) lands.
     ports:
@@ -84,8 +85,7 @@ services:
       TICK_MAX_BACKOFF_MS:
       NODE_OPTIONS: --max-old-space-size=128
     healthcheck:
-      # Alive means a tick finished (success or failure) within the last 3 minutes; see apps/worker/src/index.ts.
-      test: ["CMD-SHELL", "test -n \"$$(find /tmp/pactline-worker.heartbeat -mmin -3 2>/dev/null)\""]
+      test: ["CMD", "sh", "worker-healthcheck.sh"]
       interval: 30s
       timeout: 5s
       retries: 3

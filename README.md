@@ -29,7 +29,9 @@ pnpm install
 
 # Set up environment (copy and configure)
 cp .env.example .env
-# Edit .env and add your OPENAI_API_KEY
+# For local Docker Postgres, set DATABASE_URL in .env to:
+# postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable
+# Leave DATABASE_URL_UNPOOLED commented out and add your OPENAI_API_KEY.
 
 # Start PostgreSQL (Docker)
 docker compose -f docker-compose.dev.yml up -d

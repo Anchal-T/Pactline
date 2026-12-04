@@ -13,7 +13,7 @@ Status: written for ANC-54. Values marked **measured** come from the runs descri
 | Migrations | Same box, one-shot container | `migrate` service, runs before `api` and `worker` |
 | HTTPS terminator (Caddy) | Same box, opt-in | `tls` profile |
 
-All three Node services come from **one image** built from [`deploy/Dockerfile`](../deploy/Dockerfile). The image holds three bundled `.mjs` files and the SQL migrations. It has no `node_modules`, no pnpm and no build step at runtime, runs as the non-root `node` user, and every container has a read-only root filesystem with all capabilities dropped.
+All three Node services come from **one image** built from [`deploy/Dockerfile`](../deploy/Dockerfile). The image holds three bundled entrypoints, shared JavaScript chunks, SQL migrations and the worker health probe. It has no `node_modules`, no pnpm and no build step at runtime, runs as the non-root `node` user, and every Node container has a read-only root filesystem with all capabilities dropped.
 
 ### Where the agent loops run
 
@@ -68,7 +68,7 @@ Copy [`.env.example`](../.env.example) to `.env` on the server and fill it in. N
 | `WEB_ORIGIN` | api | Browser origins allowed by CORS: comma-separated, exact match, scheme included, **no trailing slash**. |
 | `PACTLINE_IMAGE` | all | Image to run, for example `pactline-backend:<tag>`. |
 
-Optional: `OPENAI_BASE_URL` (defaults to `https://api.openai.com/v1`; set it to a Cloudflare AI Gateway or any OpenAI-compatible URL), `MODEL_EXTRACTION`, `MODEL_VISION`, `MODEL_OPERATOR`, `MODEL_PRICES_JSON`, `TICK_INCIDENTS_MS`, `TICK_TASKS_MS`, `TICK_OUTBOX_MS`, `TICK_MAX_BACKOFF_MS`, `API_BIND`, `API_PORT`, `API_DOMAIN`.
+Optional: `OPENAI_BASE_URL` (defaults to `https://api.openai.com/v1`; set it to a Cloudflare AI Gateway or any OpenAI-compatible URL), `MODEL_EXTRACTION`, `MODEL_VISION`, `MODEL_OPERATOR`, `MODEL_PRICES_JSON`, `TICK_INCIDENTS_MS`, `TICK_TASKS_MS`, `TICK_OUTBOX_MS`, `TICK_MAX_BACKOFF_MS`, `API_BIND`, `API_PORT`, `API_DOMAIN`. Set `API_ACCESS_LOG=1` to enable per-request logging for troubleshooting. Startup and error logs are emitted by default.
 
 Neon requirements:
 
@@ -125,7 +125,7 @@ docker compose -f docker-compose.yml logs --tail 30 worker
 Startup, restart and reboot behaviour (**verified** with a kill-and-restart test in Docker; the reboot case relies on Docker's `unless-stopped` policy and the enabled Docker service, and has not been run on the EC2 box):
 
 - `restart: unless-stopped` restarts a crashed or OOM-killed container, and starts the containers again after a reboot.
-- `api` is healthy when `GET /health` answers. `worker` is healthy when a tick finished (success or failure) in the last 3 minutes, so a hung tick shows as `unhealthy`. Docker does not restart an unhealthy container by itself; `docker compose ps` shows it.
+- `api` is healthy when `GET /health` answers. Each worker loop must settle once (success or failure) to start reporting progress. After that, each loop has until its next scheduled start, including backoff, plus three minutes to settle again. A hung loop eventually makes the worker `unhealthy` even if the other loops keep ticking. Docker shows this status in `docker compose ps`; it only auto-restarts exited containers.
 - `docker compose stop` ends both services in under a second (`init: true` forwards `SIGTERM`; the worker finishes its in-flight ticks, with a 20 s limit).
 
 After first start, reboot the box once (`sudo reboot`) and confirm `docker compose ps` shows both services healthy.
@@ -190,6 +190,10 @@ Measured in a Cloud Agent VM (x86_64, Linux 6.12, Docker 29.10.1, `node:24-alpin
 RSS includes about 50 MiB of file-backed pages from the 126 MB `node` binary. Containers from the same image share those pages through the page cache, so they are not paid twice. Docker's own accounting (cgroup memory) counts them only against the first container that touched them, which is why the cgroup column is lower. On the EC2 box, run `docker stats --no-stream` and `free -m` after the stack has been up for a few minutes, and record the numbers here.
 
 Image: 235 MiB uncompressed, about 60 MiB as a gzipped `docker save` (**measured**). The UI image (local path only) is 334 MiB.
+
+The image figures above are from the original deployment build. The packaged JavaScript and migrations dropped from 2.25 MiB to 0.42 MiB after minifying the bundles, sharing common code and excluding migration metadata used only by Drizzle's generator. The Node base image dominates the total image size.
+
+On a local Node 26 benchmark, three runs of 6,000 incident-list requests at 20 concurrent connections produced median throughput of 6,744 requests/s, up from 6,210. API CPU time fell from 1.12 s to 0.96 s. Routine request logs fell from 324,000 bytes per run to zero with the production default; enabling `API_ACCESS_LOG=1` restored them. The benchmark used mock API data over loopback.
 
 ## Troubleshooting
 

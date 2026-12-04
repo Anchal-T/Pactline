@@ -86,6 +86,27 @@ describe("startLoops", () => {
     await loops.stop();
   });
 
+  it("reports progress only for settled loops, with their own next delay", async () => {
+    let release!: () => void;
+    const failure = new Error("database unavailable");
+    const t = targets({
+      tickTasks: vi.fn(() => new Promise<void>((resolve) => (release = resolve))),
+      tickOutbox: vi.fn(async () => { throw failure; }),
+    });
+    const onSettled = vi.fn();
+    const loops = startLoops(t, { intervalMs, maxBackoffMs: 4_000, onSettled });
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(onSettled).toHaveBeenCalledWith("tickIncidents", null, 1_000);
+    expect(onSettled).toHaveBeenCalledWith("tickOutbox", failure, 2_000);
+    expect(onSettled).toHaveBeenCalledWith("tickOutbox", failure, 4_000);
+    expect(onSettled.mock.calls.some(([loop]) => loop === "tickTasks")).toBe(false);
+
+    release();
+    await loops.stop();
+    expect(onSettled).toHaveBeenCalledWith("tickTasks", null, 1_000);
+  });
+
   it("stop() waits for an in-flight tick, interrupts sleeping, and schedules nothing more", async () => {
     let release!: () => void;
     const t = targets({ tickTasks: vi.fn(() => new Promise<void>((resolve) => (release = resolve))) });

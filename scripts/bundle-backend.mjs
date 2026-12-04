@@ -5,7 +5,7 @@
 //   build/backend/dist/worker.mjs    apps/worker
 //   build/backend/dist/migrate.mjs   packages/db/scripts/cli.ts (usage: migrate.mjs migrate)
 //   build/backend/migrations/        read by migrate.mjs relative to its own location (../migrations)
-import { cpSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -24,6 +24,8 @@ await build({
   outdir: join(out, "dist"),
   outExtension: { ".js": ".mjs" },
   bundle: true,
+  minify: true,
+  splitting: true,
   platform: "node",
   format: "esm",
   target: "node24",
@@ -34,4 +36,9 @@ await build({
   logLevel: "info",
 });
 
-cpSync(join(root, "packages/db/migrations"), join(out, "migrations"), { recursive: true });
+const migrations = join(root, "packages/db/migrations");
+const packagedMigrations = join(out, "migrations");
+mkdirSync(packagedMigrations);
+for (const file of readdirSync(migrations)) {
+  if (file.endsWith(".sql")) copyFileSync(join(migrations, file), join(packagedMigrations, file));
+}
