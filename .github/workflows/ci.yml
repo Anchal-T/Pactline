@@ -73,6 +73,7 @@ jobs:
       DATABASE_URL: postgresql://user:pass@localhost/db
       OPENAI_API_KEY: ci-placeholder
       WEB_ORIGIN: http://localhost:3000
+      PACTLINE_AUTH_SECRET: ci-placeholder-auth-secret
     steps:
       - uses: actions/checkout@v4
       - name: Compose files resolve
@@ -83,7 +84,7 @@ jobs:
         run: docker build -f deploy/Dockerfile -t pactline-backend:ci .
       - name: API answers /health
         run: |
-          docker run -d --name api -p 3001:3001 -e PORT=3001 -e WEB_ORIGIN=http://localhost:3000 pactline-backend:ci
+          docker run -d --name api -p 3001:3001 -e PORT=3001 -e WEB_ORIGIN=http://localhost:3000 -e PACTLINE_AUTH_SECRET=ci-placeholder-auth-secret pactline-backend:ci
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:3001/health && exit 0; sleep 1; done
           docker logs api
           exit 1

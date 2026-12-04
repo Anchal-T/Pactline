@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from "react";
+import { currentSession } from "./session";
 
 interface IncidentUpdate {
   type: "incident_updated" | "incident_created" | "incident_deleted" | "connected";
@@ -32,7 +33,9 @@ export function useIncidentWebSocket(onUpdate: MessageHandler) {
     if (!isMountedRef.current) return; // Don't reconnect if unmounted
 
     try {
-      const ws = new WebSocket(`${WS_URL}${WS_PATH}`);
+      const session = currentSession();
+      if (!session) return;
+      const ws = new WebSocket(`${WS_URL}${WS_PATH}`, `pactline.auth.${session.token}`);
 
       ws.onopen = () => {
         console.log("WebSocket connected");

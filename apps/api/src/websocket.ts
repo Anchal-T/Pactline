@@ -1,5 +1,6 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "node:http";
+import { authenticateWebSocket, allowedWebOrigins } from "./auth.js";
 
 interface IncidentUpdate {
   type: "incident_updated" | "incident_created" | "incident_deleted";
@@ -8,14 +9,41 @@ interface IncidentUpdate {
   data?: unknown;
 }
 
+/** Shared with regression checks so origin and authentication are never bypassed at upgrade. */
+export function authorizeWebSocketUpgrade(headers: Headers): boolean {
+  const origin = headers.get("origin");
+  return Boolean(origin && allowedWebOrigins().includes(origin) && authenticateWebSocket(headers));
+}
+
+export function websocketUpgradePath(requestTarget: string | undefined): string | null {
+  try { return new URL(requestTarget ?? "/", "http://pactline.invalid").pathname; }
+  catch { return null; }
+}
+
 class IncidentWebSocketManager {
   private wss: WebSocketServer | null = null;
   private clients: Set<WebSocket> = new Set();
 
   initialize(server: Server) {
-    this.wss = new WebSocketServer({ 
-      server, 
-      path: "/ws/incidents" 
+    this.wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (request, socket, head) => {
+      const pathname = websocketUpgradePath(request.url);
+      if (!pathname) {
+        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (pathname !== "/ws/incidents") {
+        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (!authorizeWebSocketUpgrade(new Headers(request.headers as Record<string, string>))) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      this.wss?.handleUpgrade(request, socket, head, (ws) => this.wss?.emit("connection", ws, request));
     });
 
     this.wss.on("connection", (ws: WebSocket) => {
