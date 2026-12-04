@@ -115,6 +115,10 @@ export function authenticateConfiguredUser(email: string, password: string): Omi
   return null;
 }
 
+export function hasConfiguredUsers(): boolean {
+  return configuredUsers().length > 0;
+}
+
 export function apiAuth(): MiddlewareHandler {
   return async (c, next) => {
     const principal = authenticate(c.req.raw.headers);

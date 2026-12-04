@@ -20,6 +20,16 @@ const login = await app.fetch(new Request("http://api.test/auth/session", {
 assert.equal(login.status, 200);
 const issued = await login.json() as { token: string };
 assert.equal(typeof issued.token, "string");
+for (let attempt = 0; attempt < 5; attempt++) {
+  const rejected = await app.fetch(new Request("http://api.test/auth/session", {
+    method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.10" }, body: JSON.stringify({ email: "locked@example.com", password: "wrong-password" }),
+  }));
+  assert.equal(rejected.status, attempt === 4 ? 429 : 401);
+}
+const locked = await app.fetch(new Request("http://api.test/auth/session", {
+  method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.10" }, body: JSON.stringify({ email: "locked@example.com", password: "wrong-password" }),
+}));
+assert.equal(locked.status, 429);
 const authorized = await app.fetch(new Request("http://api.test/api/approvals", { headers: { authorization: `Bearer ${issued.token}` } }));
 assert.equal(authorized.status, 200);
 const unauthenticated = await app.fetch(new Request("http://api.test/api/approvals"));

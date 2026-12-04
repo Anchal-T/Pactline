@@ -51,7 +51,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
       WEB_ORIGIN: ${WEB_ORIGIN:?WEB_ORIGIN is required (comma-separated browser origins allowed by CORS, no trailing slash)}
       PACTLINE_AUTH_SECRET: ${PACTLINE_AUTH_SECRET:?PACTLINE_AUTH_SECRET is required for API sessions}
-      PACTLINE_AUTH_USERS_JSON: ${PACTLINE_AUTH_USERS_JSON:?PACTLINE_AUTH_USERS_JSON is required for demo login}
+      PACTLINE_AUTH_USERS_JSON: ${PACTLINE_AUTH_USERS_JSON:-}
       PACTLINE_INTERNAL_TOKEN: ${PACTLINE_INTERNAL_TOKEN:-}
       API_ACCESS_LOG: ${API_ACCESS_LOG:-0}
       NODE_OPTIONS: --max-old-space-size=96
