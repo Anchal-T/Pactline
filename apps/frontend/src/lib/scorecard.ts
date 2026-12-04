@@ -11,6 +11,8 @@ const section = <T extends z.ZodTypeAny>(result: T) =>
   ]);
 
 const usage = z.object({ calls: z.number(), tokens_in: z.number(), tokens_out: z.number(), usd: z.number(), ms: z.number() });
+/** Scorecards written before the live reports carried `unpriced_models` omit it; the page then treats the cost as unknown. */
+const liveUsage = usage.extend({ unpriced_models: z.array(z.string()).optional() });
 const field = z.object({
   expected: z.string().nullable(),
   predicted: z.string().nullable(),
@@ -28,7 +30,7 @@ const s3 = z.object({
 
 const scorecardSchema = z.object({
   provenance: z.object({
-    generated_at: z.string(),
+    generated_at: z.string().datetime(),
     commit: z.string(),
     heldout_tree: z.string(),
     heldout_dirty: z.boolean(),
@@ -92,7 +94,7 @@ const scorecardSchema = z.object({
       errors: z.number(),
       over_budget: z.number(),
       models: z.array(z.string()),
-      usage,
+      usage: liveUsage,
     }),
   ),
   recovery: section(
@@ -107,7 +109,7 @@ const scorecardSchema = z.object({
       escalations: z.array(z.string()),
       over_budget: z.boolean(),
       models: z.array(z.string()),
-      usage,
+      usage: liveUsage,
     }),
   ),
 });
@@ -151,7 +153,10 @@ export function loadScorecard(): ScorecardLoad {
     }
     return { state: "ok", source: source(), modifiedAt: statSync(path).mtime, card: parsed.data };
   } catch (err) {
-    return { state: "invalid", source: source(), problem: err instanceof Error ? err.message : String(err) };
+    // Filesystem errors carry absolute paths: log them on the server, show the page a fixed message.
+    console.error("[eval] failed to load scorecard", err);
+    const problem = err instanceof SyntaxError ? "the file is not valid JSON" : "the file could not be read";
+    return { state: "invalid", source: source(), problem };
   }
 }
 

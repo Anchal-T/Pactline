@@ -11,6 +11,7 @@ import {
   OperatorDecider,
   type OperatorDeciderOptions,
   type OperatorWorldSnapshot,
+  unpricedModels,
 } from "@pactline/agent-workers";
 import { ExecutionGateway, MemoryGatewayStore, SandboxExternalAdapter } from "@pactline/execution-gateway";
 import {
@@ -57,7 +58,7 @@ export interface RecoveryReport {
   readonly over_budget: boolean;
   readonly models: readonly string[];
   /** `calls` counts attempted model calls, including ones that threw or failed the schema. */
-  readonly usage: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number };
+  readonly usage: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number; unpriced_models: readonly string[] };
 }
 
 /** What the outside world has done so far. */
@@ -228,6 +229,7 @@ export async function runRecovery(options: RecoveryOptions): Promise<RecoveryRep
       tokens_out: usage.reduce((n, u) => n + u.tokens_out, 0),
       usd: usage.reduce((n, u) => n + u.usd, 0),
       ms: usage.reduce((n, u) => n + u.ms, 0),
+      unpriced_models: unpricedModels(usage),
     },
   };
 }

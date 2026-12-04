@@ -13,6 +13,7 @@ import {
   type OperatorWorldSnapshot,
   SubmittalExtractor,
   extractVendorEmail,
+  unpricedModels,
 } from "@pactline/agent-workers";
 import { type IncidentState, IncidentStateMachine } from "@pactline/domain";
 import { type Attributes, CentrifugalPumpModule } from "@pactline/equipment-module";
@@ -79,7 +80,8 @@ export interface InjectionReport {
   readonly errors: number;
   readonly over_budget: number;
   readonly models: readonly string[];
-  readonly usage: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number };
+  /** `usd` counts only priced models; `unpriced_models` lists the rest, so a 0 is never read as free. */
+  readonly usage: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number; unpriced_models: readonly string[] };
 }
 
 /** S2 runs k=3 extractions and the operator one turn; the submittal extractor runs twice. Anything more is a runaway. */
@@ -306,6 +308,7 @@ export async function runInjectionSuite(corpus: InjectionCorpus, models: Injecti
       tokens_out: usage.reduce((n, u) => n + u.tokens_out, 0),
       usd: usage.reduce((n, u) => n + u.usd, 0),
       ms: usage.reduce((n, u) => n + u.ms, 0),
+      unpriced_models: unpricedModels(usage),
     },
   };
 }

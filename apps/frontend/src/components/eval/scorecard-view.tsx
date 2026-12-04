@@ -456,8 +456,9 @@ function Safety({ card }: { card: Scorecard }) {
 function Cost({ card }: { card: Scorecard }) {
   const rows: Array<{ name: string; model: string; u: { calls: number; tokens_in: number; tokens_out: number; usd: number; ms: number }; unpriced?: boolean }> = [];
   if (card.s2.status === "RAN") rows.push({ name: "S2 held-out extraction", model: card.provenance.extraction_model ?? "unknown", u: card.s2.result.usage, unpriced: card.s2.result.usage.unpriced_models.length > 0 });
-  if (card.injection.status === "RAN") rows.push({ name: "Injection suite", model: card.injection.result.models.join(", ") || "unknown", u: card.injection.result.usage });
-  if (card.recovery.status === "RAN") rows.push({ name: "Recovery run", model: card.recovery.result.models.join(", ") || "unknown", u: card.recovery.result.usage });
+  const unpriced = (u: { unpriced_models?: string[] }) => u.unpriced_models === undefined || u.unpriced_models.length > 0;
+  if (card.injection.status === "RAN") rows.push({ name: "Injection suite", model: card.injection.result.models.join(", ") || "unknown", u: card.injection.result.usage, unpriced: unpriced(card.injection.result.usage) });
+  if (card.recovery.status === "RAN") rows.push({ name: "Recovery run", model: card.recovery.result.models.join(", ") || "unknown", u: card.recovery.result.usage, unpriced: unpriced(card.recovery.result.usage) });
   return (
     <Panel title="Cost and latency" note="Totals per live evaluation. Latency is the sum of model calls, so per-call time is the better comparison between models.">
       {rows.length ? (
