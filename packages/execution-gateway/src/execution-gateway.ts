@@ -373,7 +373,7 @@ export class ExecutionGateway {
       const pre = await this.check(tx, proposal);
       if (!pre.ok) return this.fail(pre);
 
-      const rule = this.rules[proposal.action_type]!;
+      const rule = this.ruleFor(proposal.action_type)!;
       const key = this.generateIdempotencyKey(proposal);
       const rateLimit =
         rule.outbound && proposal.recipient
@@ -402,6 +402,10 @@ export class ExecutionGateway {
     }
   }
 
+  private ruleFor(actionType: string): ActionRule | undefined {
+    return Object.hasOwn(this.rules, actionType) ? this.rules[actionType] : undefined;
+  }
+
   private fail(c: Denied): AuthorizationResult {
     return { authorized: false, error: c.error, escalation_reason: c.escalation };
   }
@@ -412,7 +416,7 @@ export class ExecutionGateway {
   }
 
   private async check(tx: GatewayTx, proposal: ActionProposal): Promise<Check> {
-    const rule = this.rules[proposal.action_type];
+    const rule = this.ruleFor(proposal.action_type);
     if (!rule) return deny(`Unknown action type ${proposal.action_type}`, "No trusted rule for this action");
     if (proposal.action_class && proposal.action_class !== rule.class) {
       return deny(`${proposal.action_type} is ${rule.class}, not ${proposal.action_class}`, "Action class does not match the trusted rule");
@@ -460,6 +464,9 @@ export class ExecutionGateway {
     const approval = await tx.getValidApproval(req.approval_id, now);
     if (!approval || approval.expires_at.getTime() <= now.getTime()) {
       return deny("Approval not found or expired", "Invalid or expired approval");
+    }
+    if (!approval.granted_at || approval.granted_at.getTime() > now.getTime() || approval.expires_at.getTime() <= approval.granted_at.getTime()) {
+      return deny(`Approval granted_at ${approval.granted_at?.toISOString() ?? "none"} is not a valid grant time`, "Invalid approval grant time");
     }
     if (approval.granted_role !== rule.required_role) {
       return deny(`Requires ${rule.required_role}, got ${approval.granted_role}`, "Insufficient approval authority");
@@ -619,7 +626,7 @@ export class ExecutionGateway {
         await tx.markFailed(receipt, "Max retries exceeded");
         return deny("Max retries exceeded", "Retry budget spent");
       }
-      const rule = this.rules[receipt.action_type];
+      const rule = this.ruleFor(receipt.action_type);
       if (!rule) {
         await tx.markFailed(receipt, `Unknown action type ${receipt.action_type}`);
         return deny(`Unknown action type ${receipt.action_type}`, "No trusted rule");
