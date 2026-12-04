@@ -11,9 +11,17 @@ import {
   type POLineId,
   type PackageId,
   type ProjectId,
+  type PurchaseOrderId,
   type ScheduleRevisionId,
 } from "@pactline/domain";
-import { PostgresEventStore, WorldStore, getDb, incidents, poLines } from "@pactline/db";
+import {
+  PostgresEventStore,
+  WorldStore,
+  getDb,
+  incidents,
+  poLines,
+  type DB,
+} from "@pactline/db";
 import {
   IncidentRuntime,
   RealClock,
@@ -38,6 +46,28 @@ const PUBLIC_EVENT_TYPES = [
   "InspectionCompleted",
 ];
 
+class ProjectScopeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProjectScopeError";
+  }
+}
+
+class IngestRollbackError extends Error {
+  constructor(
+    public readonly result: {
+      success: boolean;
+      event_id: string;
+      duplicate?: boolean;
+      out_of_order?: boolean;
+      error?: string;
+    },
+  ) {
+    super(result.error ?? "Event processing failed");
+    this.name = "IngestRollbackError";
+  }
+}
+
 function isAuthenticatedInternalConnector(c: Context): boolean {
   const expected = process.env.PACTLINE_INTERNAL_TOKEN;
   if (!expected) return false;
@@ -53,8 +83,26 @@ function isAuthenticatedInternalConnector(c: Context): boolean {
   return timingSafeEqual(a, b);
 }
 
+async function assertPoLineBelongsToProject(
+  world: WorldStore,
+  poLineId: string,
+  projectId: ProjectId,
+): Promise<NonNullable<Awaited<ReturnType<WorldStore["procurement"]["getPoLineWithAllocations"]>>>> {
+  const data = await world.procurement.getPoLineWithAllocations(poLineId as POLineId);
+  if (!data) {
+    throw new ProjectScopeError(`PO line ${poLineId} not found`);
+  }
+  const po = await world.procurement.getPurchaseOrder(data.line.poId as PurchaseOrderId);
+  if (!po || po.projectId !== projectId) {
+    throw new ProjectScopeError(
+      `PO line ${poLineId} does not belong to project ${projectId}`,
+    );
+  }
+  return data;
+}
+
 function buildPropagationDeps(
-  db: ReturnType<typeof getDb>,
+  db: DB,
   clock: RealClock,
   projectId: ProjectId,
   eventSource: string,
@@ -66,10 +114,18 @@ function buildPropagationDeps(
     async getPOLineForecast(poLineId) {
       const data = await world.procurement.getPoLineWithAllocations(poLineId as POLineId);
       if (!data) return null;
-      const alloc = data.allocations[0];
-      if (!alloc) return null;
-      const need = await world.procurement.getMaterialNeed(alloc.materialNeedId as MaterialNeedId);
-      if (!need) return null;
+      const po = await world.procurement.getPurchaseOrder(data.line.poId as PurchaseOrderId);
+      if (!po || po.projectId !== projectId) {
+        throw new ProjectScopeError(
+          `PO line ${poLineId} does not belong to project ${projectId}`,
+        );
+      }
+      const activeAlloc = data.allocations.find((a) => a.status === "ACTIVE");
+      if (!activeAlloc) return null;
+      const need = await world.procurement.getMaterialNeed(
+        activeAlloc.materialNeedId as MaterialNeedId,
+      );
+      if (!need || need.projectId !== projectId) return null;
       return {
         po_line_id: data.line.id,
         package_id: data.line.packageId,
@@ -81,9 +137,15 @@ function buildPropagationDeps(
         readiness_buffer_days: need.readinessBufferDays,
       };
     },
+    async getActiveNeedIdsForPOLine(poLineId) {
+      const data = await assertPoLineBelongsToProject(world, poLineId, projectId);
+      return data.allocations
+        .filter((a) => a.status === "ACTIVE")
+        .map((a) => a.materialNeedId);
+    },
     async getMaterialNeedContext(materialNeedId) {
       const need = await world.procurement.getMaterialNeed(materialNeedId as MaterialNeedId);
-      if (!need) return null;
+      if (!need || need.projectId !== projectId) return null;
       return {
         material_need_id: need.id,
         package_id: need.packageId,
@@ -115,13 +177,20 @@ function buildPropagationDeps(
           successorId: d.successorId as ActivityId,
           lagWorkdays: d.lagWorkdays,
         })),
+        constraints: (rev.constraints ?? []) as any,
       };
     },
     async getActiveIncidentForNeed(materialNeedId) {
       const [row] = await db
         .select({ id: incidents.id, status: incidents.status, version: incidents.version })
         .from(incidents)
-        .where(and(eq(incidents.materialNeedId, materialNeedId), ne(incidents.status, "CLOSED")))
+        .where(
+          and(
+            eq(incidents.materialNeedId, materialNeedId),
+            eq(incidents.projectId, projectId),
+            ne(incidents.status, "CLOSED"),
+          ),
+        )
         .limit(1);
       return row ? { id: row.id as IncidentId, status: row.status, version: row.version } : null;
     },
@@ -129,6 +198,7 @@ function buildPropagationDeps(
 
   const worldStateWriter: WorldStateWriter = {
     async updatePOLineForecast(poLineId, newForecastArrival, timestamp) {
+      await assertPoLineBelongsToProject(world, poLineId, projectId);
       await db
         .update(poLines)
         .set({
@@ -138,6 +208,7 @@ function buildPropagationDeps(
         .where(eq(poLines.id, poLineId));
     },
     async recordVendorCommitment(poLineId, commitmentDate, _reason, timestamp) {
+      await assertPoLineBelongsToProject(world, poLineId, projectId);
       await world.procurement.recordVendorCommitment({
         poLineId: poLineId as POLineId,
         commitmentKind: "FORECAST",
@@ -176,7 +247,13 @@ function buildPropagationDeps(
           version: version + 1,
           updatedAt: clock.now(),
         })
-        .where(and(eq(incidents.id, incidentId), eq(incidents.version, version)))
+        .where(
+          and(
+            eq(incidents.id, incidentId),
+            eq(incidents.projectId, projectId),
+            eq(incidents.version, version),
+          ),
+        )
         .returning({ id: incidents.id });
       return updated.length > 0;
     },
@@ -258,22 +335,28 @@ eventsRoute.post("/ingest", async (c) => {
       );
     }
 
-    // Initialize runtime with real propagation dependencies so events update forecasts and incidents
+    // Commit event storage and all propagation side effects in one atomic transaction
     const db = getDb();
     const clock = new RealClock();
-    const eventStore = new PostgresEventStore(db, () => clock.now());
-    const propagation = buildPropagationDeps(
-      db,
-      clock,
-      event.project_id as ProjectId,
-      event.source,
-      event.tainted_fields.length > 0,
-    );
 
-    const runtime = new IncidentRuntime(clock, eventStore, null, propagation);
+    const result = await db.transaction(async (tx) => {
+      const txDb = tx as unknown as DB;
+      const eventStore = new PostgresEventStore(txDb, () => clock.now());
+      const propagation = buildPropagationDeps(
+        txDb,
+        clock,
+        event.project_id as ProjectId,
+        event.source,
+        event.tainted_fields.length > 0,
+      );
 
-    // Store and propagate the event
-    const result = await runtime.ingestEvent(event);
+      const runtime = new IncidentRuntime(clock, eventStore, null, propagation);
+      const res = await runtime.ingestEvent(event);
+      if (!res.success && !res.duplicate && !res.out_of_order) {
+        throw new IngestRollbackError(res);
+      }
+      return res;
+    });
 
     if (!result.success) {
       return c.json(
@@ -301,6 +384,24 @@ eventsRoute.post("/ingest", async (c) => {
       202,
     );
   } catch (err) {
+    if (err instanceof ProjectScopeError) {
+      return c.json(
+        {
+          error: "Forbidden",
+          details: err.message,
+        },
+        403,
+      );
+    }
+    if (err instanceof IngestRollbackError) {
+      return c.json(
+        {
+          error: "Event processing failed",
+          details: err.result.error,
+        },
+        500,
+      );
+    }
     console.error("Event ingestion error:", err);
     return c.json(
       {

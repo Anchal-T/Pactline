@@ -59,8 +59,6 @@ export function ApprovalQueue() {
       await apiPost(`/api/approvals/${approval.approval_id}/decide`, {
         decision,
         reason,
-        actor: "operator",
-        role: approval.approver_role,
       });
 
       // Refresh approvals list

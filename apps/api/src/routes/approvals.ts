@@ -1,6 +1,7 @@
 // GET /api/approvals — List pending approvals
 // POST /api/approvals/:id/decide — Approve/reject an approval
-import { Hono } from "hono";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { calculateArgumentsHash } from "@pactline/domain/server";
 import { getDb, approvals, actionReceipts } from "@pactline/db";
@@ -27,8 +28,6 @@ const DECISION_TO_DB = {
 const decideSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT", "REQUEST_INFO"]),
   reason: z.string().optional(),
-  actor: z.string().min(1).optional(),
-  role: z.string().min(1).optional(),
   // ANC-85: Either raw action arguments (hashed identically to ExecutionGateway) or precomputed 64-char sha256 hex
   arguments: z.record(z.unknown()).optional(),
   arguments_hash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
@@ -45,6 +44,68 @@ function normalizeRole(role: string | undefined | null): GrantedRole | null {
     return upper as GrantedRole;
   }
   if (upper === "ENGINEER") return "ENGINEER_OF_RECORD";
+  return null;
+}
+
+interface VerifiedActor {
+  actor: string;
+  role: GrantedRole;
+}
+
+function safeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Derive the authenticated actor and role from a cryptographically verified bearer token
+ * (HMAC-SHA256 `<payloadB64Url>.<sigB64Url>` signed with `PACTLINE_AUTH_SECRET`) or an
+ * authenticated internal service token (`PACTLINE_INTERNAL_TOKEN`).
+ * Returns null if no valid authenticated identity is present.
+ */
+function authenticateApprover(c: Context): VerifiedActor | null {
+  const authHeader = c.req.header("authorization");
+  const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+
+  const authSecret = process.env.PACTLINE_AUTH_SECRET;
+  if (authSecret && bearer && bearer.includes(".")) {
+    const parts = bearer.split(".");
+    if (parts.length === 2) {
+      const [payloadB64, sigB64] = parts;
+      const expectedSig = createHmac("sha256", authSecret).update(payloadB64!).digest("base64url");
+      if (sigB64 && safeEqualString(sigB64, expectedSig)) {
+        try {
+          const parsed = JSON.parse(Buffer.from(payloadB64!, "base64url").toString("utf8")) as {
+            actor?: unknown;
+            role?: unknown;
+            exp?: unknown;
+          };
+          if (typeof parsed.exp === "number" && parsed.exp * 1000 <= Date.now()) {
+            return null;
+          }
+          const role = typeof parsed.role === "string" ? normalizeRole(parsed.role) : null;
+          if (typeof parsed.actor === "string" && parsed.actor.trim().length > 0 && role) {
+            return { actor: parsed.actor.trim(), role };
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  const internalSecret = process.env.PACTLINE_INTERNAL_TOKEN;
+  const internalToken = c.req.header("x-pactline-internal-token")?.trim() || bearer;
+  if (internalSecret && internalToken && safeEqualString(internalToken, internalSecret)) {
+    const actor = c.req.header("x-actor-id")?.trim();
+    const role = normalizeRole(c.req.header("x-actor-role"));
+    if (actor && role) {
+      return { actor, role };
+    }
+  }
+
   return null;
 }
 
@@ -271,22 +332,21 @@ approvalsRoute.post("/:id/decide", async (c) => {
       );
     }
 
-    const { decision, reason, actor, role, arguments: actionArgs, arguments_hash } =
-      validationResult.data;
+    const { decision, reason, arguments: actionArgs, arguments_hash } = validationResult.data;
 
     if (decision === "REJECT" && !reason) {
       return c.json({ error: "Reason required for rejection" }, 400);
     }
 
-    // Prefer trusted server-provided identity headers when present, falling back to body / default
-    const resolvedActor = c.req.header("x-actor-id")?.trim() || actor || "operator";
-    const rawRole = c.req.header("x-actor-role")?.trim() || role;
     const mapped = DECISION_TO_DB[decision];
 
     if (!hasDatabaseConfigured()) {
       const mockItem = mockApprovals.find((a) => a.approval_id === id);
       if (!mockItem) {
         return c.json({ error: "Approval not found" }, 404);
+      }
+      if (mockItem.status !== "PENDING") {
+        return c.json({ error: "Approval already decided", current_decision: mockItem.status }, 409);
       }
       mockItem.status = mapped.decision;
       return c.json({
@@ -295,9 +355,21 @@ approvalsRoute.post("/:id/decide", async (c) => {
         outcome: mapped.outcome,
         reason,
         decided_at: new Date().toISOString(),
-        decided_by: resolvedActor,
+        decided_by: "mock-operator",
         mock: true,
       });
+    }
+
+    // Require an authenticated identity with a verified role before mutating real approvals
+    const verified = authenticateApprover(c);
+    if (!verified) {
+      return c.json(
+        {
+          error: "Unauthorized",
+          details: "A verified signed-in user and role are required to decide approvals",
+        },
+        401,
+      );
     }
 
     const db = getDb();
@@ -338,25 +410,13 @@ approvalsRoute.post("/:id/decide", async (c) => {
       );
     }
 
-    const resolvedRole = normalizeRole(rawRole ?? existingApproval.requiredRole ?? "PROJECT_MANAGER");
-    if (!resolvedRole) {
-      return c.json(
-        {
-          error: "Invalid approver role",
-          provided_role: rawRole,
-          allowed_roles: VALID_GRANTED_ROLES,
-        },
-        400,
-      );
-    }
-
-    // Check role matches requiredRole if configured
-    if (existingApproval.requiredRole && existingApproval.requiredRole !== resolvedRole) {
+    // Check verified user's role matches requiredRole if configured
+    if (existingApproval.requiredRole && existingApproval.requiredRole !== verified.role) {
       return c.json(
         {
           error: "Role mismatch",
           required_role: existingApproval.requiredRole,
-          provided_role: resolvedRole,
+          provided_role: verified.role,
         },
         403,
       );
@@ -394,23 +454,23 @@ approvalsRoute.post("/:id/decide", async (c) => {
       }
     }
 
-    // Update approval with decision and grant/rejection fields
+    // Conditional update on decision = 'PENDING' prevents concurrent reviewers from overwriting each other
     const expiresAt =
       decision === "APPROVE"
         ? (existingApproval.expiresAt ?? new Date(now.getTime() + 48 * 60 * 60 * 1000))
         : existingApproval.expiresAt;
 
-    await db
+    const updatedRows = await db
       .update(approvals)
       .set({
         decision: mapped.decision,
         outcome: mapped.outcome,
         decidedAt: now,
-        decidedBy: resolvedActor,
+        decidedBy: verified.actor,
         ...(decision === "APPROVE"
           ? {
-              grantedBy: resolvedActor,
-              grantedRole: resolvedRole,
+              grantedBy: verified.actor,
+              grantedRole: verified.role,
               grantedAt: now,
               expiresAt,
             }
@@ -419,7 +479,17 @@ approvalsRoute.post("/:id/decide", async (c) => {
         argumentsHash: boundHash,
         updatedAt: now,
       })
-      .where(eq(approvals.id, id));
+      .where(and(eq(approvals.id, id), eq(approvals.decision, "PENDING")))
+      .returning({ id: approvals.id });
+
+    if (updatedRows.length === 0) {
+      return c.json(
+        {
+          error: "Approval already decided",
+        },
+        409,
+      );
+    }
 
     return c.json({
       approval_id: id,
@@ -427,8 +497,8 @@ approvalsRoute.post("/:id/decide", async (c) => {
       outcome: mapped.outcome,
       reason,
       decided_at: now.toISOString(),
-      decided_by: resolvedActor,
-      granted_role: decision === "APPROVE" ? resolvedRole : null,
+      decided_by: verified.actor,
+      granted_role: decision === "APPROVE" ? verified.role : null,
       arguments_hash: boundHash,
     });
   } catch (err) {
