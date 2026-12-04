@@ -30,7 +30,7 @@ export const SUBSTITUTION_APPROVAL: Approval = {
   approval_id: APPROVAL_ID,
   granted_by: "eor-mech-01",
   granted_role: "ENGINEER_OF_RECORD",
-  granted_at: new Date("2026-12-15T15:00:00Z"),
+  granted_at: new Date("2026-12-15T08:00:00Z"),
   expires_at: new Date("2026-12-31T23:59:59Z"),
   pins: { ...PINS },
   scope: "substitute_product",

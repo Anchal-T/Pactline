@@ -88,6 +88,13 @@ describe("ExecutionGateway", () => {
       expect((await gateway.authorize(proposal({ action_type: "wire_money" }))).error).toContain("Unknown action type");
     });
 
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("rejects the prototype key %s as an unknown action type", async (action_type) => {
+      const r = await gateway.authorize(proposal({ action_type }));
+      expect(r.authorized).toBe(false);
+      expect(r.error).toBe(`Unknown action type ${action_type}`);
+      expect((await gateway.enqueue(proposal({ action_type }))).error).toBe(`Unknown action type ${action_type}`);
+    });
+
     it("stores the trusted class on the receipt", async () => {
       store.approvals.set("appr-001", approval());
       expect(row((await gateway.enqueue(binding())).receipt_id).action_class).toBe("BINDING");
@@ -112,6 +119,24 @@ describe("ExecutionGateway", () => {
     it("rejects an expired approval", async () => {
       now = new Date("2026-12-15T13:00:00Z");
       expect((await gateway.authorize(binding())).error).toContain("expired");
+    });
+
+    it("rejects an approval granted after the gateway clock", async () => {
+      store.approvals.set("appr-001", approval({ granted_at: new Date("2026-12-20T09:00:00Z"), expires_at: new Date("2026-12-21T09:00:00Z") }));
+      const r = await gateway.authorize(binding());
+      expect(r.authorized).toBe(false);
+      expect(r.escalation_reason).toBe("Invalid approval grant time");
+    });
+
+    it("rejects an approval that expires at or before it was granted", async () => {
+      store.approvals.set("appr-001", approval({ granted_at: new Date("2026-12-15T12:00:00Z"), expires_at: new Date("2026-12-15T12:00:00Z") }));
+      now = new Date("2026-12-15T11:00:00Z");
+      expect((await gateway.authorize(binding())).escalation_reason).toBe("Invalid approval grant time");
+    });
+
+    it("rejects an approval with no grant time", async () => {
+      store.approvals.set("appr-001", approval({ granted_at: null as unknown as Date }));
+      expect((await gateway.authorize(binding())).escalation_reason).toBe("Invalid approval grant time");
     });
 
     it("rejects an approval for another subject", async () => {
