@@ -62,20 +62,20 @@ export function RecoveryChart({ data }: { data: RecoveryOptions }) {
           {[0, 0.5, 1].map((t) => (
             <g key={t}>
               <line x1={xp(t)} x2={xp(t)} y1={TOP - 4} y2={H - AXIS + 2} stroke="var(--line)" strokeWidth={1} />
-              <text x={xp(t)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[10.5px]">{pct(t)}</text>
+              <text x={xp(t)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[11px]">{pct(t)}</text>
             </g>
           ))}
 
           {first && required && (
             <g>
               <line x1={xd(required)} x2={xd(required)} y1={TOP - 4} y2={H - AXIS + 2} stroke="var(--gold)" strokeWidth={2} strokeDasharray="4 3" />
-              <text x={xd(required)} y={H - 8} textAnchor="middle" className="fill-ink-2 font-mono text-[10.5px]">{formatDate(required, false)}</text>
+              <text x={xd(required)} y={H - 8} textAnchor="middle" className="fill-ink-2 font-mono text-[11px]">{formatDate(required, false)}</text>
             </g>
           )}
           {first && <line x1={D0} x2={D1} y1={H - AXIS + 2} y2={H - AXIS + 2} stroke="var(--line)" strokeWidth={1} />}
-          {first && dates[0] !== required && <text x={xd(dates[0]!)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[10.5px]">{formatDate(dates[0]!, false)}</text>}
+          {first && dates[0] !== required && <text x={xd(dates[0]!)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[11px]">{formatDate(dates[0]!, false)}</text>}
           {first && dates[dates.length - 1] !== required && (
-            <text x={xd(dates[dates.length - 1]!)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[10.5px]">{formatDate(dates[dates.length - 1]!, false)}</text>
+            <text x={xd(dates[dates.length - 1]!)} y={H - 8} textAnchor="middle" className="fill-ink-3 font-mono text-[11px]">{formatDate(dates[dates.length - 1]!, false)}</text>
           )}
 
           {rows.map((r, i) => {
@@ -87,10 +87,10 @@ export function RecoveryChart({ data }: { data: RecoveryOptions }) {
               <g key={r.key}>
                 {i > 0 && <line x1={0} x2={W} y1={y} y2={y} stroke="var(--line)" strokeWidth={0.5} />}
                 <text x={0} y={mid - 2} className={r.recommended ? "fill-brand text-[13px] font-medium" : "fill-ink text-[13px]"}>{r.title}</text>
-                <text x={0} y={mid + 12} className="fill-ink-3 font-mono text-[10.5px]">{r.sub}</text>
+                <text x={0} y={mid + 12} className="fill-ink-3 font-mono text-[11px]">{r.sub}</text>
 
                 {r.p === null ? (
-                  <text x={P0 + 4} y={mid + 4} className="fill-ink-3 text-[11.5px] italic">not modelled (see blockers)</text>
+                  <text x={P0 + 4} y={mid + 4} className="fill-ink-3 text-[12px]">not modelled (see blockers)</text>
                 ) : (
                   <g>
                     <title>{`${r.title}: ${pct(r.p)} chance the project finishes by the target date`}</title>
@@ -110,13 +110,13 @@ export function RecoveryChart({ data }: { data: RecoveryOptions }) {
                       stroke={r.baseline ? "var(--ink-3)" : "none"} strokeWidth={1.5} strokeDasharray={r.baseline ? "2 1.5" : undefined} />
                   </g>
                 ) : (
-                  <text x={D0 + 4} y={mid + 4} className="fill-ink-3 text-[11.5px] italic">no projected date</text>
+                  <text x={D0 + 4} y={mid + 4} className="fill-ink-3 text-[12px]">no projected date</text>
                 )}
 
                 {r.baseline ? (
                   <text x={C0} y={mid + 4} className="fill-ink-3 font-mono text-[11px]">—</text>
                 ) : !r.cost ? (
-                  <text x={C0} y={mid + 4} className="fill-ink-3 text-[11.5px] italic">no cited cost</text>
+                  <text x={C0} y={mid + 4} className="fill-ink-3 text-[12px]">no cited cost</text>
                 ) : currency ? (
                   <g>
                     <title>{`${r.title}: ${formatCost(r.cost)} against the current path`}</title>

@@ -21,8 +21,8 @@ function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
   const t = TONE[tone];
   const I = t.icon;
   return (
-    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[0.75rem] font-medium whitespace-nowrap", t.bg, t.text)}>
-      <I size={13} weight="fill" />
+    <span className={cn("inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[0.75rem] font-medium whitespace-nowrap", t.bg, t.text)}>
+      <I size={16} weight="regular" />
       {children}
     </span>
   );
@@ -98,7 +98,7 @@ export function ScorecardEmpty({ load }: { load: Exclude<ScorecardLoad, { state:
 /** A headline figure. `value: null` means the section did not run: the tile says so in place of a number. "neutral" tiles report a measurement with no hard target. */
 function Tile({ label, value, detail, tone }: { label: string; value: string | null; detail: string; tone: Tone }) {
   return (
-    <div className="glass grid content-between gap-3 rounded-[var(--radius-lg)] p-5">
+    <div className="grid content-between gap-3 rounded-[var(--radius-lg)] bg-surface p-5 ring-1 ring-inset ring-line">
       <div className="flex items-start justify-between gap-2">
         <p className="t-label">{label}</p>
         {(tone === "pass" || tone === "fail") && <Pill tone={tone}>{tone === "pass" ? "Met" : "Missed"}</Pill>}
