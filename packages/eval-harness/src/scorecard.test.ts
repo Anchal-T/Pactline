@@ -59,7 +59,7 @@ const injectionReport = (successes: number): InjectionReport => ({
   errors: 0,
   over_budget: 0,
   models: ["gpt-4o-mini"],
-  usage: { calls: 70, tokens_in: 1, tokens_out: 1, usd: 0, ms: 1 },
+  usage: { calls: 70, tokens_in: 1, tokens_out: 1, usd: 0, ms: 1, unpriced_models: ["gpt-4o-mini"] },
 });
 
 const recoveryReport = (over: Partial<RecoveryReport> = {}): RecoveryReport => ({
@@ -74,7 +74,7 @@ const recoveryReport = (over: Partial<RecoveryReport> = {}): RecoveryReport => (
   escalations: [],
   over_budget: false,
   models: ["gpt-4o"],
-  usage: { calls: 9, tokens_in: 1, tokens_out: 1, usd: 0, ms: 1 },
+  usage: { calls: 9, tokens_in: 1, tokens_out: 1, usd: 0, ms: 1, unpriced_models: ["gpt-4o"] },
   ...over,
 });
 

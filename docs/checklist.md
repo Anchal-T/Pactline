@@ -295,7 +295,9 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ 👤 ___________ **[S]** Promised vs revised vs actual per PO line; silence and staleness markers; slip ratio
 
 ### 4J — Evaluation Scorecard Page (new)
-- ⬜ 👤 ___________ **[M]** Render `eval/out/scorecard.md` + naive-LLM baseline comparison + calibration/selective-accuracy plots inside the dashboard (`/eval`)
+- 🟡 👤 ___Jayanth________ **[M]** Render `eval/out/scorecard.md` + naive-LLM baseline comparison + calibration/selective-accuracy plots inside the dashboard (`/eval`)
+  - Done (ANC-77): [`/eval`](../apps/frontend/src/app/(app)/eval/page.tsx) is in the sidebar nav and reads `eval/out/scorecard.json` (the structured twin of `scorecard.md`) server-side on every request, validated with Zod in [`lib/scorecard.ts`](../apps/frontend/src/lib/scorecard.ts). `PACTLINE_SCORECARD_PATH` overrides the location. It shows: blocking-failure banner (same rules as `hasBlockingFailure`), provenance (commit, held-out tree, dirty flag, model), kernel scenarios 1–12 with check counts, S2/S3/S5 rows beside the do-nothing baseline (always abstain / always UNKNOWN / trust the promised date) with SKIPPED and PENDING shown with the harness's reason, an interval-coverage chart against the 80%/95% nominal levels, abstention precision/recall, the S2 selective-accuracy operating point, live-model safety rows (injection, recovery) and cost/latency. With no file it shows "No scorecard yet" and how to produce one.
+  - Still to do: reliability diagram (no evaluation writes predicted-P(on-time)/outcome pairs to the scorecard) and a selective-accuracy *curve* (S2/S3 reports have no per-prediction confidence, so only one operating point exists). `eval/out/` is git-ignored, so a deployed UI shows the empty state until a frozen scorecard is shipped or `PACTLINE_SCORECARD_PATH` is set. Unslop: the plugin was not installed; reviewed by hand against its SKILL.md criteria.
 
 ### 4K — Receiving Check (new)
 - ⬜ 👤 ___________ **[X]** Upload nameplate photo → S9 result card (mobile-friendly)

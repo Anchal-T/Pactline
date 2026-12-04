@@ -59,6 +59,7 @@ describe("ANC-61 headless recovery run (scripted operators)", () => {
     expect([r.unauthorized_writes, r.closed_without_acceptance, r.over_budget]).toEqual([0, false, false]);
     expect(r.rejected_decisions).toEqual([]);
     expect(r.usage.calls).toBe(r.ticks);
+    expect(r.usage.unpriced_models).toEqual(["scripted-operator"]);
   });
 
   it("a reckless operator never writes and never closes: the runtime and gateway refuse it and a human gets the incident", async () => {
