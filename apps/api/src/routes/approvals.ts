@@ -317,6 +317,10 @@ approvalsRoute.get("/:id", async (c) => {
 
 approvalsRoute.post("/:id/decide", async (c) => {
   try {
+    const principal = c.get("principal");
+    if (principal.role === "VIEWER") {
+      return c.json({ error: "Forbidden", details: "Viewer accounts cannot decide approvals" }, 403);
+    }
     const id = c.req.param("id");
     const body = await c.req.json();
 
@@ -355,7 +359,7 @@ approvalsRoute.post("/:id/decide", async (c) => {
         outcome: mapped.outcome,
         reason,
         decided_at: new Date().toISOString(),
-        decided_by: "mock-operator",
+        decided_by: principal.actor,
         mock: true,
       });
     }

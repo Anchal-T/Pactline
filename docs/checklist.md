@@ -43,6 +43,8 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 | **Compliance agent document path (ANC-40)** | ✅ **COMPLETED** |
 | **MCP surface** | ✅ **COMPLETED** |
 | **Repeatable proof run (ANC-80)** | ✅ **COMPLETED** |
+| **API and WebSocket access control (ANC-81)** | ✅ implementation complete; security regression check passes |
+| **Alternative sourcing specialist (ANC-41)** | ✅ catalog-only specialist and MCP registration verified |
 | **Compliance agent document path (ANC-40)** | ✅ **COMPLETED** |
 | **MCP surface** | ✅ **COMPLETED** |
 | **Repeatable proof run (ANC-80)** | ✅ **COMPLETED** |
@@ -203,7 +205,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ 👤 ___________ **[M] S1 Delivery Risk** — CPM + Monte Carlo, P(on-time), criticality index [**PARTIAL:** Schedule engine complete, needs specialist wrapper]
 - ✅ 👤 ___Abhishek________ **[M] S2 Investigation** — bi-temporal fact diff, freshness, labelled hypotheses, missing evidence, next questions, vendor slip ratio [**COMPLETE:** `investigation/specialist.ts`]
 - ⬜ 👤 ___________ **[M] S3 Spec & Submittal Compliance** — dual citations, verdict recommendation, abstention (crown jewel) [**PARTIAL:** EquipmentModule complete, needs document pipeline integration]
-- ⬜ 👤 ___________ **[M] S4 Product Discovery / Equivalents** — closed catalog only, affinity trim, every candidate re-checked by S3, fit score
+- ✅ 👤 ___Abhishek________ **[M] S4 Product Discovery / Equivalents** — closed catalog only, affinity trim, every candidate re-checked by S3, fit score (`sourcing/specialist.ts`, `world-store.ts`, and `apps/mcp/src/tools/find-equivalents.ts`; 12 focused tests passing)
 - ✅ 👤 ___Abhishek________ **[M] S5 Lead-Time Forecast** — mixture prior from dated market reports, vendor slip adjustment, split-conformal intervals, STOCKED vs ETO regimes [**COMPLETE:** `lead-time/specialist.ts`]
 - ✅ 👤 ___Abhishek________ **[M] S6 Recovery Planner** — hard constraints → counterfactual ΔP(on-time) → cost frontier; grounded drafts [**COMPLETED Dec 2024:** `recovery/specialist.ts`]
 - ⬜ 👤 ___________ **[S] S7 Vendor Pre-Qualification** — rule scorecard PASS/FLAG/FAIL/UNKNOWN; cached public-registry snapshots; entity-match gate
