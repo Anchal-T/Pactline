@@ -218,6 +218,11 @@ export class IncidentRuntime {
         const propagationResult = await propagateEvent(event, this.propagationDeps);
         if (!propagationResult.success) {
           console.error(`[IncidentRuntime] Event propagation failed for ${event.event_id}:`, propagationResult.error);
+          return {
+            success: false,
+            event_id: event.event_id,
+            error: propagationResult.error ?? "Event propagation failed",
+          };
         }
       }
 

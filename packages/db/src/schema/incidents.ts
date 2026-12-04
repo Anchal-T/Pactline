@@ -183,9 +183,19 @@ export const approvals = pgTable(
     ),
     scope: text("scope").notNull(),
     subjectId: text("subject_id").notNull(),
-    grantedBy: text("granted_by").notNull(),
-    grantedRole: text("granted_role").notNull(),
-    outcome: text("outcome").notNull(),
+    // ANC-82: Decision tracking fields
+    decision: text("decision").notNull().default("PENDING"),
+    decidedAt: timestamp("decided_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
+    decidedBy: text("decided_by"),
+    requiredRole: text("required_role"),
+    actionClass: text("action_class"),
+    // Original grant fields (for GRANTED approvals)
+    grantedBy: text("granted_by"),
+    grantedRole: text("granted_role"),
+    outcome: text("outcome").notNull().default("PENDING"),
     requirementRev: text("requirement_rev"),
     configRev: text("config_rev"),
     offerRev: text("offer_rev"),
@@ -194,17 +204,27 @@ export const approvals = pgTable(
     grantedAt: timestamp("granted_at", {
       withTimezone: true,
       mode: "date",
-    }).notNull(),
+    }),
     expiresAt: timestamp("expires_at", {
       withTimezone: true,
       mode: "date",
-    }).notNull(),
+    }),
+    // ANC-85: Arguments hash to bind approval to specific action arguments
+    argumentsHash: text("arguments_hash"),
     invalidatedAt: timestamp("invalidated_at", {
       withTimezone: true,
       mode: "date",
     }),
     invalidationReason: text("invalidation_reason"),
     evidenceRef: text("evidence_ref"),
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull().defaultNow(),
   },
   (t) => [
     index("approvals_incident_id_idx").on(t.incidentId),
@@ -212,12 +232,26 @@ export const approvals = pgTable(
     index("approvals_active_subject_idx")
       .on(t.subjectId, t.expiresAt)
       .where(sql`${t.outcome} = 'GRANTED' AND ${t.invalidatedAt} IS NULL`),
+    index("approvals_pending_idx")
+      .on(t.decision, t.createdAt)
+      .where(sql`${t.decision} = 'PENDING'`),
+    index("approvals_arguments_hash_idx")
+      .on(t.argumentsHash)
+      .where(sql`${t.argumentsHash} IS NOT NULL`),
+    check(
+      "approvals_decision_chk",
+      sql`${t.decision} IN ('PENDING', 'APPROVED', 'REJECTED', 'REQUEST_INFO')`,
+    ),
+    check(
+      "approvals_action_class_chk",
+      sql`${t.actionClass} IN ('READ', 'DRAFT', 'EXTERNAL_WRITE', 'BINDING')`,
+    ),
     check(
       "approvals_granted_role_chk",
       sql`${t.grantedRole} IN ('OPERATOR', 'PROCUREMENT_MANAGER', 'ENGINEER_OF_RECORD', 'PROJECT_MANAGER')`,
     ),
-    check("approvals_outcome_chk", sql`${t.outcome} IN ('GRANTED', 'REJECTED')`),
-    check("approvals_expiry_chk", sql`${t.expiresAt} > ${t.grantedAt}`),
+    check("approvals_outcome_chk", sql`${t.outcome} IN ('PENDING', 'GRANTED', 'REJECTED')`),
+    check("approvals_expiry_chk", sql`${t.expiresAt} IS NULL OR ${t.expiresAt} > ${t.grantedAt}`),
   ],
 );
 

@@ -186,12 +186,13 @@ export class EventNormalizer {
   /**
    * Create a deduplication key from source and source_event_id
    * Returns null if source_event_id is not present (not deduplicatable)
+   * Uses JSON array encoding so arbitrary strings (including separators) cannot collide.
    */
   static getDeduplicationKey(event: NormalizedEvent): string | null {
     if (!event.source_event_id) {
       return null;
     }
-    return `${event.source}:${event.source_event_id}`;
+    return JSON.stringify([event.source, event.source_event_id]);
   }
 
   /**
@@ -225,10 +226,48 @@ export class EventNormalizer {
   static validatePayload(event: NormalizedEvent): string | null {
     if (!Object.hasOwn(DomainEventPayloadSchemas, event.type)) return null;
     const result = DomainEventPayloadSchemas[event.type as DomainEventType].safeParse(event.payload);
-    if (result.success) return null;
+    if (result.success) {
+      // Additional type checking for specific value types
+      return this.validatePayloadValues(event.type as DomainEventType, result.data);
+    }
     return result.error.issues.map((issue) => {
       const path = issue.path.length ? issue.path.join(".") : "payload";
       return `${path}: ${issue.message}`;
     }).join("; ");
+  }
+
+  /** Additional validation for specific value types (dates, numbers, etc.) */
+  private static validatePayloadValues(type: DomainEventType, payload: any): string | null {
+    switch (type) {
+      case "VendorCommitmentChanged":
+        return this.validateDateValues(payload, ["revised_arrival_date", "previous_arrival_date"]);
+      case "OfferReceived":
+        return this.validateDateValues(payload, ["quoted_arrival_date", "expires_at"]);
+      case "OfferExpired":
+        return this.validateDateValues(payload, ["expires_at"]);
+      case "ShipmentReceived":
+        return this.validateDateValues(payload, ["shipped_at"]);
+      case "InspectionCompleted":
+        return this.validateDateValues(payload, ["readiness_complete_at"]);
+      case "FollowUpDue":
+        return this.validateDateValues(payload, ["next_review_at"]);
+      case "ApprovalGranted":
+        return this.validateDateValues(payload, ["expires_at"]);
+      default:
+        return null;
+    }
+  }
+
+  /** Validate that date fields are actually valid dates */
+  private static validateDateValues(payload: any, dateFields: string[]): string | null {
+    for (const field of dateFields) {
+      if (payload[field]) {
+        const date = new Date(payload[field]);
+        if (isNaN(date.getTime())) {
+          return `Invalid date value for ${field}: "${payload[field]}"`;
+        }
+      }
+    }
+    return null;
   }
 }

@@ -39,7 +39,7 @@ export function ApprovalQueue() {
   const fetchApprovals = async () => {
     try {
       setLoading(true);
-      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals");
+      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals?status=PENDING");
       setApprovals(data.approvals);
       setError(null);
     } catch (err) {
@@ -49,11 +49,18 @@ export function ApprovalQueue() {
     }
   };
 
-  const handleDecision = async (approvalId: string, decision: "APPROVE" | "REJECT", reason?: string) => {
+  const handleDecision = async (
+    approval: Approval,
+    decision: "APPROVE" | "REJECT",
+    reason?: string,
+  ) => {
     try {
-      setDeciding(approvalId);
-      await apiPost(`/api/approvals/${approvalId}/decide`, { decision, reason });
-      
+      setDeciding(approval.approval_id);
+      await apiPost(`/api/approvals/${approval.approval_id}/decide`, {
+        decision,
+        reason,
+      });
+
       // Refresh approvals list
       await fetchApprovals();
     } catch (err) {
@@ -221,7 +228,7 @@ export function ApprovalQueue() {
               <div className="flex items-center gap-3">
                 <Button
                   variant="primary"
-                  onClick={() => handleDecision(approval.approval_id, "APPROVE")}
+                  onClick={() => handleDecision(approval, "APPROVE")}
                   disabled={deciding === approval.approval_id}
                 >
                   <CheckCircle size={16} weight="fill" />
@@ -232,7 +239,7 @@ export function ApprovalQueue() {
                   onClick={() => {
                     const reason = prompt("Enter rejection reason:");
                     if (reason) {
-                      handleDecision(approval.approval_id, "REJECT", reason);
+                      handleDecision(approval, "REJECT", reason);
                     }
                   }}
                   disabled={deciding === approval.approval_id}

@@ -336,7 +336,7 @@ export class IncidentRepo {
           ),
         );
 
-      const hasValidApproval = activeApprovals.some((a) => a.expiresAt > at);
+      const hasValidApproval = activeApprovals.some((a) => a.expiresAt && a.expiresAt > at);
       const approvalExpired =
         activeApprovals.length > 0 && !hasValidApproval;
 
@@ -705,7 +705,7 @@ export class IncidentRepo {
       await tx.insert(incidentAuditEvents).values({
         incidentId: input.incidentId,
         eventType: "WAIVER_ATTACHED",
-        actor: approval.grantedBy,
+        actor: approval.grantedBy || "system",
         reason: input.scheduleDisposition,
         metadata: { waiver_approval_id: input.waiverApprovalId },
         occurredAt: now,

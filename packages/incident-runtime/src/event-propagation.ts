@@ -50,6 +50,7 @@ export interface PropagatedIncident {
  */
 export interface WorldStateReader {
   getPOLineForecast(poLineId: string): Promise<POLineForecast | null>;
+  getActiveNeedIdsForPOLine?(poLineId: string): Promise<string[]>;
   getMaterialNeedContext(materialNeedId: string): Promise<MaterialNeedContext | null>;
   getSchedule(projectId: string): Promise<ScheduleNetwork | null>;
   getActiveIncidentForNeed(materialNeedId: string): Promise<{ id: IncidentId; status: string; version: number } | null>;
@@ -99,6 +100,62 @@ export interface EventPropagationDeps {
  * Failed propagation should roll back the entire transaction, allowing retry on
  * redelivery. See Greptile finding #3.
  */
+/**
+ * Assess delay severity and required quantity for a VendorCommitmentChanged event against WorldStateReader.
+ */
+export async function assessDelayFromWorldState(
+  event: NormalizedEvent,
+  worldState: WorldStateReader,
+): Promise<{
+  po_line_id: string;
+  severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE";
+  required_qty: number;
+  impact: ImpactAnalysis | null;
+  forecast: POLineForecast;
+  needCtx: MaterialNeedContext;
+} | null> {
+  if (event.type !== "VendorCommitmentChanged") return null;
+  const payload = VendorCommitmentChangedPayloadSchema.parse(event.payload);
+  const revisedArrival = new Date(payload.revised_arrival_date);
+
+  const poLineId = event.subject_id;
+  const forecast = await worldState.getPOLineForecast(poLineId);
+  if (!forecast) return null;
+
+  const needCtx = await worldState.getMaterialNeedContext(forecast.material_need_id);
+  if (!needCtx) return null;
+
+  const earliestUsableDate = new Date(revisedArrival);
+  earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
+
+  const requiredUsable = new Date(needCtx.required_usable_date);
+  const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
+
+  let impact: ImpactAnalysis | null = null;
+  let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
+
+  const schedule = await worldState.getSchedule(event.project_id);
+  if (schedule && slipDays > 0) {
+    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
+    impact = analyzeDelay(schedule, {
+      activityId: needCtx.activity_id,
+      forecastFinishDate: forecastFinish,
+    });
+    severity = impact.impact;
+  } else if (slipDays > 0) {
+    severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
+  }
+
+  return {
+    po_line_id: poLineId,
+    severity,
+    required_qty: needCtx.required_qty,
+    impact,
+    forecast,
+    needCtx,
+  };
+}
+
 export async function propagateVendorCommitmentChanged(
   event: NormalizedEvent,
   deps: EventPropagationDeps,
@@ -108,7 +165,6 @@ export async function propagateVendorCommitmentChanged(
   }
 
   const payload = VendorCommitmentChangedPayloadSchema.parse(event.payload);
-  const revisedArrival = new Date(payload.revised_arrival_date);
   const now = deps.clock.now();
 
   // 1. Load PO line and material need
@@ -131,103 +187,108 @@ export async function propagateVendorCommitmentChanged(
   if (!deps.incidents) return { action: "none" };
   const incidents = deps.incidents;
 
-  // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
-  const earliestUsableDate = new Date(revisedArrival);
-  earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
-
-  const requiredUsable = new Date(needCtx.required_usable_date);
-  const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
-
-  // 4. Analyze schedule impact (if schedule available)
-  let impact: ImpactAnalysis | null = null;
-  let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
-
+  const needIds = (await deps.worldState.getActiveNeedIdsForPOLine?.(poLineId)) ?? [forecast.material_need_id];
+  const uniqueNeedIds = [...new Set(needIds)];
+  const revisedArrival = new Date(payload.revised_arrival_date);
   const schedule = await deps.worldState.getSchedule(event.project_id);
-  if (schedule && slipDays > 0) {
-    // Use the earliest usable date as the forecast finish (not the original required date)
-    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
-    impact = analyzeDelay(schedule, {
-      activityId: needCtx.activity_id,
-      forecastFinishDate: forecastFinish,
-    });
-    severity = impact.impact;
-  } else if (slipDays > 0) {
-    // No schedule available, classify by slip magnitude
-    severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
-  }
-
-  // 5. Check for existing incident
-  const existing = await deps.worldState.getActiveIncidentForNeed(needCtx.material_need_id);
-
   const reviewHours = deps.defaultReviewHours ?? 4;
   const owner = deps.defaultOwner ?? "PROCUREMENT_MANAGER";
   const causeHypothesis = payload.reason ?? "Vendor commitment revision";
 
-  if (!existing) {
-    // Create new incident if severity warrants it
-    if (severity === "NONE") {
-      return { action: "none" };
+  let lastResult: { action: "created" | "updated" | "reopened" | "none"; incident_id?: IncidentId; severity?: string } = {
+    action: "none",
+  };
+
+  for (const activeNeedId of uniqueNeedIds) {
+    const activeNeedCtx =
+      activeNeedId === needCtx.material_need_id
+        ? needCtx
+        : await deps.worldState.getMaterialNeedContext(activeNeedId);
+    if (!activeNeedCtx) continue;
+
+    const earliestUsableDate = new Date(revisedArrival);
+    earliestUsableDate.setDate(earliestUsableDate.getDate() + activeNeedCtx.readiness_buffer_days);
+    const requiredUsable = new Date(activeNeedCtx.required_usable_date);
+    const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
+
+    let impact: ImpactAnalysis | null = null;
+    let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
+    if (schedule && slipDays > 0) {
+      const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
+      impact = analyzeDelay(schedule, {
+        activityId: activeNeedCtx.activity_id,
+        forecastFinishDate: forecastFinish,
+      });
+      severity = impact.impact;
+    } else if (slipDays > 0) {
+      severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
     }
 
-    const incidentId = `inc-${forecast.material_need_id}-${Date.now()}` as IncidentId;
-    const trigger: PropagatedIncident = {
-      incident_id: incidentId,
-      trigger_event_id: event.event_id,
-      package_id: forecast.package_id,
-      material_need_id: forecast.material_need_id,
-      po_line_id: poLineId,
+    const existing = await deps.worldState.getActiveIncidentForNeed(activeNeedCtx.material_need_id);
+
+    if (!existing) {
+      if (severity === "NONE") continue;
+
+      const incidentId = `inc-${activeNeedCtx.material_need_id}-${Date.now()}` as IncidentId;
+      const trigger: PropagatedIncident = {
+        incident_id: incidentId,
+        trigger_event_id: event.event_id,
+        package_id: activeNeedCtx.package_id,
+        material_need_id: activeNeedCtx.material_need_id,
+        po_line_id: poLineId,
+        severity,
+        status: severity === "CRITICAL" ? "INVESTIGATING" : "DETECTED",
+        owner,
+        next_action: severity === "CRITICAL"
+          ? "Assess delivery risk and investigate root cause"
+          : "Monitor and assess impact",
+        next_review_at: new Date(now.getTime() + reviewHours * 3600 * 1000),
+        required_qty: activeNeedCtx.required_qty,
+        impact_summary: impact,
+        cause_hypothesis: causeHypothesis,
+      };
+
+      await incidents.createIncident(trigger);
+      lastResult = { action: "created", incident_id: incidentId, severity };
+      continue;
+    }
+
+    if (existing.status === "CLOSED") {
+      await incidents.reopenIncident(
+        existing.id,
+        `Vendor forecast revised again: ${causeHypothesis}`,
+        severity,
+        now,
+      );
+      lastResult = { action: "reopened", incident_id: existing.id, severity };
+      continue;
+    }
+
+    if (existing.status === "MITIGATED" && severity === "CRITICAL") {
+      await incidents.reopenIncident(
+        existing.id,
+        `New critical delay detected: ${causeHypothesis}`,
+        severity,
+        now,
+      );
+      lastResult = { action: "reopened", incident_id: existing.id, severity };
+      continue;
+    }
+
+    const updated = await incidents.updateIncidentSeverity(
+      existing.id,
       severity,
-      status: severity === "CRITICAL" ? "INVESTIGATING" : "DETECTED",
-      owner,
-      next_action: severity === "CRITICAL" 
-        ? "Assess delivery risk and investigate root cause" 
-        : "Monitor and assess impact",
-      next_review_at: new Date(now.getTime() + reviewHours * 3600 * 1000),
-      required_qty: needCtx.required_qty,
-      impact_summary: impact,
-      cause_hypothesis: causeHypothesis,
+      impact,
+      existing.version,
+    );
+    lastResult = {
+      action: updated ? "updated" : "none",
+      incident_id: existing.id,
+      severity,
     };
-
-    await incidents.createIncident(trigger);
-    return { action: "created", incident_id: incidentId, severity };
   }
 
-  // Update existing incident
-  if (existing.status === "CLOSED") {
-    // Reopen closed incident
-    await incidents.reopenIncident(
-      existing.id,
-      `Vendor forecast revised again: ${causeHypothesis}`,
-      severity,
-      now,
-    );
-    return { action: "reopened", incident_id: existing.id, severity };
-  }
-
-  // Finding #5: Reopen MITIGATED incidents when new delays require investigation
-  if (existing.status === "MITIGATED" && severity === "CRITICAL") {
-    await incidents.reopenIncident(
-      existing.id,
-      `New critical delay detected: ${causeHypothesis}`,
-      severity,
-      now,
-    );
-    return { action: "reopened", incident_id: existing.id, severity };
-  }
-
-  // Update severity if changed
-  const updated = await incidents.updateIncidentSeverity(
-    existing.id,
-    severity,
-    impact,
-    existing.version,
-  );
-
-  return { 
-    action: updated ? "updated" : "none", 
-    incident_id: existing.id, 
-    severity 
-  };
+  return lastResult;
 }
 
 /**

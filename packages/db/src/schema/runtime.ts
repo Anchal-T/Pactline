@@ -92,6 +92,8 @@ export const actionReceipts = pgTable(
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    // ANC-85: Hash of canonical arguments for approval binding
+    argumentsHash: text("arguments_hash"),
     approvalId: text("approval_id").references(() => approvals.id, {
       onDelete: "restrict",
     }),
@@ -125,6 +127,9 @@ export const actionReceipts = pgTable(
     index("action_receipts_recipient_created_idx")
       .on(t.recipient, t.createdAt)
       .where(sql`${t.recipient} IS NOT NULL`),
+    index("action_receipts_arguments_hash_idx")
+      .on(t.argumentsHash)
+      .where(sql`${t.argumentsHash} IS NOT NULL`),
     check(
       "action_receipts_status_chk",
       sql`${t.status} IN ('PENDING', 'DISPATCHING', 'CONFIRMED', 'UNCERTAIN', 'FAILED')`,

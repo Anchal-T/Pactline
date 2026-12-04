@@ -34,6 +34,7 @@ export interface ApprovalRecord {
   pins: RevisionPins;
   scope: string;
   subject_id: string;
+  arguments_hash?: string | null;
 }
 
 export interface ActionReceiptRecord {
@@ -195,7 +196,7 @@ class PostgresGatewayTx implements GatewayTx {
       )
       .for("share");
 
-    if (!row) return null;
+    if (!row || !row.grantedBy || !row.grantedRole || !row.grantedAt || !row.expiresAt) return null;
 
     return {
       approval_id: row.id,
@@ -206,6 +207,7 @@ class PostgresGatewayTx implements GatewayTx {
       pins: toRevisionPins(row),
       scope: row.scope,
       subject_id: row.subjectId,
+      arguments_hash: row.argumentsHash,
     };
   }
 

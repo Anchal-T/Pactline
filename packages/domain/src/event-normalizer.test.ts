@@ -369,7 +369,32 @@ describe("EventNormalizer", () => {
 
       const key = EventNormalizer.getDeduplicationKey(event);
 
-      expect(key).toBe("vendor-email:evt-001");
+      expect(key).toBe('["vendor-email","evt-001"]');
+    });
+
+    it("should produce distinct keys for inputs containing separator characters", () => {
+      const base = {
+        event_id: "550e8400-e29b-41d4-a716-446655440000",
+        type: "VendorCommitmentChanged" as const,
+        project_id: "proj-001",
+        subject_type: "POLine" as const,
+        subject_id: "pol-001",
+        occurred_at: new Date(),
+        received_at: new Date(),
+        source_version: null,
+        evidence_ref: null,
+        correlation_id: null,
+        payload: {},
+        tainted_fields: [],
+      };
+
+      const key1 = EventNormalizer.getDeduplicationKey({ ...base, source: "a", source_event_id: "b|||c" });
+      const key2 = EventNormalizer.getDeduplicationKey({ ...base, source: "a|||b", source_event_id: "c" });
+      const key3 = EventNormalizer.getDeduplicationKey({ ...base, source: "a:b", source_event_id: "c" });
+      const key4 = EventNormalizer.getDeduplicationKey({ ...base, source: "a", source_event_id: "b:c" });
+
+      expect(key1).not.toBe(key2);
+      expect(key3).not.toBe(key4);
     });
 
     it("should return null for events without source_event_id", () => {

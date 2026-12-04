@@ -294,7 +294,7 @@ export class PostgresIncidentQueue {
 
 /** The approval flags are derived the same way IncidentRepo.transitionIncident derives them. */
 function toIncident(row: IncidentRow, grants: (typeof approvals.$inferSelect)[], now: Date): SchedulerIncident {
-  const live = grants.filter((g) => g.expiresAt > now);
+  const live = grants.filter((g) => g.expiresAt && g.expiresAt > now);
   return {
     id: row.id as IncidentId,
     status: row.status as IncidentStatus,

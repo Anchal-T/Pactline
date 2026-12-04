@@ -3,6 +3,7 @@
 
 import { createHash } from "crypto";
 import { canonicalJson } from "@pactline/domain";
+import { calculateArgumentsHash } from "@pactline/domain/server";
 
 /**
  * Action classes with different approval requirements
@@ -129,6 +130,9 @@ export interface Approval {
   // What is approved
   scope: string; // "substitute_product", "expedite_po", "accept_waiver", etc.
   subject_id: string;
+  
+  // ANC-85: Arguments hash for binding approvals to specific arguments
+  arguments_hash?: string | null;
 }
 
 /**
@@ -317,6 +321,7 @@ interface ApprovalRequest {
   action_type: string;
   approval_id?: string | null;
   subject_id?: string | null;
+  arguments?: Record<string, unknown>;
 }
 
 /**
@@ -401,6 +406,11 @@ export class ExecutionGateway {
     return { authorized: false, error: c.error, escalation_reason: c.escalation };
   }
 
+  /** ANC-85: Calculate hash of arguments for approval binding */
+  private calculateArgumentsHash(args: Record<string, unknown>): string {
+    return calculateArgumentsHash(args);
+  }
+
   private async check(tx: GatewayTx, proposal: ActionProposal): Promise<Check> {
     const rule = this.rules[proposal.action_type];
     if (!rule) return deny(`Unknown action type ${proposal.action_type}`, "No trusted rule for this action");
@@ -475,6 +485,18 @@ export class ExecutionGateway {
         return deny(`Supplier offer ${offerRev} expired at ${offer.expires_at.toISOString()}`, "Supplier offer expired");
       }
     }
+
+    // ANC-85: Check arguments hash binding
+    if (approval.arguments_hash) {
+      if (!req.arguments) {
+        return deny("Approval requires specific arguments but none provided", "Missing arguments for approval");
+      }
+      const argsHash = this.calculateArgumentsHash(req.arguments);
+      if (argsHash !== approval.arguments_hash) {
+        return deny(`Arguments hash mismatch: expected ${approval.arguments_hash}, got ${argsHash}`, "Approval does not cover these arguments");
+      }
+    }
+    
     return { ok: true };
   }
 
