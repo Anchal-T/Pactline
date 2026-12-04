@@ -262,7 +262,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
                         </dd>
                       </div>
                     ) : (
-                      <div key={key} className="grid grid-cols-[minmax(8rem,12rem)_1fr] items-baseline gap-4">
+                      <div key={key} className="grid gap-0.5 sm:grid-cols-[minmax(8rem,12rem)_1fr] sm:items-baseline sm:gap-4">
                         <dt className="text-[0.8125rem] text-ink-3">{humanize(key)}</dt>
                         <dd className={cn("text-[0.875rem] text-ink", key.endsWith("_ref") && "t-mono break-all")}>{String(value)}</dd>
                       </div>
