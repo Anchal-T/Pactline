@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import { currentSession } from "./session";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(/\/$/, "");
 
@@ -23,10 +24,11 @@ export async function api<T>(path: string, { body, schema, timeoutMs = 8000, hea
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
+    const session = currentSession();
     const res = await fetch(`${API_URL}${path}`, {
       ...init,
       signal: init.signal ?? ctrl.signal,
-      headers: { Accept: "application/json", ...(body !== undefined && { "Content-Type": "application/json" }), ...headers },
+      headers: { Accept: "application/json", ...(session && { Authorization: `Bearer ${session.token}` }), ...(body !== undefined && { "Content-Type": "application/json" }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!res.ok) throw new ApiError(res.status, (await res.text().catch(() => "")) || res.statusText);

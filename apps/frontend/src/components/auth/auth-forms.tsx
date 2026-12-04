@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { ArrowRight, Check, Eye, EyeSlash, GoogleLogo, Info, WindowsLogo } from "@phosphor-icons/react";
 import { Button, ButtonIcon } from "@/components/ui/button";
@@ -10,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field } from "@/components/site/field";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { storeSession } from "@/lib/session";
 
 type Errors<K extends string> = Partial<Record<K, string>>;
 
@@ -99,6 +102,7 @@ const loginSchema = z.object({
 type LoginKey = keyof z.infer<typeof loginSchema>;
 
 export function LoginForm() {
+  const router = useRouter();
   const [values, setValues] = useState<Record<LoginKey, string>>({ email: "", password: "" });
   const [errors, setErrors] = useState<Errors<LoginKey>>({});
   const [shown, setShown] = useState(false);
@@ -113,7 +117,7 @@ export function LoginForm() {
     setErrors((e) => ({ ...e, [k]: r.success ? undefined : r.error.issues[0]?.message }));
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const r = loginSchema.safeParse(values);
     if (!r.success) {
@@ -121,7 +125,13 @@ export function LoginForm() {
       setNotice(null);
       return;
     }
-    setNotice("Sign-in is not connected in this preview. It ships with the operator dashboard.");
+    try {
+      const session = await api<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/session", { method: "POST", body: r.data });
+      storeSession(session);
+      router.push("/");
+    } catch {
+      setNotice("We couldn’t sign you in with those details.");
+    }
   };
 
   return (

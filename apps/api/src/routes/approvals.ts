@@ -1,22 +1,12 @@
 // GET /api/approvals — List pending approvals
 // POST /api/approvals/:id/decide — Approve/reject an approval
-import { createHmac, timingSafeEqual } from "node:crypto";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import { calculateArgumentsHash } from "@pactline/domain/server";
 import { getDb, approvals, actionReceipts } from "@pactline/db";
 import { and, desc, eq } from "drizzle-orm";
 
 export const approvalsRoute = new Hono();
-
-const VALID_GRANTED_ROLES = [
-  "OPERATOR",
-  "PROCUREMENT_MANAGER",
-  "ENGINEER_OF_RECORD",
-  "PROJECT_MANAGER",
-] as const;
-
-type GrantedRole = (typeof VALID_GRANTED_ROLES)[number];
 
 const DECISION_TO_DB = {
   APPROVE: { decision: "APPROVED", outcome: "GRANTED" },
@@ -35,78 +25,6 @@ const decideSchema = z.object({
 
 function hasDatabaseConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL);
-}
-
-function normalizeRole(role: string | undefined | null): GrantedRole | null {
-  if (!role) return null;
-  const upper = role.trim().toUpperCase().replace(/\s+/g, "_");
-  if ((VALID_GRANTED_ROLES as readonly string[]).includes(upper)) {
-    return upper as GrantedRole;
-  }
-  if (upper === "ENGINEER") return "ENGINEER_OF_RECORD";
-  return null;
-}
-
-interface VerifiedActor {
-  actor: string;
-  role: GrantedRole;
-}
-
-function safeEqualString(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
-}
-
-/**
- * Derive the authenticated actor and role from a cryptographically verified bearer token
- * (HMAC-SHA256 `<payloadB64Url>.<sigB64Url>` signed with `PACTLINE_AUTH_SECRET`) or an
- * authenticated internal service token (`PACTLINE_INTERNAL_TOKEN`).
- * Returns null if no valid authenticated identity is present.
- */
-function authenticateApprover(c: Context): VerifiedActor | null {
-  const authHeader = c.req.header("authorization");
-  const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
-
-  const authSecret = process.env.PACTLINE_AUTH_SECRET;
-  if (authSecret && bearer && bearer.includes(".")) {
-    const parts = bearer.split(".");
-    if (parts.length === 2) {
-      const [payloadB64, sigB64] = parts;
-      const expectedSig = createHmac("sha256", authSecret).update(payloadB64!).digest("base64url");
-      if (sigB64 && safeEqualString(sigB64, expectedSig)) {
-        try {
-          const parsed = JSON.parse(Buffer.from(payloadB64!, "base64url").toString("utf8")) as {
-            actor?: unknown;
-            role?: unknown;
-            exp?: unknown;
-          };
-          if (typeof parsed.exp === "number" && parsed.exp * 1000 <= Date.now()) {
-            return null;
-          }
-          const role = typeof parsed.role === "string" ? normalizeRole(parsed.role) : null;
-          if (typeof parsed.actor === "string" && parsed.actor.trim().length > 0 && role) {
-            return { actor: parsed.actor.trim(), role };
-          }
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-
-  const internalSecret = process.env.PACTLINE_INTERNAL_TOKEN;
-  const internalToken = c.req.header("x-pactline-internal-token")?.trim() || bearer;
-  if (internalSecret && internalToken && safeEqualString(internalToken, internalSecret)) {
-    const actor = c.req.header("x-actor-id")?.trim();
-    const role = normalizeRole(c.req.header("x-actor-role"));
-    if (actor && role) {
-      return { actor, role };
-    }
-  }
-
-  return null;
 }
 
 function formatApprovalRow(row: typeof approvals.$inferSelect) {
@@ -364,18 +282,6 @@ approvalsRoute.post("/:id/decide", async (c) => {
       });
     }
 
-    // Require an authenticated identity with a verified role before mutating real approvals
-    const verified = authenticateApprover(c);
-    if (!verified) {
-      return c.json(
-        {
-          error: "Unauthorized",
-          details: "A verified signed-in user and role are required to decide approvals",
-        },
-        401,
-      );
-    }
-
     const db = getDb();
 
     // Check if approval exists in database
@@ -415,12 +321,12 @@ approvalsRoute.post("/:id/decide", async (c) => {
     }
 
     // Check verified user's role matches requiredRole if configured
-    if (existingApproval.requiredRole && existingApproval.requiredRole !== verified.role) {
+    if (existingApproval.requiredRole && existingApproval.requiredRole !== principal.role) {
       return c.json(
         {
           error: "Role mismatch",
           required_role: existingApproval.requiredRole,
-          provided_role: verified.role,
+          provided_role: principal.role,
         },
         403,
       );
@@ -470,11 +376,11 @@ approvalsRoute.post("/:id/decide", async (c) => {
         decision: mapped.decision,
         outcome: mapped.outcome,
         decidedAt: now,
-        decidedBy: verified.actor,
+        decidedBy: principal.actor,
         ...(decision === "APPROVE"
           ? {
-              grantedBy: verified.actor,
-              grantedRole: verified.role,
+              grantedBy: principal.actor,
+              grantedRole: principal.role,
               grantedAt: now,
               expiresAt,
             }
@@ -501,8 +407,8 @@ approvalsRoute.post("/:id/decide", async (c) => {
       outcome: mapped.outcome,
       reason,
       decided_at: now.toISOString(),
-      decided_by: verified.actor,
-      granted_role: decision === "APPROVE" ? verified.role : null,
+      decided_by: principal.actor,
+      granted_role: decision === "APPROVE" ? principal.role : null,
       arguments_hash: boundHash,
     });
   } catch (err) {
