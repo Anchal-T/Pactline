@@ -219,3 +219,58 @@ it("excludes unresolved references and estimates whose recorded values differ", 
   expect(result.result.frontier).toEqual([]);
   expect(result.result.recommended).toBeNull();
 });
+
+it("adds the cited approval and logistics workdays to the projected usable date", async () => {
+  const quick = { ...timing, approval_workdays: 0, logistics_workdays: 0, inspection_workdays: 0 };
+  const { input, estimates } = documented([
+    { ...substitute("now"), timing: quick },
+    { ...substitute("gated"), timing: { ...quick, approval_workdays: 3, logistics_workdays: 2 } },
+  ]);
+  const entries = [offer("now"), offer("gated")];
+  const result = await planRecovery(input, { source: source(entries, context, estimates), now, iterations: 10 });
+  // Offer arrival Thu 12-03 + 2-day readiness buffer -> Mon 12-07; five more workdays -> Thu 12-10 arrival, ready Mon 12-14.
+  expect(result.result.options.map(({ option_id, usable_date_p50 }) => [option_id, usable_date_p50])).toEqual([
+    ["opt-now", "2026-12-07"], ["opt-gated", "2026-12-14"],
+  ]);
+  expect(result.result.recommended).toBe("opt-now");
+});
+
+it("drops a mandatory-FAIL offer before ranking even when it would win on date and cost", async () => {
+  const { input, estimates } = documented([substitute("pass", 50000), substitute("cheap-fail", 100)]);
+  const entries = [offer("pass", { arrivalDate: "2026-12-04" }), offer("cheap-fail", { arrivalDate: "2026-12-02", failedRequirements: ["head-at-duty"] })];
+  const result = await planRecovery(input, { source: source(entries, context, estimates), now, iterations: 10 });
+  expect(result.result.eliminated).toEqual([expect.objectContaining({ option_id: "opt-cheap-fail", kind: "SUBSTITUTE", reasons: [expect.stringContaining("head-at-duty")] })]);
+  expect(result.result.options.map((option) => option.option_id)).toEqual(["opt-pass"]);
+  expect(result.result.frontier.map((point) => point.option_id)).toEqual(["opt-pass"]);
+  expect(result.result.recommended).toBe("opt-pass");
+});
+
+it("blocks an expedite without a confirmed arrival and projects one with a cited arrival", async () => {
+  const expedite = (option_id: string, arrival?: string): Hint => ({
+    option_id, kind: "EXPEDITE_ORIGINAL", timing, cost_delta: { amount_minor: 6000, currency: "USD", source: evidence },
+    lots: [{ quantity: 2, ...(arrival ? { arrival_estimate: { date: arrival, source: evidence } } : {}) }],
+  });
+  const { input, estimates } = documented([expedite("unconfirmed"), expedite("confirmed", "2026-12-04")]);
+  const result = await planRecovery(input, { source: source([], context, estimates), now, iterations: 10 });
+  const [unconfirmed, confirmed] = result.result.options;
+  expect(unconfirmed).toMatchObject({ usable_date_p50: null, p_on_time: null, required_approvals: ["PROCUREMENT_MANAGER"],
+    blockers: [expect.stringContaining("site arrival estimate")], lots: [expect.objectContaining({ po_line_id: "pol-demo", po_line_rev: 2 })] });
+  // Cited arrival Fri 12-04 + 1 approval + 1 logistics workday -> Tue 12-08; the 2-day buffer makes it usable Thu 12-10.
+  expect(confirmed).toMatchObject({ usable_date_p50: "2026-12-10", blockers: [] });
+  expect(result.result.frontier.map((point) => point.option_id)).toEqual(["confirmed"]);
+});
+
+it("projects a resequence from its scenario but keeps it off the frontier until the project manager approves", async () => {
+  const { input, estimates } = documented([
+    { option_id: "reseq", kind: "RESEQUENCE", scenario_rev: "sched-proposal", cost_delta: { amount_minor: 0, currency: "USD", source: evidence } },
+    { option_id: "reseq-with-lots", kind: "RESEQUENCE", scenario_rev: "sched-proposal", lots: [{ quantity: 2 }] },
+  ]);
+  const result = await planRecovery(input, { source: source([], context, estimates), now, iterations: 10 });
+  expect(result.result.eliminated).toEqual([expect.objectContaining({ option_id: "reseq-with-lots", reasons: [expect.stringContaining("schedule-only")] })]);
+  expect(result.result.options).toEqual([expect.objectContaining({
+    option_id: "reseq", required_approvals: ["PROJECT_MANAGER"], usable_date_p50: result.result.baseline?.usable_date_p50,
+    blockers: [expect.stringContaining("project manager must approve")],
+  })]);
+  expect(result.result.frontier).toEqual([]);
+  expect(result.result.recommended).toBeNull();
+});
