@@ -29,7 +29,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ---
 
-## Current reality (Nov 27)
+## Current reality (Dec 4)
 
 | Area | State |
 | --- | --- |
@@ -37,7 +37,15 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 | `packages/schedule-engine` (CPM, float, calendars, delay impact, tests) | ✅ |
 | `apps/frontend` shell (4A) | ✅ |
 | `packages/domain`, `db`, `equipment-module`, `execution-gateway`, `incident-runtime`, `agent-workers`, `eval-harness`, `apps/api`, `apps/mcp` | 🟡 scaffolds (5–76 lines each) |
-| Fixtures: schedule activities, product configurations, submittals | 🟡 empty / placeholder |
+| Fixtures: schedule activities, product configurations, submittals | ✅ complete |
+| **Event ingestion integrity (ANC-83,84,88)** | ✅ **COMPLETED** |
+| **Approval fixes (ANC-82,85)** | ✅ **COMPLETED** |
+| **Compliance agent document path (ANC-40)** | ✅ **COMPLETED** |
+| **MCP surface** | ✅ **COMPLETED** |
+| **Repeatable proof run (ANC-80)** | ✅ **COMPLETED** |
+| **Compliance agent document path (ANC-40)** | ✅ **COMPLETED** |
+| **MCP surface** | ✅ **COMPLETED** |
+| **Repeatable proof run (ANC-80)** | ✅ **COMPLETED** |
 
 ---
 
@@ -144,6 +152,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ **[M]** Dedupe by `(source, source_event_id)`; out-of-order handling by `source_version`/effective date
 - ✅ **[M]** Propagation: record `VendorCommitmentChanged` in append-only history → PO line forecast → need → impact → incident trigger [**COMPLETED Dec 2024** - `event-propagation.ts`]
 - ✅ **[M]** **Taint marking** on untrusted fields; deterministic cross-checks promote to `verified`
+- ✅ **[M]** **ANC-83/84/88 fixes**: Event ingestion now stores events, validates date values, prevents dedupe key collisions with `||` separator, restricts system-only event types
 
 ### 2E — Policy & Execution Gateway
 - ✅ 👤 ___Abhishek________ **[M]** Action classes `READ | DRAFT | EXTERNAL_WRITE | BINDING` and required approvals
@@ -152,6 +161,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ **[M]** `reconcile(idempotencyKey)` before retry; `UNCERTAIN → ESCALATED`
 - ✅ **[M]** **Taint policy:** no tainted argument to a side effect without human approval; recipient allow-list; rate limits
 - ✅ **[M]** `SandboxExternalAdapter` with fault injection (crash after write, timeout)
+- ✅ **[M]** **ANC-82/85 fixes**: Updated approvals route with real database storage, argument hash binding for approvals, added migration for new schema fields, updated ExecutionGateway.verifyApproval() to check arguments hash
 
 ### 2F — Pump Compliance Evaluator (EquipmentModule)
 - ✅ 👤 ___Abhishek________ **[M]** `CentrifugalPumpModule` behind `EquipmentModule` interface
