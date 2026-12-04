@@ -44,6 +44,16 @@ assert.equal(classifyApproval(pending, null, NOW), null, "a request with no revi
 assert.deepEqual(classifyApproval(pending, { ...approved, plan_rev: "plan-r3" }, NOW), { kind: "REQUEST_STALE", at: null });
 assert.deepEqual(classifyApproval({ ...pending, expiresAt: new Date("2026-12-26T11:00:00Z") }, approved, NOW)?.kind, "REQUEST_EXPIRED");
 assert.equal(classifyApproval({ ...granted, outcome: "REJECTED", decision: "REJECTED" }, { ...approved, plan_rev: "plan-r3" }, NOW), null, "rejections are not invalidations");
+// A grant whose action was confirmed did its job: neither expiry nor a later revision lists it as needing re-approval.
+assert.equal(classifyApproval({ ...granted, expiresAt: NOW, used: true }, approved, NOW), null);
+assert.equal(classifyApproval({ ...granted, invalidatedAt: NOW, used: true }, approved, NOW), null);
+assert.match(explainInvalidation("EXPIRED", [], null), /no confirmed action/);
+// A grant whose pins drifted with no invalidated_at (a revision raced the grant) still cannot authorize.
+assert.deepEqual(classifyApproval(granted, { ...approved, offer_rev: "offer-bg-e1510-r2" }, NOW), { kind: "REVISED", at: null });
+// REQUEST_INFO keeps outcome PENDING: it is still awaiting a decision and goes stale like PENDING does.
+const asked = { ...pending, decision: "REQUEST_INFO" };
+assert.equal(classifyApproval(asked, approved, NOW), null);
+assert.deepEqual(classifyApproval(asked, { ...approved, plan_rev: "plan-r3" }, NOW), { kind: "REQUEST_STALE", at: null });
 
 // Routes.
 function bearer(role: string): string {
@@ -82,5 +92,15 @@ assert.equal((await get("/api/approvals/apr-001")).status, 404);
 const pendingRes = (await (await get("/api/approvals?status=PENDING")).json()) as { approvals: Array<{ approval_id: string; status: string }> };
 assert.ok(pendingRes.approvals.every((a) => a.status === "PENDING"));
 assert.ok(!pendingRes.approvals.some((a) => byId.has(a.approval_id)), "nothing invalidated is actionable");
+
+// Request More Info does not strand the request: it stays in the awaiting-decision queue and can still be decided.
+const post = (path: string, payload: unknown) =>
+  app.fetch(new Request(`http://api.test${path}`, { method: "POST", headers: { authorization: bearer("PROJECT_MANAGER"), "content-type": "application/json" }, body: JSON.stringify(payload) }));
+const askedRes = await post("/api/approvals/approval-budget-increase/decide", { decision: "REQUEST_INFO", reason: "Confirm the freight quote" });
+assert.equal(askedRes.status, 200);
+const awaiting = (await (await get("/api/approvals?status=PENDING,REQUEST_INFO")).json()) as { approvals: Array<{ approval_id: string; status: string }> };
+assert.equal(awaiting.approvals.find((a) => a.approval_id === "approval-budget-increase")?.status, "REQUEST_INFO");
+assert.equal((await post("/api/approvals/approval-budget-increase/decide", { decision: "APPROVE" })).status, 200, "decidable after the answer");
+assert.equal((await post("/api/approvals/approval-budget-increase/decide", { decision: "APPROVE" })).status, 409, "but only once");
 
 console.log("Approval invalidation checks passed");

@@ -25,7 +25,11 @@ interface Approval {
     reason: string;
   };
   expires_at: string;
+  /** Set while the reviewer waits for an answer to their question; the request stays decidable. */
+  info_request?: { question: string | null; asked_by: string | null; asked_at: string | null } | null;
 }
+
+const AWAITING_DECISION = new Set(["PENDING", "REQUEST_INFO"]);
 
 type Decision = "APPROVE" | "REJECT" | "REQUEST_INFO";
 
@@ -63,7 +67,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
   const fetchApprovals = async () => {
     try {
       setLoading(true);
-      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals?status=PENDING");
+      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals?status=PENDING,REQUEST_INFO");
       setApprovals(data.approvals);
       setError(null);
     } catch (err) {
@@ -203,6 +207,23 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
               </div>
             </div>
 
+            {approval.info_request && (
+              <div className="rounded-[var(--radius-md)] bg-unknown/10 ring-1 ring-inset ring-unknown/30 p-4 mb-4">
+                <div className="flex items-center gap-2 mb-1.5 text-unknown">
+                  <Info size={16} weight="fill" />
+                  <span className="text-[0.8125rem] font-medium">
+                    Information requested
+                    {approval.info_request.asked_by && <> by {approval.info_request.asked_by}</>}
+                    {approval.info_request.asked_at && (
+                      <> · {new Date(approval.info_request.asked_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</>
+                    )}
+                  </span>
+                </div>
+                <p className="text-[0.875rem] text-ink">{approval.info_request.question ?? "No question was recorded."}</p>
+                <p className="text-[0.8125rem] text-ink-3 mt-1.5">Approve or reject once the operator has answered, or ask a follow-up.</p>
+              </div>
+            )}
+
             {/* Evidence Summary */}
             <div className="bezel-core p-4 mb-4">
               <h4 className="text-[0.9375rem] font-medium text-ink mb-3">Evidence Summary</h4>
@@ -275,7 +296,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
             </div>
 
             {/* Action Buttons */}
-            {approval.status === "PENDING" && (
+            {AWAITING_DECISION.has(approval.status) && (
               <div className="flex items-center gap-3">
                 <Button
                   variant="primary"
@@ -309,7 +330,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
                   disabled={deciding === approval.approval_id}
                 >
                   <Info size={16} weight="regular" />
-                  Request Info
+                  {approval.info_request ? "Ask Follow-up" : "Request Info"}
                 </Button>
               </div>
             )}

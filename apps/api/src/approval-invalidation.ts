@@ -23,8 +23,8 @@ export interface PinChange {
 }
 
 /**
- * REVISED: a granted approval a revision writer invalidated.
- * EXPIRED: a granted approval whose window closed before the action ran.
+ * REVISED: a granted approval whose pins no longer match: a revision writer invalidated it, or its pins drifted.
+ * EXPIRED: a granted approval whose window closed with no confirmed action.
  * REQUEST_STALE: a request still awaiting a decision whose pins no longer match the current revisions.
  * REQUEST_EXPIRED: a request nobody decided before it expired.
  */
@@ -36,6 +36,8 @@ export interface ApprovalState {
   pins: Pins;
   invalidatedAt: Date | null;
   expiresAt: Date | null;
+  /** A confirmed action receipt cites this approval: it did its job and is not "no longer valid". */
+  used?: boolean;
 }
 
 /** The pins whose approved value differs from the current one; empty when the subject has no revisions row. */
@@ -53,11 +55,15 @@ export function pinDrift(approved: Pins, current: Pins | null): PinChange[] {
 export function classifyApproval(a: ApprovalState, current: Pins | null, now: Date): { kind: InvalidationKind; at: Date | null } | null {
   const expired = a.expiresAt !== null && a.expiresAt.getTime() <= now.getTime();
   if (a.outcome === "GRANTED") {
+    if (a.used) return null;
     if (a.invalidatedAt) return { kind: "REVISED", at: a.invalidatedAt };
+    // A grant whose pins drifted without invalidated_at (e.g. a revision row created after the grant) cannot authorize either.
+    if (pinDrift(a.pins, current).length > 0) return { kind: "REVISED", at: null };
     if (expired) return { kind: "EXPIRED", at: a.expiresAt };
     return null;
   }
-  if (a.decision === "PENDING") {
+  // Still awaiting a decision: PENDING, or REQUEST_INFO while the reviewer waits for an answer.
+  if (a.outcome === "PENDING") {
     if (expired) return { kind: "REQUEST_EXPIRED", at: a.expiresAt };
     if (pinDrift(a.pins, current).length > 0) return { kind: "REQUEST_STALE", at: null };
   }
@@ -85,7 +91,7 @@ export function explainInvalidation(kind: InvalidationKind, changes: PinChange[]
       return `${recordedReason ?? "A pinned revision changed"} after approval — re-approval required.`;
     }
     case "EXPIRED":
-      return "The approval window closed before the action ran — re-approval required.";
+      return "The approval window closed with no confirmed action — re-approval required.";
     case "REQUEST_STALE":
       return `${joinClauses(changes.map(describeChange))} while this request was waiting — it no longer matches the current revisions and cannot be approved.`;
     case "REQUEST_EXPIRED":

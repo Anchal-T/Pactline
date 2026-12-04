@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { calculateArgumentsHash } from "@pactline/domain/server";
 import { getDb, approvals, actionReceipts, incidentDecisionRecords, subjectRevisions } from "@pactline/db";
-import { and, desc, eq, inArray, isNotNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { classifyApproval, explainInvalidation, pinDrift, PIN_FIELDS, type InvalidationKind, type Pins } from "../approval-invalidation.js";
 
 export const approvalsRoute = new Hono();
@@ -34,6 +34,20 @@ type ApprovalRow = typeof approvals.$inferSelect;
 function pinsOf(r: Pick<ApprovalRow, "requirementRev" | "configRev" | "offerRev" | "planRev" | "scheduleRev">): Pins {
   return { requirement_rev: r.requirementRev, config_rev: r.configRev, offer_rev: r.offerRev, plan_rev: r.planRev, schedule_rev: r.scheduleRev };
 }
+
+/** Each approval pin beside the subject's current revision, for drift checks in SQL. */
+const PIN_COLUMNS = [
+  [approvals.requirementRev, subjectRevisions.requirementRev],
+  [approvals.configRev, subjectRevisions.configRev],
+  [approvals.offerRev, subjectRevisions.offerRev],
+  [approvals.planRev, subjectRevisions.planRev],
+  [approvals.scheduleRev, subjectRevisions.scheduleRev],
+] as const;
+
+const INVALIDATED_LIMIT = 500;
+
+/** Statuses that are still awaiting a decision: REQUEST_INFO stays decidable once the reviewer has the answer. */
+const AWAITING_DECISION = ["PENDING", "REQUEST_INFO"] as const;
 
 /** Current revisions per subject, as the ExecutionGateway reads them. */
 async function currentRevisionsFor(subjectIds: string[]): Promise<Map<string, Pins>> {
@@ -113,9 +127,9 @@ function formatApprovalRow(row: typeof approvals.$inferSelect) {
     pinned_revisions: pinnedRevisions,
     evidence_summary: row.evidenceRef ? { evidence_ref: row.evidenceRef } : {},
     recommendation: {
-      verdict: row.decision === "PENDING" ? "APPROVE" : row.decision,
+      verdict: (AWAITING_DECISION as readonly string[]).includes(row.decision) ? "APPROVE" : row.decision,
       confidence: "HIGH",
-      reason: row.invalidationReason ?? "Pending human review",
+      reason: row.decision === "REQUEST_INFO" ? "Pending human review" : (row.invalidationReason ?? "Pending human review"),
     },
     expires_at: (row.expiresAt ?? new Date(row.createdAt.getTime() + 48 * 60 * 60 * 1000)).toISOString(),
     required_role: row.requiredRole,
@@ -123,6 +137,11 @@ function formatApprovalRow(row: typeof approvals.$inferSelect) {
     arguments_hash: row.argumentsHash,
     decided_at: row.decidedAt?.toISOString() ?? null,
     decided_by: row.decidedBy ?? null,
+    // The reviewer's open question, so the request stays readable and decidable while they wait for the answer.
+    info_request:
+      row.decision === "REQUEST_INFO"
+        ? { question: row.invalidationReason, asked_by: row.decidedBy, asked_at: row.decidedAt?.toISOString() ?? null }
+        : null,
   };
 }
 
@@ -284,31 +303,44 @@ approvalsRoute.get("/invalidated", async (c) => {
   const now = new Date();
   if (!hasDatabaseConfigured()) {
     const items = mockInvalidations(now);
-    return c.json({ approvals: items, total: items.length, timestamp: now.toISOString() });
+    return c.json({ approvals: items, total: items.length, truncated: false, timestamp: now.toISOString() });
   }
   try {
-    const rows = await getDb()
-      .select()
+    // The same rules as classifyApproval, in SQL, so the limit applies to invalid items only: a page of newer, still-valid
+    // requests can never hide an older invalidation.
+    const drift = and(
+      isNotNull(subjectRevisions.subjectId),
+      or(...PIN_COLUMNS.map(([a, s]) => sql`${a} IS DISTINCT FROM ${s}`)),
+    );
+    const used = sql<boolean>`EXISTS (SELECT 1 FROM ${actionReceipts} WHERE ${actionReceipts.approvalId} = ${approvals.id} AND ${actionReceipts.status} = 'CONFIRMED')`;
+    const candidates = await getDb()
+      .select({ approval: approvals, revisions: subjectRevisions, used })
       .from(approvals)
+      .leftJoin(subjectRevisions, eq(subjectRevisions.subjectId, approvals.subjectId))
       .where(
         or(
-          and(eq(approvals.outcome, "GRANTED"), or(isNotNull(approvals.invalidatedAt), lte(approvals.expiresAt, now))),
-          eq(approvals.decision, "PENDING"),
+          and(eq(approvals.outcome, "GRANTED"), sql`NOT ${used}`, or(isNotNull(approvals.invalidatedAt), drift, lte(approvals.expiresAt, now))),
+          and(eq(approvals.outcome, "PENDING"), or(lte(approvals.expiresAt, now), drift)),
         ),
       )
-      .orderBy(desc(approvals.updatedAt))
-      .limit(500);
-    const current = await currentRevisionsFor(rows.map((r) => r.subjectId));
-    const triggers = await planTriggers(rows);
-    const items = rows.flatMap((row) => {
-      const pins = current.get(row.subjectId) ?? null;
-      const classified = classifyApproval({ outcome: row.outcome, decision: row.decision, pins: pinsOf(row), invalidatedAt: row.invalidatedAt, expiresAt: row.expiresAt }, pins, now);
+      .orderBy(desc(sql`COALESCE(${approvals.invalidatedAt}, ${approvals.expiresAt}, ${approvals.updatedAt})`))
+      .limit(INVALIDATED_LIMIT + 1);
+    const truncated = candidates.length > INVALIDATED_LIMIT;
+    const rows = candidates.slice(0, INVALIDATED_LIMIT);
+    const triggers = await planTriggers(rows.map((r) => r.approval));
+    const items = rows.flatMap(({ approval: row, revisions, used: wasUsed }) => {
+      const pins = revisions ? pinsOf(revisions) : null;
+      const classified = classifyApproval(
+        { outcome: row.outcome, decision: row.decision, pins: pinsOf(row), invalidatedAt: row.invalidatedAt, expiresAt: row.expiresAt, used: wasUsed },
+        pins,
+        now,
+      );
       if (!classified) return [];
       const trigger = row.invalidatedAt && row.incidentId ? (triggers.get(`${row.incidentId}@${row.invalidatedAt.getTime()}`) ?? null) : null;
       return [toInvalidatedItem(row, pins, classified, trigger)];
     });
     items.sort((a, b) => (b.invalidated_at ?? b.requested_at).localeCompare(a.invalidated_at ?? a.requested_at));
-    return c.json({ approvals: items, total: items.length, timestamp: now.toISOString() });
+    return c.json({ approvals: items, total: items.length, truncated, timestamp: now.toISOString() });
   } catch (err) {
     console.error("Invalidated approvals error:", err);
     return c.json({ error: "Internal server error", details: err instanceof Error ? err.message : String(err) }, 500);
@@ -316,12 +348,16 @@ approvalsRoute.get("/invalidated", async (c) => {
 });
 
 approvalsRoute.get("/", async (c) => {
-  const status = c.req.query("status");
+  // `status` may list several decisions, e.g. PENDING,REQUEST_INFO for everything still awaiting a decision.
+  const statuses = (c.req.query("status") ?? "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
 
   if (!hasDatabaseConfigured()) {
     let filtered = mockApprovals;
-    if (status) {
-      filtered = mockApprovals.filter((a) => a.status === status.toUpperCase());
+    if (statuses.length > 0) {
+      filtered = mockApprovals.filter((a) => statuses.includes(a.status));
     }
     return c.json({
       approvals: filtered,
@@ -332,21 +368,23 @@ approvalsRoute.get("/", async (c) => {
 
   try {
     const db = getDb();
-    const rows = status
+    const rows = statuses.length > 0
       ? await db
           .select()
           .from(approvals)
-          .where(eq(approvals.decision, status.toUpperCase()))
+          .where(inArray(approvals.decision, statuses))
           .orderBy(desc(approvals.createdAt))
       : await db.select().from(approvals).orderBy(desc(approvals.createdAt));
 
-    // A pending request that has expired or whose pins drifted cannot be decided; it is listed by /invalidated instead.
+    // A request awaiting a decision that has expired or whose pins drifted cannot be decided; /invalidated lists it instead.
     let decidable = rows;
-    if (status?.toUpperCase() === "PENDING") {
+    if (statuses.some((s) => (AWAITING_DECISION as readonly string[]).includes(s))) {
       const now = new Date();
-      const current = await currentRevisionsFor(rows.map((r) => r.subjectId));
+      const current = await currentRevisionsFor(rows.filter((r) => r.outcome === "PENDING").map((r) => r.subjectId));
       decidable = rows.filter(
-        (r) => !classifyApproval({ outcome: r.outcome, decision: r.decision, pins: pinsOf(r), invalidatedAt: r.invalidatedAt, expiresAt: r.expiresAt }, current.get(r.subjectId) ?? null, now),
+        (r) =>
+          r.outcome !== "PENDING" ||
+          !classifyApproval({ outcome: r.outcome, decision: r.decision, pins: pinsOf(r), invalidatedAt: r.invalidatedAt, expiresAt: r.expiresAt }, current.get(r.subjectId) ?? null, now),
       );
     }
     const formatted = decidable.map(formatApprovalRow);
@@ -436,7 +474,7 @@ approvalsRoute.post("/:id/decide", async (c) => {
       if (!mockItem) {
         return c.json({ error: "Approval not found" }, 404);
       }
-      if (mockItem.status !== "PENDING") {
+      if (!(AWAITING_DECISION as readonly string[]).includes(mockItem.status)) {
         return c.json({ error: "Approval already decided", current_decision: mockItem.status }, 409);
       }
       mockItem.status = mapped.decision;
@@ -453,149 +491,124 @@ approvalsRoute.post("/:id/decide", async (c) => {
 
     const db = getDb();
 
-    // Check if approval exists in database
-    const [existingApproval] = await db
-      .select()
-      .from(approvals)
-      .where(eq(approvals.id, id))
-      .limit(1);
-
-    if (!existingApproval) {
+    const [target] = await db.select({ subjectId: approvals.subjectId }).from(approvals).where(eq(approvals.id, id)).limit(1);
+    if (!target) {
       return c.json({ error: "Approval not found" }, 404);
     }
 
-    // Check if approval is already decided
-    if (existingApproval.decision !== "PENDING") {
-      return c.json(
-        {
-          error: "Approval already decided",
-          current_decision: existingApproval.decision,
-          decided_at: existingApproval.decidedAt,
-          decided_by: existingApproval.decidedBy,
-        },
-        409,
-      );
-    }
+    type Reply = { status: 200 | 403 | 404 | 409; body: Record<string, unknown> };
+    // One transaction from the stale check to the grant. Lock order matches the revision writers (subject_revisions,
+    // then approvals): a revision that commits first makes this request stale; one that commits after waits on the
+    // revisions lock, then sees this row as GRANTED and invalidates it. Either way no unusable grant goes unrecorded.
+    const reply = await db.transaction(async (tx): Promise<Reply> => {
+      const [revisions] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, target.subjectId)).for("share");
+      const [existingApproval] = await tx.select().from(approvals).where(eq(approvals.id, id)).for("update");
 
-    // Check if approval is expired
-    const now = new Date();
-    if (existingApproval.expiresAt && new Date(existingApproval.expiresAt) < now) {
-      return c.json(
-        {
-          error: "Approval expired",
-          expires_at: existingApproval.expiresAt,
-        },
-        409,
-      );
-    }
-
-    // Invariant 4: a grant of revisions that are no longer current could never authorize the action.
-    if (decision === "APPROVE") {
-      const current = (await currentRevisionsFor([existingApproval.subjectId])).get(existingApproval.subjectId) ?? null;
-      const changed = pinDrift(pinsOf(existingApproval), current);
-      if (changed.length > 0) {
-        return c.json(
-          {
-            error: "Approval request is stale",
-            details: explainInvalidation("REQUEST_STALE", changed, null),
-            changed_pins: changed,
-          },
-          409,
-        );
+      if (!existingApproval) {
+        return { status: 404, body: { error: "Approval not found" } };
       }
-    }
 
-    // Check verified user's role matches requiredRole if configured
-    if (existingApproval.requiredRole && existingApproval.requiredRole !== principal.role) {
-      return c.json(
-        {
-          error: "Role mismatch",
-          required_role: existingApproval.requiredRole,
-          provided_role: principal.role,
-        },
-        403,
-      );
-    }
+      // PENDING, or REQUEST_INFO while the reviewer waits for an answer, can still be decided.
+      if (!(AWAITING_DECISION as readonly string[]).includes(existingApproval.decision)) {
+        return {
+          status: 409,
+          body: {
+            error: "Approval already decided",
+            current_decision: existingApproval.decision,
+            decided_at: existingApproval.decidedAt,
+            decided_by: existingApproval.decidedBy,
+          },
+        };
+      }
 
-    // ANC-85: Compute canonical arguments hash matching ExecutionGateway.calculateArgumentsHash
-    const boundHash = actionArgs
-      ? calculateArgumentsHash(actionArgs)
-      : (arguments_hash ?? existingApproval.argumentsHash ?? null);
+      const now = new Date();
+      if (existingApproval.expiresAt && new Date(existingApproval.expiresAt) < now) {
+        return { status: 409, body: { error: "Approval expired", expires_at: existingApproval.expiresAt } };
+      }
 
-    if (decision === "APPROVE" && existingApproval.actionClass === "BINDING" && boundHash) {
-      const existingReceipts = await db
-        .select()
-        .from(actionReceipts)
-        .where(
-          and(
-            eq(actionReceipts.approvalId, id),
-            eq(actionReceipts.status, "CONFIRMED"),
-          ),
-        )
-        .limit(1);
-
-      if (existingReceipts.length > 0) {
-        const receipt = existingReceipts[0];
-        if (receipt && receipt.argumentsHash !== boundHash) {
-          return c.json(
-            {
-              error: "Approval already used with different arguments",
-              existing_hash: receipt.argumentsHash,
-              requested_hash: boundHash,
+      // Invariant 4: a grant of revisions that are no longer current could never authorize the action.
+      if (decision === "APPROVE") {
+        const changed = pinDrift(pinsOf(existingApproval), revisions ? pinsOf(revisions) : null);
+        if (changed.length > 0) {
+          return {
+            status: 409,
+            body: {
+              error: "Approval request is stale",
+              details: explainInvalidation("REQUEST_STALE", changed, null),
+              changed_pins: changed,
             },
-            409,
-          );
+          };
         }
       }
-    }
 
-    // Conditional update on decision = 'PENDING' prevents concurrent reviewers from overwriting each other
-    const expiresAt =
-      decision === "APPROVE"
-        ? (existingApproval.expiresAt ?? new Date(now.getTime() + 48 * 60 * 60 * 1000))
-        : existingApproval.expiresAt;
+      if (existingApproval.requiredRole && existingApproval.requiredRole !== principal.role) {
+        return {
+          status: 403,
+          body: { error: "Role mismatch", required_role: existingApproval.requiredRole, provided_role: principal.role },
+        };
+      }
 
-    const updatedRows = await db
-      .update(approvals)
-      .set({
-        decision: mapped.decision,
-        outcome: mapped.outcome,
-        decidedAt: now,
-        decidedBy: principal.actor,
-        ...(decision === "APPROVE"
-          ? {
-              grantedBy: principal.actor,
-              grantedRole: principal.role,
-              grantedAt: now,
-              expiresAt,
-            }
-          : {}),
-        invalidationReason: reason ?? existingApproval.invalidationReason ?? null,
-        argumentsHash: boundHash,
-        updatedAt: now,
-      })
-      .where(and(eq(approvals.id, id), eq(approvals.decision, "PENDING")))
-      .returning({ id: approvals.id });
+      // ANC-85: Compute canonical arguments hash matching ExecutionGateway.calculateArgumentsHash
+      const boundHash = actionArgs
+        ? calculateArgumentsHash(actionArgs)
+        : (arguments_hash ?? existingApproval.argumentsHash ?? null);
 
-    if (updatedRows.length === 0) {
-      return c.json(
-        {
-          error: "Approval already decided",
+      if (decision === "APPROVE" && existingApproval.actionClass === "BINDING" && boundHash) {
+        const [receipt] = await tx
+          .select()
+          .from(actionReceipts)
+          .where(and(eq(actionReceipts.approvalId, id), eq(actionReceipts.status, "CONFIRMED")))
+          .limit(1);
+        if (receipt && receipt.argumentsHash !== boundHash) {
+          return {
+            status: 409,
+            body: { error: "Approval already used with different arguments", existing_hash: receipt.argumentsHash, requested_hash: boundHash },
+          };
+        }
+      }
+
+      const expiresAt =
+        decision === "APPROVE"
+          ? (existingApproval.expiresAt ?? new Date(now.getTime() + 48 * 60 * 60 * 1000))
+          : existingApproval.expiresAt;
+
+      await tx
+        .update(approvals)
+        .set({
+          decision: mapped.decision,
+          outcome: mapped.outcome,
+          decidedAt: now,
+          decidedBy: principal.actor,
+          ...(decision === "APPROVE"
+            ? {
+                grantedBy: principal.actor,
+                grantedRole: principal.role,
+                grantedAt: now,
+                expiresAt,
+              }
+            : {}),
+          invalidationReason: reason ?? existingApproval.invalidationReason ?? null,
+          argumentsHash: boundHash,
+          updatedAt: now,
+        })
+        .where(eq(approvals.id, id));
+
+      return {
+        status: 200,
+        body: {
+          approval_id: id,
+          decision: mapped.decision,
+          outcome: mapped.outcome,
+          reason,
+          decided_at: now.toISOString(),
+          decided_by: principal.actor,
+          granted_role: decision === "APPROVE" ? principal.role : null,
+          arguments_hash: boundHash,
         },
-        409,
-      );
-    }
-
-    return c.json({
-      approval_id: id,
-      decision: mapped.decision,
-      outcome: mapped.outcome,
-      reason,
-      decided_at: now.toISOString(),
-      decided_by: principal.actor,
-      granted_role: decision === "APPROVE" ? principal.role : null,
-      arguments_hash: boundHash,
+      };
     });
+
+    return c.json(reply.body, reply.status);
   } catch (err) {
     console.error("Approval decision error:", err);
     return c.json(
