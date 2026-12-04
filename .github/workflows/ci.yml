@@ -20,8 +20,37 @@ jobs:
     name: Typecheck, unit tests, eval
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      run_neon: ${{ steps.neon.outputs.run }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check for Postgres-related changes
+        id: neon
+        env:
+          NEON_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # PRs check out the merge result. Compare it with the PR base, or with
+          # the previous main tip on a push. Fetch the base if checkout is shallow.
+          # Manual runs and unavailable comparisons keep the integration suite enabled.
+          run_neon=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$NEON_BASE_SHA" =~ ^[0-9a-f]{40}$ &&
+                "$NEON_BASE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+             { git cat-file -e "${NEON_BASE_SHA}^{commit}" 2>/dev/null ||
+               git fetch --no-tags --depth=1 origin "$NEON_BASE_SHA"; } &&
+             git diff --quiet --no-renames "$NEON_BASE_SHA" HEAD -- \
+               packages/db/ \
+               packages/incident-runtime/ \
+               packages/execution-gateway/ \
+               packages/eval-harness/ \
+               packages/agent-workers/src/delivery-risk/world-source.ts \
+               packages/agent-workers/src/recovery/source.ts \
+               ':(glob)packages/agent-workers/src/**/world-store*.ts' \
+               ':(glob)packages/agent-workers/src/**/*.integration.test.ts' \
+               scripts/run-demo.ts scripts/seed-db.ts; then
+            run_neon=false
+          fi
+          echo "Run Neon integration suite = $run_neon"
+          echo "run=$run_neon" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -60,11 +89,12 @@ jobs:
           exit 1
 
   # Postgres-gated suites against the isolated Neon branch in the TEST_DATABASE_URL secret: world store,
-  # scheduler, gateway store, delivery-risk queries, eval scenario 11 and the persisted demo replay. Skipped when the secret is
-  # absent (e.g. PRs from forks).
+  # scheduler, gateway store, delivery-risk queries, eval scenario 11 and the persisted demo replay.
+  # Run on Postgres-related changes or manual dispatch. The secret may be absent on fork PRs.
   postgres:
     name: Postgres integration (Neon test branch)
     needs: kernel
+    if: needs.kernel.outputs.run_neon == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # These suites reset tables on one shared test branch, so never run two at once.
