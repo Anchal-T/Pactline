@@ -53,10 +53,10 @@ pnpm dev
 
 ### Full Documentation
 
-- **[QUICKSTART.md](QUICKSTART.md)** - Quick reference guide
-- **[RUNNING.md](RUNNING.md)** - Complete setup & running instructions
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - System diagrams & data flows
-- **[SUMMARY.md](SUMMARY.md)** - What was built & current status
+- **[AGENTS.md](AGENTS.md)** - Project overview, invariants, and module boundaries
+- **[docs/README.md](docs/README.md)** - Full specification index
+- **[docs/04_System_Workflows.md](docs/04_System_Workflows.md)** - System diagrams & data flows
+- **[docs/checklist.md](docs/checklist.md)** - Build order & current status
 
 ## Project Structure
 
