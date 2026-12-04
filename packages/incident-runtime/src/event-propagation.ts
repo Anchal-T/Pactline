@@ -99,6 +99,62 @@ export interface EventPropagationDeps {
  * Failed propagation should roll back the entire transaction, allowing retry on
  * redelivery. See Greptile finding #3.
  */
+/**
+ * Assess delay severity and required quantity for a VendorCommitmentChanged event against WorldStateReader.
+ */
+export async function assessDelayFromWorldState(
+  event: NormalizedEvent,
+  worldState: WorldStateReader,
+): Promise<{
+  po_line_id: string;
+  severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE";
+  required_qty: number;
+  impact: ImpactAnalysis | null;
+  forecast: POLineForecast;
+  needCtx: MaterialNeedContext;
+} | null> {
+  if (event.type !== "VendorCommitmentChanged") return null;
+  const payload = VendorCommitmentChangedPayloadSchema.parse(event.payload);
+  const revisedArrival = new Date(payload.revised_arrival_date);
+
+  const poLineId = event.subject_id;
+  const forecast = await worldState.getPOLineForecast(poLineId);
+  if (!forecast) return null;
+
+  const needCtx = await worldState.getMaterialNeedContext(forecast.material_need_id);
+  if (!needCtx) return null;
+
+  const earliestUsableDate = new Date(revisedArrival);
+  earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
+
+  const requiredUsable = new Date(needCtx.required_usable_date);
+  const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
+
+  let impact: ImpactAnalysis | null = null;
+  let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
+
+  const schedule = await worldState.getSchedule(event.project_id);
+  if (schedule && slipDays > 0) {
+    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
+    impact = analyzeDelay(schedule, {
+      activityId: needCtx.activity_id,
+      forecastFinishDate: forecastFinish,
+    });
+    severity = impact.impact;
+  } else if (slipDays > 0) {
+    severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
+  }
+
+  return {
+    po_line_id: poLineId,
+    severity,
+    required_qty: needCtx.required_qty,
+    impact,
+    forecast,
+    needCtx,
+  };
+}
+
 export async function propagateVendorCommitmentChanged(
   event: NormalizedEvent,
   deps: EventPropagationDeps,
@@ -108,7 +164,6 @@ export async function propagateVendorCommitmentChanged(
   }
 
   const payload = VendorCommitmentChangedPayloadSchema.parse(event.payload);
-  const revisedArrival = new Date(payload.revised_arrival_date);
   const now = deps.clock.now();
 
   // 1. Load PO line and material need
@@ -131,30 +186,10 @@ export async function propagateVendorCommitmentChanged(
   if (!deps.incidents) return { action: "none" };
   const incidents = deps.incidents;
 
-  // 3. Calculate impact: revised arrival + readiness buffer vs required usable date
-  const earliestUsableDate = new Date(revisedArrival);
-  earliestUsableDate.setDate(earliestUsableDate.getDate() + needCtx.readiness_buffer_days);
-
-  const requiredUsable = new Date(needCtx.required_usable_date);
-  const slipDays = Math.ceil((earliestUsableDate.getTime() - requiredUsable.getTime()) / (1000 * 60 * 60 * 24));
-
-  // 4. Analyze schedule impact (if schedule available)
-  let impact: ImpactAnalysis | null = null;
-  let severity: "CRITICAL" | "WARNING" | "FLOAT_ABSORBED" | "NONE" = "NONE";
-
-  const schedule = await deps.worldState.getSchedule(event.project_id);
-  if (schedule && slipDays > 0) {
-    // Use the earliest usable date as the forecast finish (not the original required date)
-    const forecastFinish = earliestUsableDate.toISOString().substring(0, 10);
-    impact = analyzeDelay(schedule, {
-      activityId: needCtx.activity_id,
-      forecastFinishDate: forecastFinish,
-    });
-    severity = impact.impact;
-  } else if (slipDays > 0) {
-    // No schedule available, classify by slip magnitude
-    severity = slipDays > 14 ? "CRITICAL" : slipDays > 7 ? "WARNING" : "FLOAT_ABSORBED";
-  }
+  // 3 & 4. Calculate impact and analyze schedule impact
+  const assessment = await assessDelayFromWorldState(event, deps.worldState);
+  const impact = assessment?.impact ?? null;
+  const severity = assessment?.severity ?? "NONE";
 
   // 5. Check for existing incident
   const existing = await deps.worldState.getActiveIncidentForNeed(needCtx.material_need_id);

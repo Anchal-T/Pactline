@@ -1,21 +1,217 @@
 // POST /api/events/ingest — webhook for external events (vendor, schedule, submittal)
 // Deduplicates by source_event_id, normalizes envelope, triggers IncidentRuntime.ingestEvent
-import { Hono } from "hono";
-import { EventNormalizer, type NormalizedEvent } from "@pactline/domain";
-import { PostgresEventStore, getDb } from "@pactline/db";
-import { IncidentRuntime, RealClock } from "@pactline/incident-runtime";
+import { timingSafeEqual } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { and, eq, ne } from "drizzle-orm";
+import {
+  EventNormalizer,
+  type ActivityId,
+  type IncidentId,
+  type MaterialNeedId,
+  type POLineId,
+  type PackageId,
+  type ProjectId,
+  type ScheduleRevisionId,
+} from "@pactline/domain";
+import { PostgresEventStore, WorldStore, getDb, incidents, poLines } from "@pactline/db";
+import {
+  IncidentRuntime,
+  RealClock,
+  type EventPropagationDeps,
+  type IncidentWriter,
+  type WorldStateReader,
+  type WorldStateWriter,
+} from "@pactline/incident-runtime";
 
 export const eventsRoute = new Hono();
 
-// List of trusted sources - sources that come from internal systems
+// List of trusted sources — only permitted when the caller authenticates as an internal connector
 const TRUSTED_SOURCES = ["system", "schedule-engine", "compliance-checker"];
+
+// Public event types that external sources can send
+const PUBLIC_EVENT_TYPES = [
+  "VendorCommitmentChanged",
+  "SupplierResponseReceived",
+  "SubmittalReceived",
+  "OfferReceived",
+  "ShipmentReceived",
+  "InspectionCompleted",
+];
+
+function isAuthenticatedInternalConnector(c: Context): boolean {
+  const expected = process.env.PACTLINE_INTERNAL_TOKEN;
+  if (!expected) return false;
+
+  const authHeader = c.req.header("authorization");
+  const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+  const token = c.req.header("x-pactline-internal-token")?.trim() || bearer;
+  if (!token) return false;
+
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function buildPropagationDeps(
+  db: ReturnType<typeof getDb>,
+  clock: RealClock,
+  projectId: ProjectId,
+  eventSource: string,
+  tainted: boolean,
+): EventPropagationDeps {
+  const world = new WorldStore(db, () => clock.now());
+
+  const worldState: WorldStateReader = {
+    async getPOLineForecast(poLineId) {
+      const data = await world.procurement.getPoLineWithAllocations(poLineId as POLineId);
+      if (!data) return null;
+      const alloc = data.allocations[0];
+      if (!alloc) return null;
+      const need = await world.procurement.getMaterialNeed(alloc.materialNeedId as MaterialNeedId);
+      if (!need) return null;
+      return {
+        po_line_id: data.line.id,
+        package_id: data.line.packageId,
+        material_need_id: need.id,
+        contractual_arrival: data.line.contractualArrivalDate,
+        current_forecast_arrival:
+          data.line.currentForecastArrivalDate ?? data.line.contractualArrivalDate,
+        required_usable_date: need.requiredUsableDate,
+        readiness_buffer_days: need.readinessBufferDays,
+      };
+    },
+    async getMaterialNeedContext(materialNeedId) {
+      const need = await world.procurement.getMaterialNeed(materialNeedId as MaterialNeedId);
+      if (!need) return null;
+      return {
+        material_need_id: need.id,
+        package_id: need.packageId,
+        activity_id: need.activityId as ActivityId,
+        required_qty: Number(need.requiredQuantity),
+        required_usable_date: need.requiredUsableDate,
+        readiness_buffer_days: need.readinessBufferDays,
+      };
+    },
+    async getSchedule(schedProjectId) {
+      const rev = await world.schedule.getScheduleRevision(
+        schedProjectId as ProjectId,
+        "CURRENT",
+      );
+      if (!rev) return null;
+      const [acts, deps] = await Promise.all([
+        world.schedule.listActivities(rev.id as ScheduleRevisionId),
+        world.schedule.listDependencies(rev.id as ScheduleRevisionId),
+      ]);
+      return {
+        startDate: rev.startDate,
+        calendar: rev.calendar as any,
+        activities: acts.map((a) => ({
+          id: a.activityId as ActivityId,
+          durationWorkdays: a.durationWorkdays,
+        })),
+        dependencies: deps.map((d) => ({
+          predecessorId: d.predecessorId as ActivityId,
+          successorId: d.successorId as ActivityId,
+          lagWorkdays: d.lagWorkdays,
+        })),
+      };
+    },
+    async getActiveIncidentForNeed(materialNeedId) {
+      const [row] = await db
+        .select({ id: incidents.id, status: incidents.status, version: incidents.version })
+        .from(incidents)
+        .where(and(eq(incidents.materialNeedId, materialNeedId), ne(incidents.status, "CLOSED")))
+        .limit(1);
+      return row ? { id: row.id as IncidentId, status: row.status, version: row.version } : null;
+    },
+  };
+
+  const worldStateWriter: WorldStateWriter = {
+    async updatePOLineForecast(poLineId, newForecastArrival, timestamp) {
+      await db
+        .update(poLines)
+        .set({
+          currentForecastArrivalDate: newForecastArrival,
+          updatedAt: timestamp,
+        })
+        .where(eq(poLines.id, poLineId));
+    },
+    async recordVendorCommitment(poLineId, commitmentDate, _reason, timestamp) {
+      await world.procurement.recordVendorCommitment({
+        poLineId: poLineId as POLineId,
+        commitmentKind: "FORECAST",
+        promisedArrivalDate: commitmentDate,
+        observedAt: timestamp,
+        source: eventSource,
+        taintStatus: tainted ? "untrusted" : "verified",
+      });
+    },
+  };
+
+  const incidentWriter: IncidentWriter = {
+    async createIncident(trigger) {
+      await world.incidents.createIncident({
+        id: trigger.incident_id,
+        projectId,
+        packageId: trigger.package_id as PackageId,
+        materialNeedId: trigger.material_need_id as MaterialNeedId,
+        poLineId: trigger.po_line_id as POLineId | null,
+        triggerEventId: trigger.trigger_event_id,
+        severity: trigger.severity,
+        status: trigger.status,
+        owner: trigger.owner,
+        nextAction: trigger.next_action,
+        nextReviewAt: trigger.next_review_at,
+        requiredQty: trigger.required_qty,
+        causeHypotheses: [trigger.cause_hypothesis],
+        actor: "system:event-propagation",
+      });
+    },
+    async updateIncidentSeverity(incidentId, severity, _impact, version) {
+      const updated = await db
+        .update(incidents)
+        .set({
+          severity,
+          version: version + 1,
+          updatedAt: clock.now(),
+        })
+        .where(and(eq(incidents.id, incidentId), eq(incidents.version, version)))
+        .returning({ id: incidents.id });
+      return updated.length > 0;
+    },
+    async reopenIncident(incidentId, reason, severity, now) {
+      await world.incidents.transitionIncident(
+        incidentId,
+        {
+          to: "DETECTED",
+          actor: "system:event-propagation",
+          reason,
+          next_action: `Re-assess ${severity} delay after vendor commitment revision`,
+          next_review_at: new Date(now.getTime() + 4 * 3_600_000),
+        },
+        now,
+      );
+    },
+  };
+
+  return {
+    clock,
+    worldState,
+    worldStateWriter,
+    incidents: incidentWriter,
+  };
+}
 
 eventsRoute.post("/ingest", async (c) => {
   try {
     const body = await c.req.json();
+    const isInternal = isAuthenticatedInternalConnector(c);
 
-    // Normalize and validate the event envelope
-    const normResult = EventNormalizer.normalize(body, { trustedSources: TRUSTED_SOURCES });
+    // Never trust a client-supplied source unless the caller authenticated as an internal connector
+    const normResult = EventNormalizer.normalize(body, {
+      trustedSources: isInternal ? TRUSTED_SOURCES : [],
+    });
 
     if (!normResult.success) {
       return c.json(
@@ -23,11 +219,21 @@ eventsRoute.post("/ingest", async (c) => {
           error: "Invalid event envelope",
           details: normResult.error,
         },
-        400
+        400,
       );
     }
 
     const event = normResult.event!;
+
+    if (!isInternal && TRUSTED_SOURCES.includes(event.source)) {
+      return c.json(
+        {
+          error: "Unauthorized event source",
+          details: `Source "${event.source}" requires an authenticated internal connector`,
+        },
+        403,
+      );
+    }
 
     // Validate required payload fields including type checking
     const payloadError = EventNormalizer.validatePayload(event);
@@ -37,31 +243,36 @@ eventsRoute.post("/ingest", async (c) => {
           error: "Invalid event payload",
           details: payloadError,
         },
-        400
+        400,
       );
     }
 
-    // Check if event type is in public allow-list
-    const isPublicEvent = isPublicEventType(event.type);
-    if (!isPublicEvent && !TRUSTED_SOURCES.includes(event.source)) {
+    // Check if event type is in public allow-list for external callers
+    if (!isInternal && !PUBLIC_EVENT_TYPES.includes(event.type)) {
       return c.json(
         {
           error: "Unauthorized event type",
           details: `Event type "${event.type}" is not allowed from external source "${event.source}"`,
         },
-        403
+        403,
       );
     }
 
-    // Initialize runtime and store event
+    // Initialize runtime with real propagation dependencies so events update forecasts and incidents
     const db = getDb();
     const clock = new RealClock();
     const eventStore = new PostgresEventStore(db, () => clock.now());
-    
-    // Create a minimal incident runtime for ingestion
-    const runtime = new IncidentRuntime(clock, eventStore, null, null);
+    const propagation = buildPropagationDeps(
+      db,
+      clock,
+      event.project_id as ProjectId,
+      event.source,
+      event.tainted_fields.length > 0,
+    );
 
-    // Store and process the event
+    const runtime = new IncidentRuntime(clock, eventStore, null, propagation);
+
+    // Store and propagate the event
     const result = await runtime.ingestEvent(event);
 
     if (!result.success) {
@@ -72,7 +283,7 @@ eventsRoute.post("/ingest", async (c) => {
           duplicate: result.duplicate,
           out_of_order: result.out_of_order,
         },
-        result.duplicate || result.out_of_order ? 200 : 500
+        result.duplicate || result.out_of_order ? 200 : 500,
       );
     }
 
@@ -87,7 +298,7 @@ eventsRoute.post("/ingest", async (c) => {
         duplicate: result.duplicate,
         out_of_order: result.out_of_order,
       },
-      202
+      202,
     );
   } catch (err) {
     console.error("Event ingestion error:", err);
@@ -96,21 +307,7 @@ eventsRoute.post("/ingest", async (c) => {
         error: "Internal server error",
         details: err instanceof Error ? err.message : String(err),
       },
-      500
+      500,
     );
   }
 });
-
-// Public event types that external sources can send
-const PUBLIC_EVENT_TYPES = [
-  "VendorCommitmentChanged",
-  "SupplierResponseReceived", 
-  "SubmittalReceived",
-  "OfferReceived",
-  "ShipmentReceived",
-  "InspectionCompleted"
-];
-
-function isPublicEventType(eventType: string): boolean {
-  return PUBLIC_EVENT_TYPES.includes(eventType);
-}
