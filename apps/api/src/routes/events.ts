@@ -2,15 +2,21 @@
 // Deduplicates by source_event_id, normalizes envelope, triggers IncidentRuntime.ingestEvent
 import { Hono } from "hono";
 import { EventNormalizer, type NormalizedEvent } from "@pactline/domain";
+import { PostgresEventStore } from "@pactline/db";
+import { IncidentRuntime, RealClock } from "@pactline/incident-runtime";
+import { getDb } from "@pactline/db/client";
 
 export const eventsRoute = new Hono();
+
+// List of trusted sources - sources that come from internal systems
+const TRUSTED_SOURCES = ["system", "schedule-engine", "compliance-checker"];
 
 eventsRoute.post("/ingest", async (c) => {
   try {
     const body = await c.req.json();
 
     // Normalize and validate the event envelope
-    const normResult = EventNormalizer.normalize(body);
+    const normResult = EventNormalizer.normalize(body, { trustedSources: TRUSTED_SOURCES });
 
     if (!normResult.success) {
       return c.json(
@@ -24,7 +30,7 @@ eventsRoute.post("/ingest", async (c) => {
 
     const event = normResult.event!;
 
-    // Validate required payload fields
+    // Validate required payload fields including type checking
     const payloadError = EventNormalizer.validatePayload(event);
     if (payloadError) {
       return c.json(
@@ -36,12 +42,41 @@ eventsRoute.post("/ingest", async (c) => {
       );
     }
 
-    // TODO: Check for duplicate by deduplication key in DB
-    // TODO: Handle out-of-order events by version
-    // TODO: Store event in events table
-    // TODO: Trigger IncidentRuntime.ingestEvent() for processing
+    // Check if event type is in public allow-list
+    const isPublicEvent = isPublicEventType(event.type);
+    if (!isPublicEvent && !TRUSTED_SOURCES.includes(event.source)) {
+      return c.json(
+        {
+          error: "Unauthorized event type",
+          details: `Event type "${event.type}" is not allowed from external source "${event.source}"`,
+        },
+        403
+      );
+    }
 
-    // For now, return accepted with normalized event info
+    // Initialize runtime and store event
+    const db = getDb();
+    const clock = new RealClock();
+    const eventStore = new PostgresEventStore(db, () => clock.now());
+    
+    // Create a minimal incident runtime for ingestion
+    const runtime = new IncidentRuntime(clock, eventStore, null, null);
+
+    // Store and process the event
+    const result = await runtime.ingestEvent(event);
+
+    if (!result.success) {
+      return c.json(
+        {
+          error: "Event processing failed",
+          details: result.error,
+          duplicate: result.duplicate,
+          out_of_order: result.out_of_order,
+        },
+        result.duplicate || result.out_of_order ? 200 : 500
+      );
+    }
+
     return c.json(
       {
         received: true,
@@ -49,6 +84,9 @@ eventsRoute.post("/ingest", async (c) => {
         type: event.type,
         normalized_at: new Date().toISOString(),
         tainted_fields: event.tainted_fields,
+        stored: true,
+        duplicate: result.duplicate,
+        out_of_order: result.out_of_order,
       },
       202
     );
@@ -63,3 +101,17 @@ eventsRoute.post("/ingest", async (c) => {
     );
   }
 });
+
+// Public event types that external sources can send
+const PUBLIC_EVENT_TYPES = [
+  "VendorCommitmentChanged",
+  "SupplierResponseReceived", 
+  "SubmittalReceived",
+  "OfferReceived",
+  "ShipmentReceived",
+  "InspectionCompleted"
+];
+
+function isPublicEventType(eventType: string): boolean {
+  return PUBLIC_EVENT_TYPES.includes(eventType);
+}

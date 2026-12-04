@@ -369,7 +369,7 @@ describe("EventNormalizer", () => {
 
       const key = EventNormalizer.getDeduplicationKey(event);
 
-      expect(key).toBe("vendor-email:evt-001");
+      expect(key).toBe("||vendor-email|||evt-001||");
     });
 
     it("should return null for events without source_event_id", () => {
