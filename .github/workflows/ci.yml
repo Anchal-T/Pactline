@@ -35,6 +35,30 @@ jobs:
       - name: 12-scenario eval
         run: pnpm --filter @pactline/eval-harness eval
 
+  # The production backend image builds, the compose files resolve, and the API in the image answers /health.
+  docker:
+    name: Backend image and compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://user:pass@localhost/db
+      OPENAI_API_KEY: ci-placeholder
+      WEB_ORIGIN: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose files resolve
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose --profile ui --profile tls config -q
+      - name: Build backend image
+        run: docker build -f deploy/Dockerfile -t pactline-backend:ci .
+      - name: API answers /health
+        run: |
+          docker run -d --name api -p 3001:3001 -e PORT=3001 -e WEB_ORIGIN=http://localhost:3000 pactline-backend:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:3001/health && exit 0; sleep 1; done
+          docker logs api
+          exit 1
+
   # Postgres-gated suites against the isolated Neon branch in the TEST_DATABASE_URL secret: world store,
   # scheduler, gateway store, delivery-risk queries, eval scenario 11 and the persisted demo replay. Skipped when the secret is
   # absent (e.g. PRs from forks).

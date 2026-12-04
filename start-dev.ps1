@@ -11,7 +11,7 @@ if (-not (Test-Path ".env")) {
     Write-Host "⚠️  No .env file found. Creating from .env.example..." -ForegroundColor Yellow
     Copy-Item ".env.example" ".env"
     Write-Host "✅ Created .env file" -ForegroundColor Green
-    Write-Host "⚠️  Please edit .env and add your LLM_API_KEY" -ForegroundColor Yellow
+    Write-Host "⚠️  Please edit .env and add your OPENAI_API_KEY" -ForegroundColor Yellow
     Write-Host ""
     
     $continue = Read-Host "Continue anyway? (y/n)"
@@ -70,8 +70,9 @@ if ($dockerRunning) {
     
     Write-Host ""
     Write-Host "🗄️  Running database migrations..." -ForegroundColor Cyan
-    $env:DATABASE_URL = "postgresql://pactline:pactline_dev@localhost:5432/pactline"
-    pnpm db:migrate
+    $env:DATABASE_URL = "postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable"
+    $env:DATABASE_URL_UNPOOLED = $env:DATABASE_URL
+    pnpm --filter @pactline/db db:migrate
     
     Write-Host ""
     Write-Host "🌱 Seeding database..." -ForegroundColor Cyan

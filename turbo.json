@@ -9,7 +9,8 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": ["DATABASE_URL", "TICK_*_MS"]
     },
     "lint": {
       "dependsOn": ["^build"]

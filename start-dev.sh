@@ -11,7 +11,7 @@ if [ ! -f ".env" ]; then
     echo "⚠️  No .env file found. Creating from .env.example..."
     cp .env.example .env
     echo "✅ Created .env file"
-    echo "⚠️  Please edit .env and add your LLM_API_KEY"
+    echo "⚠️  Please edit .env and add your OPENAI_API_KEY"
     echo ""
     read -p "Continue anyway? (y/n) " -n 1 -r
     echo
@@ -56,8 +56,9 @@ if [ "$DOCKER_RUNNING" = true ]; then
     
     echo ""
     echo "🗄️  Running database migrations..."
-    export DATABASE_URL="postgresql://pactline:pactline_dev@localhost:5432/pactline"
-    pnpm db:migrate
+    export DATABASE_URL="postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable"
+    export DATABASE_URL_UNPOOLED="$DATABASE_URL"
+    pnpm --filter @pactline/db db:migrate
     
     echo ""
     echo "🌱 Seeding database..."
