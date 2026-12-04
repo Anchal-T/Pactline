@@ -27,10 +27,10 @@ export interface RevisionPins {
 
 export interface ApprovalRecord {
   approval_id: string;
-  granted_by: string;
-  granted_role: ApprovalRole;
-  granted_at: Date;
-  expires_at: Date;
+  granted_by: string | null;
+  granted_role: ApprovalRole | null;
+  granted_at: Date | null;
+  expires_at: Date | null;
   pins: RevisionPins;
   scope: string;
   subject_id: string;
@@ -195,7 +195,7 @@ class PostgresGatewayTx implements GatewayTx {
       )
       .for("share");
 
-    if (!row) return null;
+    if (!row || !row.grantedBy || !row.grantedRole || !row.grantedAt || !row.expiresAt) return null;
 
     return {
       approval_id: row.id,
