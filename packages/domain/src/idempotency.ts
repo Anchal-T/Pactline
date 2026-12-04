@@ -12,6 +12,11 @@ export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** Deterministic SHA-256 hex digest of canonical action arguments for approval binding (ANC-85). */
+export function calculateArgumentsHash(args: Record<string, unknown>): string {
+  return sha256Hex(canonicalJson(args));
+}
+
 export interface ResultCache {
   get(key: string): Promise<SpecialistResult | undefined>;
   set(key: string, value: SpecialistResult): Promise<void>;

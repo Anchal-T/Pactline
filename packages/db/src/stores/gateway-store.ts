@@ -207,6 +207,7 @@ class PostgresGatewayTx implements GatewayTx {
       pins: toRevisionPins(row),
       scope: row.scope,
       subject_id: row.subjectId,
+      arguments_hash: row.argumentsHash,
     };
   }
 

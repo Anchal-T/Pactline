@@ -3,6 +3,7 @@
 
 import { createHash } from "crypto";
 import { canonicalJson } from "@pactline/domain";
+import { calculateArgumentsHash } from "@pactline/domain/server";
 
 /**
  * Action classes with different approval requirements
@@ -407,8 +408,7 @@ export class ExecutionGateway {
 
   /** ANC-85: Calculate hash of arguments for approval binding */
   private calculateArgumentsHash(args: Record<string, unknown>): string {
-    const canonical = canonicalJson(args);
-    return createHash("sha256").update(canonical).digest("hex");
+    return calculateArgumentsHash(args);
   }
 
   private async check(tx: GatewayTx, proposal: ActionProposal): Promise<Check> {

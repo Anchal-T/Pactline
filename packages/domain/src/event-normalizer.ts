@@ -186,14 +186,13 @@ export class EventNormalizer {
   /**
    * Create a deduplication key from source and source_event_id
    * Returns null if source_event_id is not present (not deduplicatable)
-   * Uses a separator that cannot appear in either source or source_event_id
+   * Uses JSON array encoding so arbitrary strings (including separators) cannot collide.
    */
   static getDeduplicationKey(event: NormalizedEvent): string | null {
     if (!event.source_event_id) {
       return null;
     }
-    // Use a separator sequence that cannot appear in either component
-    return `||${event.source}|||${event.source_event_id}||`;
+    return JSON.stringify([event.source, event.source_event_id]);
   }
 
   /**
