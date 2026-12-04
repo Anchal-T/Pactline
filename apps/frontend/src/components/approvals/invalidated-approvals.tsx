@@ -49,7 +49,7 @@ const humanize = (code: string) => {
 
 const FALLBACK_CAUSE: Record<Kind, string> = {
   REVISED: "The revision writer recorded no reason; the comparison above shows what moved",
-  EXPIRED: "The approval window closed before the gateway ran the action",
+  EXPIRED: "The approval window closed with no confirmed action",
   REQUEST_STALE: "A revision landed while the request was waiting for a decision",
   REQUEST_EXPIRED: "Nobody decided the request before it expired",
 };
@@ -144,8 +144,8 @@ function InvalidatedCard({ approval: a }: { approval: InvalidatedApproval }) {
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="grid min-w-0 gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[0.75rem] font-medium ring-1 ring-inset", kind.tone)}>
-                {a.kind === "EXPIRED" || a.kind === "REQUEST_EXPIRED" ? <ClockCountdown size={13} weight="bold" /> : <GitDiff size={13} weight="bold" />}
+              <span className={cn("inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[0.75rem] font-medium ring-1 ring-inset", kind.tone)}>
+                {a.kind === "EXPIRED" || a.kind === "REQUEST_EXPIRED" ? <ClockCountdown size={16} weight="regular" /> : <GitDiff size={16} weight="regular" />}
                 {kind.label}
               </span>
               <span className="t-mono text-ink-3">{a.approval_id}</span>
@@ -207,7 +207,7 @@ function InvalidatedCard({ approval: a }: { approval: InvalidatedApproval }) {
           </div>
           <div className="grid gap-0.5">
             <dt className="text-ink-3">{kind.at}</dt>
-            <dd className="text-ink">{a.invalidated_at ? when(a.invalidated_at) : "on the current revisions"}</dd>
+            <dd className="text-ink">{a.invalidated_at ? when(a.invalidated_at) : "Not recorded; found by comparing with the current revisions"}</dd>
           </div>
           <div className="grid gap-0.5">
             <dt className="text-ink-3">Cause on record</dt>

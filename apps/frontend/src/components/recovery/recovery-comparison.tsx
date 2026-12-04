@@ -81,13 +81,13 @@ function Comparison({ data }: { data: RecoveryOptions }) {
           <p className="t-mono">{versions.map(([k, v]) => `${k} ${v}`).join("  ·  ")}</p>
         )}
         {data.source === "SANDBOX_FIXTURE" && (
-          <p className="w-fit rounded-full bg-gold-soft px-2.5 py-0.5 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-gold-line">
+          <p className="w-fit rounded-[6px] px-2 py-1 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">
             Sandbox inputs: offers, costs and workday estimates are synthetic. Dates, probabilities and eliminations come from the real planner.
           </p>
         )}
         {data.task?.status === "STALE" && (
           <p className="flex items-start gap-2 rounded-[var(--radius-sm)] bg-fail/10 px-3 py-2 text-fail ring-1 ring-inset ring-fail/30">
-            <Warning size={16} weight="bold" className="mt-0.5 shrink-0" />
+            <Warning size={16} weight="regular" className="mt-0.5 shrink-0" />
             <span>
               The incident changed after this run. Kept for audit only; the planner must re-run before anyone acts on it.
               {data.task.stale_reason && <span className="mt-0.5 block t-mono text-[0.75rem]">{data.task.stale_reason}</span>}
@@ -98,7 +98,7 @@ function Comparison({ data }: { data: RecoveryOptions }) {
 
       <Recommendation data={data} option={recommended} />
 
-      <div className="glass rounded-[var(--radius-lg)] p-5 sm:p-6">
+      <div className="rounded-[var(--radius-lg)] bg-surface p-5 ring-1 ring-inset ring-line sm:p-6">
         <h3 className="mb-4 text-[1rem] font-medium text-ink">Options against the current path</h3>
         <RecoveryChart data={data} />
       </div>
@@ -115,7 +115,7 @@ function Comparison({ data }: { data: RecoveryOptions }) {
           <ul className="grid gap-2">
             {plan.eliminated.map((e) => (
               <li key={e.option_id} className="flex items-start gap-3 rounded-[var(--radius-md)] bg-surface-2/50 p-4 ring-1 ring-inset ring-line">
-                <Prohibit size={18} weight="bold" className="mt-0.5 shrink-0 text-fail" />
+                <Prohibit size={16} weight="regular" className="mt-1 shrink-0 text-fail" />
                 <div className="min-w-0">
                   <p className="text-[0.9375rem] text-ink">
                     {e.kind ? KIND_LABEL[e.kind] : "Option"} <span className="t-mono text-ink-3">{e.option_id}</span>
@@ -170,7 +170,7 @@ function Recommendation({ data, option }: { data: RecoveryOptions; option: Recov
     <div className="bezel">
       <div className="bezel-core grid gap-4 p-6">
         <div className="flex flex-wrap items-center gap-3">
-          <SealCheck size={22} weight="duotone" className="text-brand" />
+          <SealCheck size={18} weight="regular" className="text-brand" />
           <p className="text-[1.15rem] font-medium text-ink">
             Recommended for review: {KIND_LABEL[option.kind]} <span className="t-mono text-ink-3">{option.option_id}</span>
           </p>
@@ -198,13 +198,13 @@ function OptionCard({ option: o, data }: { option: RecoveryOption; data: Recover
     : { label: "Dominated", cls: "bg-surface-2 text-ink-3 ring-line" };
 
   return (
-    <article className={cn("glass grid content-start gap-4 rounded-[var(--radius-lg)] p-5", isRecommended && "ring-2 ring-inset ring-brand/40")}>
+    <article className="grid content-start gap-4 rounded-[var(--radius-lg)] bg-surface p-5 ring-1 ring-inset ring-line">
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h4 className="text-[1rem] font-medium text-ink">{KIND_LABEL[o.kind]}</h4>
           <p className="t-mono text-ink-3">{o.option_id}</p>
         </div>
-        <span className={cn("shrink-0 rounded-full px-2.5 py-0.5 text-[0.75rem] font-medium ring-1 ring-inset", status.cls)}>{status.label}</span>
+        <span className={cn("shrink-0 rounded-[6px] px-2 py-0.5 text-[0.75rem] font-medium ring-1 ring-inset", status.cls)}>{status.label}</span>
       </header>
 
       <div>
@@ -256,7 +256,7 @@ function OptionCard({ option: o, data }: { option: RecoveryOption; data: Recover
         <p className="t-label mb-1.5">Approvals required</p>
         <div className="flex flex-wrap gap-1.5">
           {o.required_approvals.map((r) => (
-            <span key={r} className="rounded-full bg-surface-2/70 px-2 py-0.5 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">{ROLE_LABEL[r]}</span>
+            <span key={r} className="rounded-[6px] px-2 py-0.5 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">{ROLE_LABEL[r]}</span>
           ))}
         </div>
       </div>
@@ -266,7 +266,7 @@ function OptionCard({ option: o, data }: { option: RecoveryOption; data: Recover
         {o.blockers.length === 0 ? <p className="text-[0.875rem] text-ink-2">None open</p> : (
           <ul className="grid gap-1">
             {o.blockers.map((b) => (
-              <li key={b} className="flex gap-2 text-[0.875rem] text-ink-2"><Warning size={14} weight="bold" className="mt-0.5 shrink-0 text-unknown" />{b}</li>
+              <li key={b} className="flex gap-2 text-[0.875rem] text-ink-2"><Warning size={16} weight="regular" className="shrink-0 text-unknown" />{b}</li>
             ))}
           </ul>
         )}

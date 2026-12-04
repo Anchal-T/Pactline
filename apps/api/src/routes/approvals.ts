@@ -126,11 +126,8 @@ function formatApprovalRow(row: typeof approvals.$inferSelect) {
     description: `Approval request for subject ${row.subjectId}`,
     pinned_revisions: pinnedRevisions,
     evidence_summary: row.evidenceRef ? { evidence_ref: row.evidenceRef } : {},
-    recommendation: {
-      verdict: (AWAITING_DECISION as readonly string[]).includes(row.decision) ? "APPROVE" : row.decision,
-      confidence: "HIGH",
-      reason: row.decision === "REQUEST_INFO" ? "Pending human review" : (row.invalidationReason ?? "Pending human review"),
-    },
+    // The approvals row records no agent recommendation; null rather than an invented verdict and confidence.
+    recommendation: null,
     expires_at: (row.expiresAt ?? new Date(row.createdAt.getTime() + 48 * 60 * 60 * 1000)).toISOString(),
     required_role: row.requiredRole,
     action_class: row.actionClass,

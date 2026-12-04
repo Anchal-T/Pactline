@@ -19,17 +19,42 @@ interface Approval {
   description: string;
   pinned_revisions: Record<string, string>;
   evidence_summary: Record<string, any>;
+  /** Null when no agent recommended anything for this request; the card then shows none. */
   recommendation: {
     verdict: string;
     confidence: string;
     reason: string;
-  };
+  } | null;
   expires_at: string;
   /** Set while the reviewer waits for an answer to their question; the request stays decidable. */
   info_request?: { question: string | null; asked_by: string | null; asked_at: string | null } | null;
 }
 
 const AWAITING_DECISION = new Set(["PENDING", "REQUEST_INFO"]);
+
+const PIN_LABEL: Record<string, string> = {
+  requirement_set: "Requirement set",
+  config: "Configuration",
+  offer: "Supplier offer",
+  plan: "Recovery plan",
+  schedule: "Schedule",
+};
+
+/** `ENGINEER_OF_RECORD` / `cost_delta` → `Engineer of record` / `Cost delta`. */
+function humanize(key: string): string {
+  const words = key.replace(/_/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A pinned revision as a revision stamp: what it is, then the exact revision in mono. */
+export function RevisionStamp({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="inline-flex items-baseline gap-2 rounded-[6px] px-2 py-1 ring-1 ring-inset ring-line-strong">
+      <span className="text-[0.75rem] text-ink-3">{label}</span>
+      <span className="t-mono text-ink">{value}</span>
+    </span>
+  );
+}
 
 type Decision = "APPROVE" | "REJECT" | "REQUEST_INFO";
 
@@ -113,7 +138,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
     return (
       <div className="bezel">
         <div className="bezel-core grid place-items-center p-12">
-          <p className="text-ink-3">Loading approvals...</p>
+          <p className="text-ink-3">Loading approvals…</p>
         </div>
       </div>
     );
@@ -157,13 +182,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
         const isUrgent = hoursUntilExpiry < 24;
 
         return (
-          <div
-            key={approval.approval_id}
-            className={cn(
-              "glass gold-edge rounded-[var(--radius-lg)] p-6",
-              isUrgent && "ring-2 ring-inset ring-unknown/30"
-            )}
-          >
+          <div key={approval.approval_id} className="rounded-[var(--radius-lg)] bg-surface p-6 ring-1 ring-inset ring-line">
             {/* Header */}
             <div className="flex items-start justify-between gap-4 mb-4">
               <div className="flex-1 min-w-0">
@@ -195,13 +214,13 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
               </div>
 
               <div className="flex flex-col items-end gap-2">
-                <span className="rounded-full px-3 py-1 text-[0.8125rem] font-medium bg-brand/10 text-brand ring-1 ring-inset ring-brand/30">
-                  {approval.approver_role}
+                <span className="text-[0.8125rem] text-ink-3">
+                  Approver <span className="font-medium text-ink">{humanize(approval.approver_role)}</span>
                 </span>
                 {isUrgent && (
                   <div className="flex items-center gap-1.5 text-unknown">
-                    <Clock size={14} weight="fill" />
-                    <span className="text-[0.75rem] font-medium">{hoursUntilExpiry}h left</span>
+                    <Clock size={16} weight="regular" />
+                    <span className="t-mono">{hoursUntilExpiry}h left</span>
                   </div>
                 )}
               </div>
@@ -224,76 +243,63 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
               </div>
             )}
 
-            {/* Evidence Summary */}
-            <div className="bezel-core p-4 mb-4">
-              <h4 className="text-[0.9375rem] font-medium text-ink mb-3">Evidence Summary</h4>
-              <div className="grid gap-2">
-                {Object.entries(approval.evidence_summary).map(([key, value]) => {
-                  if (Array.isArray(value)) {
-                    return (
+            <div className="mb-4 grid gap-2">
+              <h4 className="t-label">Evidence summary</h4>
+              {Object.keys(approval.evidence_summary).length === 0 ? (
+                <p className="text-[0.875rem] text-ink-3">No evidence summary recorded for this request</p>
+              ) : (
+                <dl className="grid gap-2 rounded-[var(--radius-md)] bg-surface-2/50 p-4">
+                  {Object.entries(approval.evidence_summary).map(([key, value]) =>
+                    Array.isArray(value) ? (
                       <div key={key}>
-                        <p className="text-[0.8125rem] text-ink-3 mb-1 capitalize">{key.replace(/_/g, ' ')}</p>
-                        <ul className="list-disc list-inside space-y-1">
-                          {value.map((item, i) => (
-                            <li key={i} className="text-[0.875rem] text-ink ml-2">{item}</li>
-                          ))}
-                        </ul>
+                        <dt className="mb-1 text-[0.8125rem] text-ink-3">{humanize(key)}</dt>
+                        <dd>
+                          <ul className="grid gap-1">
+                            {value.map((item, i) => (
+                              <li key={i} className="text-[0.875rem] text-ink">{String(item)}</li>
+                            ))}
+                          </ul>
+                        </dd>
                       </div>
-                    );
-                  }
-                  return (
-                    <div key={key} className="flex items-baseline gap-2">
-                      <span className="text-[0.8125rem] text-ink-3 capitalize">{key.replace(/_/g, ' ')}:</span>
-                      <span className="text-[0.875rem] text-ink font-medium">{String(value)}</span>
-                    </div>
-                  );
-                })}
-              </div>
+                    ) : (
+                      <div key={key} className="grid gap-0.5 sm:grid-cols-[minmax(8rem,12rem)_1fr] sm:items-baseline sm:gap-4">
+                        <dt className="text-[0.8125rem] text-ink-3">{humanize(key)}</dt>
+                        <dd className={cn("text-[0.875rem] text-ink", key.endsWith("_ref") && "t-mono break-all")}>{String(value)}</dd>
+                      </div>
+                    ),
+                  )}
+                </dl>
+              )}
             </div>
 
-            {/* Pinned Revisions */}
-            <div className="mb-4">
-              <h4 className="text-[0.8125rem] font-medium text-ink-3 mb-2">Pinned Revisions</h4>
+            <div className="mb-4 grid gap-2">
+              <h4 className="t-label">Pinned revisions</h4>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(approval.pinned_revisions).map(([key, value]) => (
-                  <span key={key} className="t-mono text-[0.75rem] text-ink-2 bg-surface-2/70 px-2 py-1 rounded">
-                    {key}: {value}
-                  </span>
+                  <RevisionStamp key={key} label={PIN_LABEL[key] ?? humanize(key)} value={value} />
                 ))}
               </div>
             </div>
 
-            {/* Operator Recommendation */}
-            <div className={cn(
-              "bezel-core p-4 mb-4",
-              approval.recommendation.verdict === "APPROVE" && "ring-2 ring-inset ring-pass/30",
-              approval.recommendation.verdict === "REJECT" && "ring-2 ring-inset ring-fail/30"
-            )}>
-              <div className="flex items-start gap-3">
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="text-[0.8125rem] font-medium text-ink-3">Operator Recommendation:</span>
-                    <span className={cn(
-                      "text-[0.875rem] font-medium",
+            {approval.recommendation && (
+              <div className="mb-4 grid gap-1 border-l-2 border-line-strong pl-4">
+                <p className="text-[0.8125rem] text-ink-3">
+                  Operator recommendation{" "}
+                  <span
+                    className={cn(
+                      "font-medium",
                       approval.recommendation.verdict === "APPROVE" && "text-pass",
                       approval.recommendation.verdict === "REJECT" && "text-fail",
-                      approval.recommendation.verdict === "CONSIDER" && "text-unknown"
-                    )}>
-                      {approval.recommendation.verdict}
-                    </span>
-                    <span className={cn(
-                      "rounded-full px-2 py-0.5 text-[0.6875rem] font-medium",
-                      approval.recommendation.confidence === "HIGH" ? "bg-pass/10 text-pass" :
-                      approval.recommendation.confidence === "MEDIUM" ? "bg-unknown/10 text-unknown" :
-                      "bg-fail/10 text-fail"
-                    )}>
-                      {approval.recommendation.confidence}
-                    </span>
-                  </div>
-                  <p className="text-[0.875rem] text-ink">{approval.recommendation.reason}</p>
-                </div>
+                      approval.recommendation.verdict === "CONSIDER" && "text-unknown",
+                    )}
+                  >
+                    {humanize(approval.recommendation.verdict)}
+                  </span>
+                  <span className="text-ink-3"> · {approval.recommendation.confidence.toLowerCase()} confidence</span>
+                </p>
+                <p className="text-[0.875rem] text-ink">{approval.recommendation.reason}</p>
               </div>
-            </div>
+            )}
 
             {/* Action Buttons */}
             {AWAITING_DECISION.has(approval.status) && (
