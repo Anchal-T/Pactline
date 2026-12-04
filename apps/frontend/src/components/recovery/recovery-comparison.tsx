@@ -12,20 +12,28 @@ import { RecoveryChart } from "./recovery-chart";
 
 type State = { kind: "loading" } | { kind: "missing" } | { kind: "error"; message: string } | { kind: "ready"; data: RecoveryOptions };
 
+/** Same cadence as the incident page's own poll: a new planner run, or a revision that makes this one stale, shows up within it. */
+const REFRESH_MS = 10_000;
+
 export function RecoveryComparison({ incidentId }: { incidentId: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const endpoint = `/api/recovery/${encodeURIComponent(incidentId)}/options`;
 
   useEffect(() => {
     let live = true;
-    apiGet<RecoveryOptions>(endpoint, { schema: RecoveryOptionsSchema })
-      .then((data) => live && setState({ kind: "ready", data }))
-      .catch((e: unknown) => {
-        if (!live) return;
-        if (e instanceof ApiError && e.status === 404) setState({ kind: "missing" });
-        else setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
-      });
-    return () => { live = false; };
+    setState({ kind: "loading" });
+    const load = () =>
+      apiGet<RecoveryOptions>(endpoint, { schema: RecoveryOptionsSchema })
+        .then((data) => live && setState({ kind: "ready", data }))
+        .catch((e: unknown) => {
+          if (!live) return;
+          if (e instanceof ApiError && e.status === 404) setState({ kind: "missing" });
+          // A failed refresh keeps the comparison already on screen rather than blanking it.
+          else setState((prev) => (prev.kind === "ready" ? prev : { kind: "error", message: e instanceof Error ? e.message : String(e) }));
+        });
+    void load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => { live = false; clearInterval(timer); };
   }, [endpoint]);
 
   return (
@@ -80,7 +88,10 @@ function Comparison({ data }: { data: RecoveryOptions }) {
         {data.task?.status === "STALE" && (
           <p className="flex items-start gap-2 rounded-[var(--radius-sm)] bg-fail/10 px-3 py-2 text-fail ring-1 ring-inset ring-fail/30">
             <Warning size={16} weight="bold" className="mt-0.5 shrink-0" />
-            The incident changed after this run. Kept for audit only; the planner must re-run before anyone acts on it.
+            <span>
+              The incident changed after this run. Kept for audit only; the planner must re-run before anyone acts on it.
+              {data.task.stale_reason && <span className="mt-0.5 block t-mono text-[0.75rem]">{data.task.stale_reason}</span>}
+            </span>
           </p>
         )}
       </div>

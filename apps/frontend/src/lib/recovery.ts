@@ -34,7 +34,12 @@ const option = z.object({
 export const RecoveryOptionsSchema = z.object({
   incident_id: z.string(),
   source: z.enum(["RECORDED", "SANDBOX_FIXTURE"]),
-  task: z.object({ task_id: z.string(), status: z.enum(["COMPLETED", "STALE"]), completed_at: z.string().nullable() }).nullable(),
+  task: z.object({
+    task_id: z.string(),
+    status: z.enum(["COMPLETED", "STALE"]),
+    completed_at: z.string().nullable(),
+    stale_reason: z.string().nullable().optional(),
+  }).nullable(),
   generated_at: z.string(),
   review_status: z.enum(["OK", "PARTIAL", "ABSTAINED", "NEEDS_HUMAN", "ERROR"]),
   handoff_question: z.string().nullable(),
