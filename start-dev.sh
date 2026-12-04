@@ -11,7 +11,7 @@ if [ ! -f ".env" ]; then
     echo "⚠️  No .env file found. Creating from .env.example..."
     cp .env.example .env
     echo "✅ Created .env file"
-    echo "⚠️  Please edit .env and add your LLM_API_KEY"
+    echo "⚠️  Please edit .env and add your OPENAI_API_KEY"
     echo ""
     read -p "Continue anyway? (y/n) " -n 1 -r
     echo

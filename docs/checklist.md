@@ -319,7 +319,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ **[S]** Guided annotations per phase; kill-worker button for the crash beat
 
 ### 5D — Packaging & Deployment
-- 🟡 👤 ___Abhishek________ **[M]** `docker compose up`: Node 24 TypeScript backend + workers, Next.js frontend, Neon (`DATABASE_URL`) or local Postgres, MCP, doc-parser sidecar
+- 🟡 👤 ___Abhishek________ **[M]** `docker compose up`: Node 24 TypeScript backend + workers, Next.js frontend, Neon (`DATABASE_URL`) or local Postgres, MCP, doc-parser sidecar (ANC-54: backend image, API + worker compose against Neon and optional UI profile are in [`docs/deploy.md`](deploy.md); the worker's runtime is not wired until ANC-53; MCP and the doc-parser sidecar are not containerised; local Postgres is not provided)
 - ✅ **[M]** `.env.example` (gateway URL, API key, model IDs per role)
 - ⬜ **[M]** `pactline check <spec> <submittal>` CLI for unseen inputs
 - ⬜ **[X]** `--profile offline`: Ollama with Qwen3-class text + Qwen-VL-class vision, cached public-data snapshots; cloud-vs-local accuracy/latency table
