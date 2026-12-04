@@ -1,0 +1,37 @@
+// Bundles the backend entrypoints into plain Node ESM so the production image needs no node_modules, no tsx and no
+// build step at runtime. The workspace packages export TypeScript source, so `tsc` output alone cannot run.
+//
+//   build/backend/dist/api.mjs       apps/api
+//   build/backend/dist/worker.mjs    apps/worker
+//   build/backend/dist/migrate.mjs   packages/db/scripts/cli.ts (usage: migrate.mjs migrate)
+//   build/backend/migrations/        read by migrate.mjs relative to its own location (../migrations)
+import { cpSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = join(root, "build", "backend");
+
+rmSync(out, { recursive: true, force: true });
+
+await build({
+  entryPoints: {
+    api: join(root, "apps/api/src/index.ts"),
+    worker: join(root, "apps/worker/src/index.ts"),
+    migrate: join(root, "packages/db/scripts/cli.ts"),
+  },
+  outdir: join(out, "dist"),
+  outExtension: { ".js": ".mjs" },
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node24",
+  // Some bundled CommonJS dependencies call require() on Node builtins.
+  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
+  // Optional native addon that `pg` only loads when asked to.
+  external: ["pg-native"],
+  logLevel: "info",
+});
+
+cpSync(join(root, "packages/db/migrations"), join(out, "migrations"), { recursive: true });
