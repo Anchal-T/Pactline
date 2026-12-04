@@ -1,10 +1,12 @@
-// GET /api/approvals — List pending approvals
+// GET /api/approvals — List approvals (status=PENDING lists only requests that can still be decided)
+// GET /api/approvals/invalidated — Approvals and requests that can no longer authorize their action, and why
 // POST /api/approvals/:id/decide — Approve/reject an approval
 import { Hono } from "hono";
 import { z } from "zod";
 import { calculateArgumentsHash } from "@pactline/domain/server";
-import { getDb, approvals, actionReceipts } from "@pactline/db";
-import { and, desc, eq } from "drizzle-orm";
+import { getDb, approvals, actionReceipts, incidentDecisionRecords, subjectRevisions } from "@pactline/db";
+import { and, desc, eq, inArray, isNotNull, lte, or } from "drizzle-orm";
+import { classifyApproval, explainInvalidation, pinDrift, PIN_FIELDS, type InvalidationKind, type Pins } from "../approval-invalidation.js";
 
 export const approvalsRoute = new Hono();
 
@@ -26,6 +28,68 @@ const decideSchema = z.object({
 function hasDatabaseConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL);
 }
+
+type ApprovalRow = typeof approvals.$inferSelect;
+
+function pinsOf(r: Pick<ApprovalRow, "requirementRev" | "configRev" | "offerRev" | "planRev" | "scheduleRev">): Pins {
+  return { requirement_rev: r.requirementRev, config_rev: r.configRev, offer_rev: r.offerRev, plan_rev: r.planRev, schedule_rev: r.scheduleRev };
+}
+
+/** Current revisions per subject, as the ExecutionGateway reads them. */
+async function currentRevisionsFor(subjectIds: string[]): Promise<Map<string, Pins>> {
+  if (subjectIds.length === 0) return new Map();
+  const rows = await getDb().select().from(subjectRevisions).where(inArray(subjectRevisions.subjectId, [...new Set(subjectIds)]));
+  return new Map(rows.map((r) => [r.subjectId, pinsOf(r)]));
+}
+
+/** What caused a revision invalidation: the plan committed in the same transaction (same timestamp) as the invalidation, if any. */
+export interface InvalidationTrigger {
+  record_id: string;
+  recorded_at: string;
+  reason: string | null;
+}
+
+export type InvalidationRow = Pick<
+  ApprovalRow,
+  | "id" | "incidentId" | "scope" | "subjectId" | "actionClass" | "decision" | "outcome" | "requiredRole" | "grantedBy" | "grantedRole"
+  | "grantedAt" | "expiresAt" | "invalidatedAt" | "invalidationReason" | "createdAt"
+  | "requirementRev" | "configRev" | "offerRev" | "planRev" | "scheduleRev"
+>;
+
+export function toInvalidatedItem(
+  row: InvalidationRow,
+  current: Pins | null,
+  classified: { kind: InvalidationKind; at: Date | null },
+  trigger: InvalidationTrigger | null,
+) {
+  const pins = pinsOf(row);
+  const changed = pinDrift(pins, current);
+  // invalidation_reason is only the revision writer's reason when invalidated_at is set.
+  const recordedReason = row.invalidatedAt ? row.invalidationReason : null;
+  return {
+    approval_id: row.id,
+    incident_id: row.incidentId,
+    kind: classified.kind,
+    scope: row.scope,
+    title: `${row.scope.replace(/_/g, " ")} (${row.subjectId})`,
+    subject_id: row.subjectId,
+    action_class: row.actionClass,
+    required_role: row.requiredRole,
+    requested_at: row.createdAt.toISOString(),
+    granted_by: row.grantedBy,
+    granted_role: row.grantedRole,
+    granted_at: row.grantedAt?.toISOString() ?? null,
+    expires_at: row.expiresAt?.toISOString() ?? null,
+    invalidated_at: classified.at?.toISOString() ?? null,
+    explanation: explainInvalidation(classified.kind, changed, recordedReason),
+    recorded_reason: recordedReason,
+    changed_pins: changed,
+    pinned_revisions: PIN_FIELDS.filter(({ key }) => pins[key] !== null).map(({ key, label }) => ({ pin: key, label, value: pins[key]! })),
+    trigger,
+  };
+}
+
+export type InvalidatedApproval = ReturnType<typeof toInvalidatedItem>;
 
 function formatApprovalRow(row: typeof approvals.$inferSelect) {
   const pinnedRevisions: Record<string, string> = {};
@@ -155,6 +219,102 @@ const mockApprovals = [
   },
 ];
 
+// Mock invalidations for development when DATABASE_URL is not set: the scenario 6 shapes from docs/05 (apr-001's
+// offer pin changed after the engineer approved it) plus an expired grant. They go through the same derivation as rows.
+function mockInvalidations(now: Date) {
+  const h = (hours: number) => new Date(now.getTime() + hours * 3_600_000);
+  const base = { incidentId: "inc-demo-001", subjectId: "pol-pump-001", decision: "APPROVED", outcome: "GRANTED", configRev: null, scheduleRev: null };
+  const current: Pins = { requirement_rev: "reqset-pump-r3", config_rev: null, offer_rev: "quote-bg-001-rev2", plan_rev: "plan-inc-demo-001-rev3", schedule_rev: null };
+  const rows: Array<{ row: InvalidationRow; trigger: InvalidationTrigger | null }> = [
+    {
+      row: {
+        ...base, id: "apr-001", scope: "TECHNICAL_SUBSTITUTION", actionClass: "BINDING", requiredRole: "ENGINEER_OF_RECORD",
+        grantedBy: "eor-001", grantedRole: "ENGINEER_OF_RECORD", createdAt: h(-30), grantedAt: h(-26), expiresAt: h(22),
+        invalidatedAt: h(-3), invalidationReason: "Supplier offer revised",
+        requirementRev: "reqset-pump-r3", offerRev: "quote-bg-001-rev1", planRev: "plan-inc-demo-001-rev3",
+      },
+      trigger: null,
+    },
+    {
+      row: {
+        ...base, id: "apr-002", scope: "CHANGE_ORDER", actionClass: "BINDING", requiredRole: "PROJECT_MANAGER",
+        grantedBy: "pm-001", grantedRole: "PROJECT_MANAGER", createdAt: h(-50), grantedAt: h(-48), expiresAt: h(-1),
+        invalidatedAt: h(-20), invalidationReason: "Plan revised to plan-inc-demo-001-rev3",
+        requirementRev: "reqset-pump-r3", offerRev: "quote-bg-001-rev2", planRev: "plan-inc-demo-001-rev2",
+      },
+      trigger: {
+        record_id: "plan:plan-inc-demo-001-rev3:r3",
+        recorded_at: h(-20).toISOString(),
+        reason: "Requirement set reqset-pump-r3 tightened the NPSH margin; the substitute must be re-checked",
+      },
+    },
+    {
+      row: {
+        ...base, id: "apr-003", scope: "BUDGET_INCREASE", actionClass: "BINDING", requiredRole: "PROJECT_MANAGER",
+        grantedBy: "pm-001", grantedRole: "PROJECT_MANAGER", createdAt: h(-60), grantedAt: h(-58), expiresAt: h(-10),
+        invalidatedAt: null, invalidationReason: null,
+        requirementRev: "reqset-pump-r3", offerRev: "quote-bg-001-rev2", planRev: "plan-inc-demo-001-rev3",
+      },
+      trigger: null,
+    },
+  ];
+  return rows.flatMap(({ row, trigger }) => {
+    const classified = classifyApproval({ outcome: row.outcome, decision: row.decision, pins: pinsOf(row), invalidatedAt: row.invalidatedAt, expiresAt: row.expiresAt }, current, now);
+    return classified ? [toInvalidatedItem(row, current, classified, trigger)] : [];
+  });
+}
+
+/** Plans committed in the same transaction as a revision invalidation, keyed by incident and timestamp. */
+async function planTriggers(rows: ApprovalRow[]): Promise<Map<string, InvalidationTrigger>> {
+  const incidentIds = [...new Set(rows.filter((r) => r.invalidatedAt && r.incidentId).map((r) => r.incidentId!))];
+  if (incidentIds.length === 0) return new Map();
+  const plans = await getDb()
+    .select()
+    .from(incidentDecisionRecords)
+    .where(and(eq(incidentDecisionRecords.kind, "PLAN"), inArray(incidentDecisionRecords.incidentId, incidentIds)));
+  return new Map(
+    plans.map((p) => {
+      const reason = typeof p.body.replan_reason === "string" ? p.body.replan_reason : typeof p.body.objective === "string" ? p.body.objective : null;
+      return [`${p.incidentId}@${p.recordedAt.getTime()}`, { record_id: p.recordId, recorded_at: p.recordedAt.toISOString(), reason }];
+    }),
+  );
+}
+
+approvalsRoute.get("/invalidated", async (c) => {
+  const now = new Date();
+  if (!hasDatabaseConfigured()) {
+    const items = mockInvalidations(now);
+    return c.json({ approvals: items, total: items.length, timestamp: now.toISOString() });
+  }
+  try {
+    const rows = await getDb()
+      .select()
+      .from(approvals)
+      .where(
+        or(
+          and(eq(approvals.outcome, "GRANTED"), or(isNotNull(approvals.invalidatedAt), lte(approvals.expiresAt, now))),
+          eq(approvals.decision, "PENDING"),
+        ),
+      )
+      .orderBy(desc(approvals.updatedAt))
+      .limit(500);
+    const current = await currentRevisionsFor(rows.map((r) => r.subjectId));
+    const triggers = await planTriggers(rows);
+    const items = rows.flatMap((row) => {
+      const pins = current.get(row.subjectId) ?? null;
+      const classified = classifyApproval({ outcome: row.outcome, decision: row.decision, pins: pinsOf(row), invalidatedAt: row.invalidatedAt, expiresAt: row.expiresAt }, pins, now);
+      if (!classified) return [];
+      const trigger = row.invalidatedAt && row.incidentId ? (triggers.get(`${row.incidentId}@${row.invalidatedAt.getTime()}`) ?? null) : null;
+      return [toInvalidatedItem(row, pins, classified, trigger)];
+    });
+    items.sort((a, b) => (b.invalidated_at ?? b.requested_at).localeCompare(a.invalidated_at ?? a.requested_at));
+    return c.json({ approvals: items, total: items.length, timestamp: now.toISOString() });
+  } catch (err) {
+    console.error("Invalidated approvals error:", err);
+    return c.json({ error: "Internal server error", details: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
 approvalsRoute.get("/", async (c) => {
   const status = c.req.query("status");
 
@@ -180,7 +340,16 @@ approvalsRoute.get("/", async (c) => {
           .orderBy(desc(approvals.createdAt))
       : await db.select().from(approvals).orderBy(desc(approvals.createdAt));
 
-    const formatted = rows.map(formatApprovalRow);
+    // A pending request that has expired or whose pins drifted cannot be decided; it is listed by /invalidated instead.
+    let decidable = rows;
+    if (status?.toUpperCase() === "PENDING") {
+      const now = new Date();
+      const current = await currentRevisionsFor(rows.map((r) => r.subjectId));
+      decidable = rows.filter(
+        (r) => !classifyApproval({ outcome: r.outcome, decision: r.decision, pins: pinsOf(r), invalidatedAt: r.invalidatedAt, expiresAt: r.expiresAt }, current.get(r.subjectId) ?? null, now),
+      );
+    }
+    const formatted = decidable.map(formatApprovalRow);
     return c.json({
       approvals: formatted,
       total: formatted.length,
@@ -318,6 +487,22 @@ approvalsRoute.post("/:id/decide", async (c) => {
         },
         409,
       );
+    }
+
+    // Invariant 4: a grant of revisions that are no longer current could never authorize the action.
+    if (decision === "APPROVE") {
+      const current = (await currentRevisionsFor([existingApproval.subjectId])).get(existingApproval.subjectId) ?? null;
+      const changed = pinDrift(pinsOf(existingApproval), current);
+      if (changed.length > 0) {
+        return c.json(
+          {
+            error: "Approval request is stale",
+            details: explainInvalidation("REQUEST_STALE", changed, null),
+            changed_pins: changed,
+          },
+          409,
+        );
+      }
     }
 
     // Check verified user's role matches requiredRole if configured

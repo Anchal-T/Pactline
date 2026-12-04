@@ -14,7 +14,7 @@ export const APP_ROUTES: AppRoute[] = [
   { href: "/dashboard", label: "Dashboard", icon: SquaresFour, endpoint: "GET /api/incidents", summary: "Every open and closed incident, ranked by how close it is to the required on-site date." },
   { href: "/schedule", label: "Schedule", icon: CalendarDots, endpoint: "GET /api/schedule/impact/{incident_id}", summary: "How a late delivery moves activities, float and the critical path." },
   { href: "/compliance", label: "Compliance", icon: Ruler, endpoint: "GET /api/compliance/{package_id}", summary: "Each requirement against each candidate product, with its evidence." },
-  { href: "/approvals", label: "Approvals", icon: SealCheck, endpoint: "GET /api/approvals", summary: "Plans waiting for a named person to approve an exact revision." },
+  { href: "/approvals", label: "Approvals", icon: SealCheck, endpoint: "GET /api/approvals", summary: "Plans waiting for a named person to approve an exact revision, and the approvals a later revision or expiry has voided." },
   { href: "/agent-log", label: "Agent log", icon: ListChecks, endpoint: "GET /api/agents/activity", summary: "Every action the operator took and every specialist it called." },
   { href: "/eval", label: "Evaluation", icon: Gauge, endpoint: "eval/out/scorecard.json", summary: "What the last evaluation run proved: the 12 kernel invariants, specialist accuracy on held-out data beside a do-nothing baseline, and how well the lead-time intervals are calibrated." },
 ];
