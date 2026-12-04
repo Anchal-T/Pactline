@@ -29,7 +29,9 @@ pnpm install
 
 # Set up environment (copy and configure)
 cp .env.example .env
-# Edit .env and add your LLM_API_KEY
+# For local Docker Postgres, set DATABASE_URL in .env to:
+# postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable
+# Leave DATABASE_URL_UNPOOLED commented out and add your OPENAI_API_KEY.
 
 # Start PostgreSQL (Docker)
 docker compose -f docker-compose.dev.yml up -d
@@ -87,17 +89,16 @@ See [docs/README.md](docs/README.md) for the full specification index.
 
 ## Deployment
 
-### Docker Compose (Full Stack)
+### Docker Compose (backend, optional UI)
+
+The backend (API and the tick worker) runs from one image against Neon; there is no Postgres container. The full
+guide, including the EC2 setup, is [docs/deploy.md](docs/deploy.md).
 
 ```bash
-# Start all services (PostgreSQL, API, Frontend, MCP)
-docker compose up
-
-# Stop services
+cp .env.example .env        # set DATABASE_URL, OPENAI_API_KEY, WEB_ORIGIN
+docker compose up --build                  # API + worker (migrations run first)
+docker compose --profile ui up --build     # the same, plus the UI on http://localhost:3000
 docker compose down
-
-# Stop and remove data
-docker compose down -v
 ```
 
 ### Database Options
@@ -133,10 +134,7 @@ The Next.js frontend is configured for Vercel deployment:
    - **Install Command**: Handled by build command (monorepo-aware)
 
 2. **Environment Variables**: Configure in Vercel dashboard:
-   - `DATABASE_URL` — Neon PostgreSQL connection string
-   - `LLM_BASE_URL` — OpenAI-compatible API endpoint
-   - `LLM_API_KEY` — API key
-   - `LLM_MODEL_*` — Model IDs (see `.env.example`)
+   - `NEXT_PUBLIC_API_URL` — the HTTPS URL of the API (see [docs/deploy.md](docs/deploy.md)). The UI needs no database or LLM variables.
 
 3. The `vercel.json` in `apps/frontend/` ensures Turbo builds workspace dependencies first.
 

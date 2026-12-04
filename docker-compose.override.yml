@@ -1,0 +1,56 @@
+# Local and judge use only. Docker Compose merges this file into docker-compose.yml automatically, so a repo checkout
+# needs just `docker compose up --build`. Never copy it to the server (see the header of docker-compose.yml).
+#
+# Adds image builds from source and the UI behind the `ui` profile:  docker compose --profile ui up --build
+# The database is still Neon: DATABASE_URL must be set in .env.
+x-backend-build: &backend-build
+  context: .
+  dockerfile: deploy/Dockerfile
+
+services:
+  migrate:
+    build: *backend-build
+  api:
+    build: *backend-build
+  worker:
+    build: *backend-build
+
+  # Built for the browser on the host, so NEXT_PUBLIC_API_URL must be an address the host can reach. Next.js inlines
+  # it at build time: change it, then rebuild with --build.
+  ui:
+    profiles: ["ui"]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.ui
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+    image: pactline-ui:local
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/frontend/.next/cache
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "${UI_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

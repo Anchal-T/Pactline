@@ -7,7 +7,9 @@ import { logger } from "hono/logger";
 import { wsManager } from "./websocket.js";
 
 const app = new Hono();
-app.use(logger());
+if (process.env.NODE_ENV !== "production" || process.env.API_ACCESS_LOG === "1") {
+  app.use(logger());
+}
 
 // CORS: Allow requests from frontend
 // WEB_ORIGIN can be a comma-separated list for multiple origins (e.g., "http://localhost:3000,https://pactline.vercel.app")

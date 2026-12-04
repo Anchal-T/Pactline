@@ -12,6 +12,7 @@ Read in order. Each doc states its role, status and date at the top. Labels used
 | 06 | [Demo Strategy](06_Demo_Strategy.md) | Scenario scoring matrix, 5-minute video script, 9-slide deck, Round 2 plan |
 | 07 | [Canonical Demo Dataset](07_Canonical_Demo_Dataset.md) | The one frozen project every fixture derives from; ID stability; provenance |
 | 08 | [Evaluation Plan](08_Evaluation_Plan.md) | 16 scenarios, published metrics, held-out set, commands |
+| — | [Backend Deployment](deploy.md) | EC2 + Docker + Neon + Vercel: image, compose, env, update, logs, security gate (ANC-81), measured memory |
 | — | [Build Checklist](checklist.md) | Who builds what, in which order, by Dec 6 |
 | — | [Plan Doc (living record)](KAYA_HACKATHON_plan_doc.md) | Full decision history, Phases 1–5, and §20 research-driven expansion |
 | — | [Hackathon Guidelines](hackathon_theme_guidline.md) | Official challenge text |

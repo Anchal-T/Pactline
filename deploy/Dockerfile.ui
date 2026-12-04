@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+# Optional UI image for local and judge runs (`docker compose --profile ui up --build`). The production UI is on
+# Vercel; this image is not deployed to the server.
+# NEXT_PUBLIC_API_URL is inlined into the browser bundle at build time, so it must be an address the browser can reach.
+
+FROM node:24-alpine AS build
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN --mount=type=cache,id=pactline-pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile --store-dir /pnpm/store --filter "@pactline/frontend..."
+ARG NEXT_PUBLIC_API_URL=http://localhost:3001
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
+    NEXT_OUTPUT=standalone \
+    NEXT_TELEMETRY_DISABLED=1
+RUN pnpm --filter @pactline/frontend build
+
+FROM node:24-alpine AS runtime
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app
+COPY --from=build --chown=node:node /repo/apps/frontend/.next/standalone ./
+COPY --from=build --chown=node:node /repo/apps/frontend/.next/static ./apps/frontend/.next/static
+USER node
+EXPOSE 3000
+CMD ["node", "apps/frontend/server.js"]
