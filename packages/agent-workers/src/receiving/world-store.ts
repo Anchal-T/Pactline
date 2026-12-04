@@ -38,7 +38,7 @@ export interface PoLineApproval {
   readonly scope: string;
   readonly configRev: string | null;
   readonly outcome: string;
-  readonly grantedRole: string;
+  readonly grantedRole: string | null;
   readonly invalidatedAt: Date | null;
 }
 

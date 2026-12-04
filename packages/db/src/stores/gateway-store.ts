@@ -27,13 +27,14 @@ export interface RevisionPins {
 
 export interface ApprovalRecord {
   approval_id: string;
-  granted_by: string | null;
-  granted_role: ApprovalRole | null;
-  granted_at: Date | null;
-  expires_at: Date | null;
+  granted_by: string;
+  granted_role: ApprovalRole;
+  granted_at: Date;
+  expires_at: Date;
   pins: RevisionPins;
   scope: string;
   subject_id: string;
+  arguments_hash?: string | null;
 }
 
 export interface ActionReceiptRecord {

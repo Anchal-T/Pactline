@@ -4,8 +4,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { canonicalJson } from "@pactline/domain";
 import { createHash } from "crypto";
-import { getDb } from "@pactline/db/client";
-import { approvals, actionReceipts } from "@pactline/db/schema/runtime";
+import { getDb } from "@pactline/db";
+import { approvals, actionReceipts } from "@pactline/db";
 import { and, desc, eq, isNull } from "drizzle-orm";
 
 export const approvalsRoute = new Hono();
@@ -178,7 +178,7 @@ approvalsRoute.post("/:id/decide", async (c) => {
     const [existingApproval] = await db
       .select()
       .from(approvals)
-      .where(eq(approvals.approvalId, id))
+      .where(eq(approvals.id, id))
       .limit(1);
 
     if (!existingApproval) {
@@ -230,7 +230,7 @@ approvalsRoute.post("/:id/decide", async (c) => {
       if (existingReceipts.length > 0) {
         // Check if the confirmed receipt used the same arguments hash
         const receipt = existingReceipts[0];
-        if (receipt.argumentsHash !== expectedHash) {
+        if (receipt && receipt.argumentsHash !== expectedHash) {
           return c.json({ 
             error: "Approval already used with different arguments",
             existing_hash: receipt.argumentsHash,
@@ -247,11 +247,11 @@ approvalsRoute.post("/:id/decide", async (c) => {
         decision,
         decidedAt: now,
         decidedBy: actor,
-        reason: reason || null,
+        invalidationReason: reason || null,
         argumentsHash: arguments_hash ? generateArgumentsHash(id, arguments_hash) : null,
         updatedAt: now,
       })
-      .where(eq(approvals.approvalId, id));
+      .where(eq(approvals.id, id));
 
     // TODO: Emit ApprovalGranted/ApprovalRejected event through IncidentRuntime.ingestEvent()
     // This would be a trusted system-sourced event

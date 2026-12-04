@@ -2,9 +2,8 @@
 // Deduplicates by source_event_id, normalizes envelope, triggers IncidentRuntime.ingestEvent
 import { Hono } from "hono";
 import { EventNormalizer, type NormalizedEvent } from "@pactline/domain";
-import { PostgresEventStore } from "@pactline/db";
+import { PostgresEventStore, getDb } from "@pactline/db";
 import { IncidentRuntime, RealClock } from "@pactline/incident-runtime";
-import { getDb } from "@pactline/db/client";
 
 export const eventsRoute = new Hono();
 
