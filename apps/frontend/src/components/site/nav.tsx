@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import {
   ArrowRight,
@@ -29,6 +30,7 @@ import { ScrollToTop } from "@/components/site/scroll-to-top";
 import { RequestAccess } from "@/components/site/request-access";
 import { lockScroll } from "@/lib/lenis";
 import { cn } from "@/lib/utils";
+import { clearSession, currentSession } from "@/lib/session";
 
 const SPECIALISTS: Array<{ title: string; body: string; href: string; icon: Icon }> = [
   { title: "Investigation", body: "Reconciles stale and conflicting vendor dates", href: "/#specialists", icon: MagnifyingGlass },
@@ -45,11 +47,19 @@ const LINKS = [
 ];
 
 export function Nav() {
+  const router = useRouter();
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(Boolean(currentSession())), []);
+  const signOut = () => {
+    clearSession();
+    setSignedIn(false);
+    router.push("/");
+  };
   return (
     <>
       <ScrollToTop />
       <header className="fixed inset-x-0 top-0 z-40 px-4 pt-4 sm:px-6">
-        <div className="glass mx-auto flex h-16 max-w-[1180px] items-center justify-between gap-4 rounded-full pr-2.5 pl-5">
+        <div className="glass mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-4 rounded-full pr-2.5 pl-5">
           <Logo />
 
           <NavigationMenu className="hidden lg:flex" delayDuration={80}>
@@ -57,7 +67,7 @@ export function Nav() {
               <NavigationMenuItem>
                 <NavigationMenuTrigger>Product</NavigationMenuTrigger>
                 <NavigationMenuContent>
-                  <div className="grid w-[680px] grid-cols-[15rem_1fr] gap-2 bg-surface p-2.5">
+                  <div className="grid w-[min(680px,calc(100vw-2rem))] grid-cols-[minmax(0,15rem)_minmax(0,1fr)] gap-2 bg-surface p-2.5">
                     <NavigationMenuLink asChild>
                       <Link href="/#decide" className="group flex flex-col justify-between rounded-[calc(var(--radius-lg)-0.5rem)] bg-brand-soft p-5 transition-colors duration-200 hover:bg-brand/12">
                         <ShieldCheck size={22} weight="light" className="text-brand" />
@@ -99,15 +109,26 @@ export function Nav() {
 
           <div className="flex items-center gap-1">
             <ThemeToggle />
-            <Button asChild variant="ghost" size="sm" className="hidden lg:inline-flex">
-              <Link href="/login">Sign in</Link>
-            </Button>
+            {signedIn ? (
+              <>
+                <Button asChild variant="ghost" size="sm" className="hidden lg:inline-flex">
+                  <Link href="/dashboard">Dashboard</Link>
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="hidden lg:inline-flex" onClick={signOut}>
+                  Log out
+                </Button>
+              </>
+            ) : (
+              <Button asChild variant="ghost" size="sm" className="hidden lg:inline-flex">
+                <Link href="/login">Sign in</Link>
+              </Button>
+            )}
             <RequestAccess>
               <Button size="sm" className="hidden lg:inline-flex">
                 Request access
               </Button>
             </RequestAccess>
-            <MobileMenu />
+            <MobileMenu signedIn={signedIn} onSignOut={signOut} />
           </div>
         </div>
       </header>
@@ -115,13 +136,13 @@ export function Nav() {
   );
 }
 
-function MobileMenu() {
+function MobileMenu({ signedIn, onSignOut }: { signedIn: boolean; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
   const change = (next: boolean) => {
     lockScroll(next);
     setOpen(next);
   };
-  const items = [...LINKS, { label: "How it works", href: "/#loop" }, { label: "Specialists", href: "/#specialists" }, { label: "Sign in", href: "/login" }];
+  const items = [...LINKS, { label: "How it works", href: "/#loop" }, { label: "Specialists", href: "/#specialists" }, signedIn ? { label: "Dashboard", href: "/dashboard" } : { label: "Sign in", href: "/login" }];
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={change}>
@@ -134,7 +155,7 @@ function MobileMenu() {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           data-lenis-prevent
-          className="glass fixed inset-0 z-[55] flex flex-col rounded-none border-0 px-6 pt-28 pb-10 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-300"
+          className="glass fixed inset-0 z-[55] flex flex-col rounded-none border-0 px-6 pt-28 pb-10 outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-300"
           style={{ backdropFilter: "blur(32px) saturate(160%)", WebkitBackdropFilter: "blur(32px) saturate(160%)" }}
         >
           <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
@@ -163,6 +184,11 @@ function MobileMenu() {
               ))}
             </ul>
             <div className="mt-auto">
+              {signedIn && (
+                <Button type="button" variant="secondary" size="lg" className="mb-3 w-full" onClick={() => { change(false); onSignOut(); }}>
+                  Log out
+                </Button>
+              )}
               <RequestAccess>
                 <Button size="lg" className="w-full justify-between">
                   Request access

@@ -128,7 +128,7 @@ export function LoginForm() {
     try {
       const session = await api<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/session", { method: "POST", body: r.data });
       storeSession(session);
-      router.push("/");
+      router.push("/dashboard");
     } catch {
       setNotice("We couldn’t sign you in with those details.");
     }
@@ -268,7 +268,7 @@ export function SignupForm() {
           {pwFocus && values.password.length > 0 && !RULES.every((r) => r.test(values.password)) && (
             <ul
               aria-label="Password rules"
-              className="absolute right-0 bottom-[calc(100%-1.5rem)] z-20 grid gap-1.5 rounded-[var(--radius-md)] bg-surface px-4 py-3 shadow-[0_14px_40px_-20px_rgb(15_58_43/0.45)] ring-1 ring-line-strong ring-inset animate-in fade-in-0 slide-in-from-bottom-1 duration-200 dark:shadow-[0_14px_40px_-16px_rgb(0_0_0/0.75)]"
+              className="absolute right-0 bottom-[calc(100%-1.5rem)] z-20 grid gap-1.5 rounded-[var(--radius-md)] bg-surface px-4 py-3 shadow-lg ring-1 ring-line-strong ring-inset animate-in fade-in-0 slide-in-from-bottom-1 duration-200"
             >
               {RULES.map((rule) => {
                 const ok = rule.test(values.password);
