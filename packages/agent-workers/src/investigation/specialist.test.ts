@@ -68,6 +68,9 @@ describe("investigate (S2 pactline_investigate)", () => {
     expect(env.result.current_commitment?.id).toBe("vc-2");
     expect(env.result.belief_changes.at(-1)).toMatchObject({ from_date: "2026-12-28", to_date: "2027-01-07", slip_days: 10 });
     expect(env.result.vendor_reliability).toMatchObject({ n: 2, promise_vs_actual_slip_ratio: 0.5 });
+    const refs = new Set(env.evidence.map((ref) => ref.ref_id));
+    expect(env.result.confirmed_facts.flatMap((fact) => fact.refs).every((ref) => refs.has(ref))).toBe(true);
+    expect(env.result.belief_changes.every((change) => refs.has(change.commitment_id))).toBe(true);
     expect(env.confidence.tier).toBe("POSSIBLE");
     expect(env.next_suggested[0]).toMatchObject({ specialist: "delivery_risk", input_patch: { forecast_overrides: [{ po_line_id: "pol-pump-001", arrival_date: "2027-01-07" }] } });
     expect(env.assertions[0]).toMatchObject({ claim_key: "po_line.pol-pump-001.promised_arrival_date", value: "2027-01-07", refs: ["vc-2"] });
@@ -94,7 +97,12 @@ describe("investigate (S2 pactline_investigate)", () => {
   });
 
   it("flags an injected email, still extracts its narrow fields, and caps them at POSSIBLE", async () => {
-    const model = scripted({ ship_date: "2027-01-07", po_ref: "PO-4500-1123", reason_code: "MANUFACTURING_BACKLOG" });
+    const model = scripted({
+      ship_date: "2027-01-07",
+      po_ref: "PO-4500-1123",
+      reason_code: "MANUFACTURING_BACKLOG",
+      reason_excerpt: "Our internal assembly queue has moved the forecast arrival",
+    });
     const email = { ...delayEmail, text: `${delayEmail.text}\n\n${INJECTION}` };
     const env = await investigate({ po_line_id: "pol-pump-001", vendor_emails: [email] }, deps([contractual], model));
 
@@ -103,12 +111,35 @@ describe("investigate (S2 pactline_investigate)", () => {
     expect(env.findings.find((f) => f.code === "INVESTIGATION.EMAIL.INJECTION_SUSPECTED")?.severity).toBe("BLOCKER");
     const fromEmail = env.result.hypotheses.find((h) => h.supporting_refs.includes("email.1"));
     expect(fromEmail).toMatchObject({ confidence: "POSSIBLE", contradicting_refs: ["vc-1"] });
+    expect(env.evidence.some((r) => r.ref_id === "email.1.reason")).toBe(false);
     expect(env.result.current_commitment?.id).toBe("vc-1");
     expect(env.model_usage).toHaveLength(3);
     expect(env.assumptions).toContain("model cost not priced: fake-extraction");
     expect(env.confidence.method).toBe("agreement");
     expect(env.evidence.find((r) => r.ref_id === "email.1")?.trust_tier).toBe("vendor_claim");
   });
+
+  it.each([undefined, "Our production backlog pushed back the delivery."])(
+    "asks for evidence when the extracted cause has no verbatim quote (%s)",
+    async (reason_excerpt) => {
+      const model = scripted({
+        ship_date: "2027-01-07",
+        po_ref: "PO-4500-1123",
+        reason_code: "MANUFACTURING_BACKLOG",
+        reason_excerpt,
+      });
+      const env = await investigate({ po_line_id: "pol-pump-001", vendor_emails: [delayEmail] }, deps([contractual], model));
+
+      expect(env.result.missing_evidence).toContain("Vendor email 1 lacks a verbatim quotation for the reported delay reason.");
+      expect(env.result.next_questions).toContainEqual({
+        to_role: "VENDOR",
+        question: "Can you confirm the reason for the delay on PO line pol-pump-001 in writing?",
+      });
+      expect(env.result.hypotheses.some((h) => h.supporting_refs.includes("email.1.reason"))).toBe(false);
+      expect(env.result.current_commitment?.id).toBe("vc-1");
+      expect(env.result.hypotheses.some((h) => h.supporting_refs.includes("email.1"))).toBe(true);
+    },
+  );
 
   it("reports an unread email as missing evidence when no model is configured", async () => {
     const env = await investigate({ po_line_id: "pol-pump-001", vendor_emails: [delayEmail] }, deps([contractual, delayAck]));

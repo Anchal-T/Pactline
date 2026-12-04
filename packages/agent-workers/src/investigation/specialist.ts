@@ -28,10 +28,11 @@ import {
   type CommitmentRecord,
   type DeliveryOutcome,
   type InvestigationResult,
+  type ReasonCode,
 } from "./types.js";
 
 export const INVESTIGATION_SPECIALIST = "investigation";
-export const INVESTIGATION_VERSION = "1.0.0";
+export const INVESTIGATION_VERSION = "1.1.0";
 /** Bounds model cost per call: each email costs k extraction runs. */
 export const MAX_VENDOR_EMAILS = 5;
 
@@ -67,6 +68,15 @@ export const InvestigationEnvelopeSchema = specialistResultSchema(InvestigationR
 
 const TIER_SCORE: Record<ConfidenceTier, number> = { CERTAIN: 0.95, PROBABLE: 0.75, POSSIBLE: 0.5, INSUFFICIENT_EVIDENCE: 0.1 };
 const HANDOFF_HOURS = 24;
+const CAUSE_LABELS: Record<Exclude<ReasonCode, "UNSTATED">, string> = {
+  MANUFACTURING_BACKLOG: "a manufacturing backlog",
+  MATERIAL_SHORTAGE: "a material shortage",
+  LOGISTICS: "a logistics issue",
+  QUALITY_HOLD: "a quality hold",
+  ENGINEERING_CHANGE: "an engineering change",
+  FORCE_MAJEURE: "a force majeure event",
+  OTHER: "another cause described in the cited passage",
+};
 
 export async function investigate(rawInput: InvestigateInput, deps: InvestigateDeps): Promise<SpecialistResult<InvestigationResult>> {
   const input = InvestigateInputSchema.parse(rawInput);
@@ -97,6 +107,28 @@ export async function investigate(rawInput: InvestigateInput, deps: InvestigateD
   const recordsById = new Map(commitments.map((r) => [r.id, r] as const));
   for (const { ref, run } of emailRuns) {
     for (const field of run.unknown_fields) analysis.missing_evidence.push(`Vendor email ${ref.ref_id}: ${field} could not be confirmed (runs disagreed or the value is not in the text).`);
+    const reason = run.extraction.reason_code;
+    if (reason && reason !== "UNSTATED" && !run.injection_suspected) {
+      if (run.reason_excerpt) {
+        const reasonRef = { ...ref, ref_id: `${ref.ref_id}.reason`, excerpt: run.reason_excerpt };
+        emailRefs.push(reasonRef);
+        const cause = CAUSE_LABELS[reason];
+        analysis.hypotheses.push({
+          statement: `The vendor email suggests ${cause} may be delaying the order.`,
+          label: "POSSIBLE",
+          confidence: "POSSIBLE",
+          supporting_refs: [reasonRef.ref_id],
+          contradicting_refs: [],
+        });
+        analysis.next_questions.push({
+          to_role: "PROCUREMENT_MANAGER",
+          question: `Can you verify whether ${cause} is delaying PO line ${poLineId}?`,
+        });
+      } else {
+        analysis.missing_evidence.push(`${ref.title} lacks a verbatim quotation for the reported delay reason.`);
+        analysis.next_questions.push({ to_role: "VENDOR", question: `Can you confirm the reason for the delay on PO line ${poLineId} in writing?` });
+      }
+    }
     const ship = run.extraction.ship_date;
     if (!ship) continue;
     const later = current && ship > current.promised_arrival_date;
@@ -191,6 +223,8 @@ function emailSourceRef(text: string, evidenceRef: string | null, index: number,
 function buildEvidence(commitments: readonly CommitmentRecord[], analysis: InvestigationResult, emailRefs: SourceRef[], asOf: string): SourceRef[] {
   const byId = new Map(commitments.map((c) => [c.id, c] as const));
   const cited = new Set<string>([
+    ...analysis.confirmed_facts.flatMap((fact) => fact.refs),
+    ...analysis.belief_changes.map((change) => change.commitment_id),
     ...analysis.hypotheses.flatMap((h) => [...h.supporting_refs, ...h.contradicting_refs]),
     ...analysis.conflicts.flatMap((c) => c.refs),
     ...analysis.out_of_order.flatMap((o) => [o.commitment_id, o.superseded_by]),

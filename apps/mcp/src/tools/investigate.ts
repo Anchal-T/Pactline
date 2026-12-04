@@ -17,7 +17,7 @@ export function registerInvestigateTool(server: McpServer, deps: () => Investiga
       description:
         "Why is it late, what do we actually know, what's missing? Reconciles the PO line's vendor commitment history " +
         "(bi-temporal: when the vendor said it vs. when we learned it), flags stale, out-of-order and conflicting updates, " +
-        "computes the vendor's promise-vs-actual slip ratio, and reads optional vendor emails as untrusted data. " +
+        "computes the vendor's promise-vs-actual slip ratio, and cites possible delay causes stated in optional vendor emails. " +
         "Hypotheses are labelled and never above PROBABLE; read-only.",
       inputSchema: InvestigateInputSchema.shape,
       outputSchema: specialistEnvelopeShape(InvestigationResultSchema),
