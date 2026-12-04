@@ -104,17 +104,23 @@ export const incidents = pgTable(
       "incidents_status_chk",
       sql`${t.status} IN ('DETECTED', 'INVESTIGATING', 'PLANNING', 'AWAITING_APPROVAL', 'EXECUTING', 'MITIGATED', 'VERIFYING', 'CLOSED', 'ESCALATED', 'BLOCKED')`,
     ),
-    check("incidents_required_qty_chk", sql`${t.requiredQty} >= 0`),
+    check("incidents_required_qty_chk", sql`${t.requiredQty} > 0 AND ${t.requiredQty} < 'Infinity'::numeric`),
     check("incidents_follow_ups_chk", sql`${t.followUps} >= 0`),
     check("incidents_review_failures_chk", sql`${t.reviewFailures} >= 0`),
-    check("incidents_accepted_qty_chk", sql`${t.acceptedQty} >= 0`),
+    check("incidents_accepted_qty_chk", sql`${t.acceptedQty} >= 0 AND ${t.acceptedQty} < 'Infinity'::numeric`),
     check(
       "incidents_closure_invariant_chk",
       sql`${t.status} <> 'CLOSED' OR ${t.acceptedQty} >= ${t.requiredQty} OR (${t.waiverApprovalId} IS NOT NULL AND ${t.scheduleDisposition} IS NOT NULL)`,
     ),
     check(
       "incidents_open_invariant_chk",
-      sql`${t.status} = 'CLOSED' OR (${t.owner} IS NOT NULL AND ${t.nextReviewAt} IS NOT NULL AND (${t.nextAction} IS NOT NULL OR ${t.blocker} IS NOT NULL))`,
+      sql`${t.status} = 'CLOSED' OR (
+        ${t.owner} IS NOT NULL AND ${t.owner} ~ '[^[:space:]]'
+        AND ${t.nextReviewAt} IS NOT NULL AND isfinite(${t.nextReviewAt})
+        AND (${t.nextAction} IS NOT NULL OR ${t.blocker} IS NOT NULL)
+        AND (${t.nextAction} IS NULL OR ${t.nextAction} ~ '[^[:space:]]')
+        AND (${t.blocker} IS NULL OR ${t.blocker} ~ '[^[:space:]]')
+      )`,
     ),
   ],
 );

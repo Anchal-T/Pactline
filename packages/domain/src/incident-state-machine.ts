@@ -77,6 +77,10 @@ const VALID_TRANSITIONS: Record<IncidentStatus, IncidentStatus[]> = {
  */
 type PreconditionCheck = (state: IncidentState, request: TransitionRequest) => string | null;
 
+function hasText(value: string | null | undefined): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 const PRECONDITIONS: Partial<Record<IncidentStatus, PreconditionCheck>> = {
   INVESTIGATING: (state, request) => {
     if (!request.owner) {
@@ -156,8 +160,12 @@ const PRECONDITIONS: Partial<Record<IncidentStatus, PreconditionCheck>> = {
     return null;
   },
 
-  CLOSED: (state, request) => {
+  CLOSED: (state) => {
     // Invariant 5: No closure on email/ETA alone
+    if (!Number.isFinite(state.required_qty) || state.required_qty <= 0 ||
+        !Number.isFinite(state.accepted_qty) || state.accepted_qty < 0) {
+      return "CLOSED requires finite required_qty > 0 and finite accepted_qty >= 0";
+    }
     const hasAcceptedQty = state.accepted_qty >= state.required_qty;
     const hasValidWaiver = state.has_valid_waiver && state.has_schedule_disposition;
 
@@ -242,7 +250,13 @@ export class IncidentStateMachine {
       }
     }
 
-    return null;
+    return this.validateInvariant8({
+      status: request.to,
+      owner: request.owner ?? state.owner,
+      next_action: request.next_action ?? state.next_action,
+      blocker: request.blocker ?? state.blocker,
+      next_review_at: request.next_review_at ?? state.next_review_at,
+    });
   }
 
   /**
@@ -296,14 +310,15 @@ export class IncidentStateMachine {
     next: Pick<IncidentState, "status" | "owner" | "next_action" | "blocker" | "next_review_at">
   ): string | null {
     if (next.status === state.status) return null;
-    return this.validateTransition(state, {
-      to: next.status,
+    const { status, owner, next_action, blocker, next_review_at } = next;
+    return this.validateTransition({ ...state, owner, next_action, blocker, next_review_at }, {
+      to: status,
       actor: "commit-recheck",
       reason: "Re-validated at commit",
-      owner: next.owner ?? undefined,
-      next_action: next.next_action ?? undefined,
-      blocker: next.blocker ?? undefined,
-      next_review_at: next.next_review_at ?? undefined,
+      owner: owner ?? undefined,
+      next_action: next_action ?? undefined,
+      blocker: blocker ?? undefined,
+      next_review_at: next_review_at ?? undefined,
     });
   }
 
@@ -317,15 +332,21 @@ export class IncidentStateMachine {
       return null; // CLOSED incidents are exempt
     }
 
-    if (!state.owner) {
-      return "Open incident must have an owner";
+    if (!hasText(state.owner)) {
+      return "Open incident must have a non-blank owner";
     }
 
-    if (!state.next_review_at) {
-      return "Open incident must have next_review_at";
+    if (!(state.next_review_at instanceof Date) || !Number.isFinite(state.next_review_at.getTime())) {
+      return "Open incident must have a valid next_review_at";
     }
 
-    if (!state.next_action && !state.blocker) {
+    if (state.next_action != null && !hasText(state.next_action)) {
+      return "Open incident next_action must be non-blank when provided";
+    }
+    if (state.blocker != null && !hasText(state.blocker)) {
+      return "Open incident blocker must be non-blank when provided";
+    }
+    if (state.next_action == null && state.blocker == null) {
       return "Open incident must have either next_action or blocker";
     }
 

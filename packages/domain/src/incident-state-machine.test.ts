@@ -522,6 +522,24 @@ describe("IncidentStateMachine", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("schedule disposition");
     });
+
+    it.each([
+      { label: "zero required quantity", required_qty: 0, accepted_qty: 0 },
+      { label: "negative required quantity", required_qty: -1, accepted_qty: 0 },
+      { label: "non-finite required quantity", required_qty: Infinity, accepted_qty: 2 },
+      { label: "unknown required quantity", required_qty: NaN, accepted_qty: 2 },
+      { label: "non-finite accepted quantity", required_qty: 2, accepted_qty: Infinity },
+      { label: "unknown accepted quantity", required_qty: 2, accepted_qty: NaN },
+      { label: "negative accepted quantity", required_qty: 2, accepted_qty: -1 },
+    ])("rejects closure with $label", ({ required_qty, accepted_qty }) => {
+      const state = createIncidentState({ status: "VERIFYING", required_qty, accepted_qty });
+      const request: TransitionRequest = { to: "CLOSED", actor: "operator-1", reason: "Receipt review" };
+
+      expect(IncidentStateMachine.validateTransition(state, request)).toMatch(/finite.*qty|qty.*finite/);
+      expect(IncidentStateMachine.validateTransition({
+        ...state, has_valid_waiver: true, has_schedule_disposition: true,
+      }, request)).toMatch(/finite.*qty|qty.*finite/);
+    });
   });
 
   describe("Invariant 8: Open incidents must have owner + review + action/blocker", () => {
@@ -596,6 +614,35 @@ describe("IncidentStateMachine", () => {
       const error = IncidentStateMachine.validateInvariant8(state);
 
       expect(error).toContain("next_action or blocker");
+    });
+
+    it.each([
+      { field: "owner", invalid: { owner: " \t\n" } },
+      { field: "next_review_at", invalid: { next_review_at: new Date(NaN) } },
+      { field: "next_action", invalid: { next_action: " \t", blocker: "Waiting for a response" } },
+      { field: "blocker", invalid: { blocker: " \n" } },
+    ])("rejects an unusable $field on an open incident", ({ field, invalid }) => {
+      expect(IncidentStateMachine.validateInvariant8(createIncidentState(invalid))).toContain(field);
+    });
+
+    it("validates the open incident's fields at transition and commit", () => {
+      const state = createIncidentState({ status: "PLANNING" });
+      const next_review_at = new Date("2026-12-05T10:00:00Z");
+
+      expect(IncidentStateMachine.validateTransition(state, {
+        to: "AWAITING_APPROVAL",
+        actor: "operator-1",
+        reason: "Request replacement approval",
+        owner: " \t",
+        next_review_at,
+      })).toContain("owner");
+      expect(IncidentStateMachine.recheckTransition(state, {
+        status: "AWAITING_APPROVAL",
+        owner: "operator-1",
+        next_action: null,
+        blocker: null,
+        next_review_at,
+      })).toContain("next_action or blocker");
     });
   });
 

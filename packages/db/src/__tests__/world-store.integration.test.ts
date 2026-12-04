@@ -526,6 +526,20 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
         UPDATE incidents SET owner = NULL WHERE id = 'inc-2'
       `),
     ).rejects.toThrow();
+    await expect(pool.query("UPDATE incidents SET required_qty = 0 WHERE id = $1", [ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_required_qty_chk" });
+    await expect(pool.query("UPDATE incidents SET required_qty = 'NaN' WHERE id = $1", [ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_required_qty_chk" });
+    await expect(pool.query("UPDATE incidents SET accepted_qty = 'NaN' WHERE id = $1", [ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_accepted_qty_chk" });
+    await expect(pool.query("UPDATE incidents SET owner = $1 WHERE id = $2", [" \t", ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_open_invariant_chk" });
+    await expect(pool.query("UPDATE incidents SET blocker = $1 WHERE id = $2", [" \n", ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_open_invariant_chk" });
+    await expect(pool.query("UPDATE incidents SET next_action = $1, blocker = $2 WHERE id = $3", [" \t", "Waiting on vendor", ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_open_invariant_chk" });
+    await expect(pool.query("UPDATE incidents SET next_review_at = 'infinity' WHERE id = $1", [ids.inc2]))
+      .rejects.toMatchObject({ code: "23514", constraint: "incidents_open_invariant_chk" });
 
     await world.procurement.recordReceipt({
       id: ids.rcpt,
