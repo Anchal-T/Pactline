@@ -583,6 +583,7 @@ The entire backend exposes an MCP server so Amber can call our specialists direc
 | `GET /api/compliance/{package_id}` | FE → BE | Compliance matrix for a package |
 | `GET /api/recovery/{incident_id}/options` | FE → BE | Recovery plan comparison data |
 | `POST /api/approvals/{id}/decide` | FE → BE | Submit approval decision |
+| `GET /api/approvals/invalidated` | FE → BE | Approvals a revision or expiry voided, with the drifted pins (approved vs current) and recorded cause |
 | `GET /api/agents/activity` | FE → BE | Agent activity log stream |
 | `WS /ws/incidents` | BE → FE | Real-time incident updates |
 | `WS /ws/agent-activity` | BE → FE | Live agent action stream |

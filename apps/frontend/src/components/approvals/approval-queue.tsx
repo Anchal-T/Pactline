@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Clock, CheckCircle, XCircle, Info } from "@phosphor-icons/react";
-import { apiGet, apiPost } from "@/lib/api";
+import Link from "next/link";
+import { ArrowRight, Clock, CheckCircle, XCircle, Info } from "@phosphor-icons/react";
+import { ApiError, apiGet, apiPost } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -24,13 +25,40 @@ interface Approval {
     reason: string;
   };
   expires_at: string;
+  /** Set while the reviewer waits for an answer to their question; the request stays decidable. */
+  info_request?: { question: string | null; asked_by: string | null; asked_at: string | null } | null;
 }
 
-export function ApprovalQueue() {
+const AWAITING_DECISION = new Set(["PENDING", "REQUEST_INFO"]);
+
+type Decision = "APPROVE" | "REJECT" | "REQUEST_INFO";
+
+const DECIDED: Record<Decision, string> = {
+  APPROVE: "Approved",
+  REJECT: "Rejected",
+  REQUEST_INFO: "More information requested for",
+};
+
+/** The API answers errors with JSON ({ error, details }); show its words, not the raw body. */
+function apiMessage(err: unknown): string {
+  if (!(err instanceof Error)) return "The decision was not recorded";
+  if (err instanceof ApiError) {
+    try {
+      const body = JSON.parse(err.message) as { error?: string; details?: unknown };
+      return [body.error, typeof body.details === "string" ? body.details : null].filter(Boolean).join(": ") || err.message;
+    } catch {
+      return err.message;
+    }
+  }
+  return err.message;
+}
+
+export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "fail"; text: string } | null>(null);
 
   useEffect(() => {
     fetchApprovals();
@@ -39,7 +67,7 @@ export function ApprovalQueue() {
   const fetchApprovals = async () => {
     try {
       setLoading(true);
-      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals?status=PENDING");
+      const data = await apiGet<{ approvals: Approval[] }>("/api/approvals?status=PENDING,REQUEST_INFO");
       setApprovals(data.approvals);
       setError(null);
     } catch (err) {
@@ -49,26 +77,37 @@ export function ApprovalQueue() {
     }
   };
 
-  const handleDecision = async (
-    approval: Approval,
-    decision: "APPROVE" | "REJECT",
-    reason?: string,
-  ) => {
+  const handleDecision = async (approval: Approval, decision: Decision, reason?: string) => {
     try {
       setDeciding(approval.approval_id);
-      await apiPost(`/api/approvals/${approval.approval_id}/decide`, {
+      setNotice(null);
+      const result = await apiPost<{ decided_at: string; decided_by: string }>(`/api/approvals/${approval.approval_id}/decide`, {
         decision,
         reason,
       });
-
-      // Refresh approvals list
-      await fetchApprovals();
+      const at = new Date(result.decided_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      setNotice({ tone: "ok", text: `${DECIDED[decision]} ${approval.title}. Recorded for ${result.decided_by} at ${at}.` });
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to submit decision");
+      setNotice({ tone: "fail", text: `${approval.title}: ${apiMessage(err)}` });
     } finally {
       setDeciding(null);
+      // A refused decision can mean the request went stale; both lists re-read the server's state.
+      await fetchApprovals();
+      onDecided?.();
     }
   };
+
+  const noticeBanner = notice && (
+    <p
+      role="status"
+      className={cn(
+        "rounded-[var(--radius-md)] px-4 py-3 text-[0.875rem] ring-1 ring-inset",
+        notice.tone === "ok" ? "bg-pass/10 text-pass ring-pass/30" : "bg-fail/10 text-fail ring-fail/30",
+      )}
+    >
+      {notice.text}
+    </p>
+  );
 
   if (loading) {
     return (
@@ -95,6 +134,8 @@ export function ApprovalQueue() {
 
   if (approvals.length === 0) {
     return (
+      <div className="grid gap-4">
+      {noticeBanner}
       <div className="bezel">
         <div className="bezel-core grid place-items-center p-12">
           <div className="grid gap-3 text-center max-w-md">
@@ -104,11 +145,13 @@ export function ApprovalQueue() {
           </div>
         </div>
       </div>
+      </div>
     );
   }
 
   return (
     <div className="grid gap-5">
+      {noticeBanner}
       {approvals.map((approval) => {
         const hoursUntilExpiry = Math.round((new Date(approval.expires_at).getTime() - Date.now()) / (1000 * 60 * 60));
         const isUrgent = hoursUntilExpiry < 24;
@@ -129,6 +172,18 @@ export function ApprovalQueue() {
                 </h3>
                 <p className="text-[0.9375rem] text-ink-2 mb-2">{approval.description}</p>
                 <div className="flex flex-wrap items-center gap-3 text-[0.8125rem]">
+                  {approval.incident_id && (
+                    <>
+                      <Link
+                        href={`/incidents/${approval.incident_id}`}
+                        className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-hover"
+                      >
+                        <span className="t-mono text-[0.8125rem]">{approval.incident_id}</span>
+                        <ArrowRight size={12} weight="bold" />
+                      </Link>
+                      <span className="text-ink-3">•</span>
+                    </>
+                  )}
                   <span className="text-ink-3">
                     Requested by <span className="text-ink font-medium">{approval.requested_by}</span>
                   </span>
@@ -151,6 +206,23 @@ export function ApprovalQueue() {
                 )}
               </div>
             </div>
+
+            {approval.info_request && (
+              <div className="rounded-[var(--radius-md)] bg-unknown/10 ring-1 ring-inset ring-unknown/30 p-4 mb-4">
+                <div className="flex items-center gap-2 mb-1.5 text-unknown">
+                  <Info size={16} weight="fill" />
+                  <span className="text-[0.8125rem] font-medium">
+                    Information requested
+                    {approval.info_request.asked_by && <> by {approval.info_request.asked_by}</>}
+                    {approval.info_request.asked_at && (
+                      <> · {new Date(approval.info_request.asked_at).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</>
+                    )}
+                  </span>
+                </div>
+                <p className="text-[0.875rem] text-ink">{approval.info_request.question ?? "No question was recorded."}</p>
+                <p className="text-[0.8125rem] text-ink-3 mt-1.5">Approve or reject once the operator has answered, or ask a follow-up.</p>
+              </div>
+            )}
 
             {/* Evidence Summary */}
             <div className="bezel-core p-4 mb-4">
@@ -224,7 +296,7 @@ export function ApprovalQueue() {
             </div>
 
             {/* Action Buttons */}
-            {approval.status === "PENDING" && (
+            {AWAITING_DECISION.has(approval.status) && (
               <div className="flex items-center gap-3">
                 <Button
                   variant="primary"
@@ -250,15 +322,15 @@ export function ApprovalQueue() {
                 <Button
                   variant="ghost"
                   onClick={() => {
-                    const info = prompt("Enter information request:");
+                    const info = prompt("What does the operator need to provide before you can decide?");
                     if (info) {
-                      alert("Request info feature coming soon");
+                      handleDecision(approval, "REQUEST_INFO", info);
                     }
                   }}
                   disabled={deciding === approval.approval_id}
                 >
                   <Info size={16} weight="regular" />
-                  Request Info
+                  {approval.info_request ? "Ask Follow-up" : "Request Info"}
                 </Button>
               </div>
             )}
