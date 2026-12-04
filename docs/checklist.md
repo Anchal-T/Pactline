@@ -225,7 +225,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ### 3G — Pre-UI Verification
 - ✅ Implement the 12 required scenarios. All 12 mandatory scenarios are implemented in [Scenario suite](../packages/eval-harness/src/scenarios/index.ts), plus `operator-e2e.test.ts`.
-- 🟡 Pass all 12 scenarios against an isolated Neon branch using `VirtualClock` and a fault-injecting `SandboxExternalAdapter` (11/12 pass locally; scenario 11 passes once `TEST_DATABASE_URL` points to an isolated Neon branch). [Verification targets](../AGENTS.md#6-verification-target-12-mandatory-scenarios)
+- ✅ Pass all 12 scenarios against an isolated Neon branch using `VirtualClock` and a fault-injecting `SandboxExternalAdapter` (ANC-63, 2026-12-05: 12/12 pass with `TEST_DATABASE_URL` set only to a dedicated Neon branch copied from `dev-jayanth`, migrations 0000–0009, and `DATABASE_URL` unset. Scenario 11 races two allocations on one PO line in real Postgres: exactly one wins and the other gets `AllocationExceededError`. Evidence: `vitest run --testTimeout=30000` in `packages/eval-harness` gives 9 files, 60 passed, 3 skipped (the demo replay needs `PACTLINE_DEMO_DATABASE_URL`, and the no-DB PENDING case does not apply when a database is set). `pnpm eval` reports "12 passed, 0 failed, 0 pending". No code changes were needed.) [Verification targets](../AGENTS.md#6-verification-target-12-mandatory-scenarios)
 
 ---
 
@@ -344,6 +344,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ 👤 ___________ **[M]** `packages/eval-harness`: 12 mandatory + 4 new scenarios asserting **state, not prose**
 - 🟡 **[M]** `pnpm eval` → `eval/out/scorecard.md`: verdict accuracy, false-PASS count, citation validity, fabrication count, abstention P/R, interval coverage, duplicate writes after crash, unauthorized writes, cost & latency
   - Done (ANC-80): kernel scenarios 1–12, S2 held-out extraction (accuracy, abstentions, fabrications, injection, cost/latency; skipped without `OPENAI_API_KEY`), S5 interval coverage, commit + held-out tree ID. S3 rows (verdict accuracy, false PASS, mandatory-FAIL recall, abstentions) are scored per criterion against the 4 held-out S3 cases, with an always-UNKNOWN baseline (38.5% accuracy, 0 false PASS, 0/1 FAILs caught, 10/10 abstentions). Exits 1 on a failed scenario, any fabrication or any S3 false PASS.
+  - ANC-63 run (2026-12-05, commit `a37e738`, isolated Neon branch, no LLM key): exit 0. Kernel 12/12 PASSED, 0 pending. S5 80% coverage 85.0% and 95% coverage 100.0% (synthetic data; baseline 22.5%). S2 baseline field accuracy 40.0%. S3 baseline 38.5%, 0 false PASS. S2, live injection and live recovery are SKIPPED (need `OPENAI_API_KEY`); S3 specialist is PENDING (no PDF parser). `eval/out/` is gitignored, so the scorecard is not committed.
   - Still to do: S3 specialist results on held-out data stay PENDING until the 3B PDF layout parser + OCR exists: 3 cases cite remote manufacturer PDFs, 1 is a raster-only scan, and `runCompliance` reads only parsed page+bbox layouts. Then: S3 citation validity and cost/latency; plots.
 - ⬜ **[M]** CI fabrication audit: every cited source exists and contains the cited excerpt/value
 - 🟡 **[M]** Do-nothing baseline row beside our results (S2: always abstain; S3: always UNKNOWN; S5: trust the promised date)
