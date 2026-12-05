@@ -151,7 +151,7 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
               <p className="text-[0.8125rem]">P(on-time)</p>
             </div>
             <div className="flex flex-wrap items-baseline gap-2">
-              <p className={cn("t-numeral text-ink", incident.p_on_time === null ? "text-sm" : "text-[1.75rem]")}>{incident.p_on_time === null ? "Not modelled" : `${Math.round(incident.p_on_time * 100)}%`}</p>
+              <p className={cn("t-numeral text-ink", incident.p_on_time === null ? "text-sm" : "text-[1.75rem]")}>{incident.p_on_time === null ? (incident.p_on_time_stale ? "Outdated, re-run S1" : "Not modelled") : `${Math.round(incident.p_on_time * 100)}%`}</p>
               {incident.confidence !== null && (
                 <span className={cn(
                   "rounded-full px-1.5 py-0.5 text-xs",

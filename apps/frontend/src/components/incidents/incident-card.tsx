@@ -143,7 +143,7 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
           <div className="min-w-0">
             <p className="mb-1 text-[0.8125rem] text-ink-3">P(on-time)</p>
             <div className="flex flex-wrap items-baseline gap-2">
-              <p className={cn("t-numeral leading-none text-ink", pOnTimeFormatted === null ? "text-sm" : "text-[1.5rem]")}>{pOnTimeFormatted ?? "Not modelled"}</p>
+              <p className={cn("t-numeral leading-none text-ink", pOnTimeFormatted === null ? "text-sm" : "text-[1.5rem]")}>{pOnTimeFormatted ?? (incident.p_on_time_stale ? "Outdated, re-run S1" : "Not modelled")}</p>
               {incident.confidence !== null && (
                 <span className={cn("rounded-full px-1.5 py-0.5 text-xs", confidenceClass)}>{incident.confidence.toLowerCase()}</span>
               )}

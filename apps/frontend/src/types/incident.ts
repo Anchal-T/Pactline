@@ -33,6 +33,8 @@ export interface IncidentSummary {
   readonly days_until_need: number;
   /** Null means not modelled: no completed S1 delivery-risk result exists for the incident. */
   readonly p_on_time: number | null;
+  /** True when the S1 result predates revisions that changed since; p_on_time is then null. */
+  readonly p_on_time_stale: boolean;
   /** Null means not modelled, the same as p_on_time. */
   readonly confidence: ConfidenceTier | null;
   readonly synthetic?: boolean;

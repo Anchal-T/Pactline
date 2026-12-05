@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { diffPlanSteps, s1Assessment, uiConfidenceFromTier, type PlanStepLike } from "./incident-views.js";
+import {
+  approvalTimelineEntries,
+  diffPlanRevisions,
+  keepNewest,
+  pinDriftReason,
+  s1Assessment,
+  uiConfidenceFromTier,
+  type PlanStepRecord,
+} from "./incident-views.js";
 
 function s1Envelope(overrides: { result?: unknown; tier?: string } = {}) {
   return {
@@ -30,22 +38,50 @@ function s1Envelope(overrides: { result?: unknown; tier?: string } = {}) {
 }
 
 describe("s1Assessment", () => {
-  it("reads P(on-time) and the mapped confidence tier from a valid S1 envelope", () => {
-    expect(s1Assessment(s1Envelope())).toEqual({
+  it("reads P(on-time) and the mapped confidence tier from a valid, current S1 envelope", () => {
+    expect(s1Assessment(s1Envelope(), null)).toEqual({
       p_on_time: 0.82,
       confidence: "MEDIUM",
       confidence_reason: "All required CPM inputs have primary evidence.",
+      stale: false,
+    });
+  });
+
+  it("withholds P(on-time) and confidence, and flags stale, when the pinned revisions drifted", () => {
+    expect(s1Assessment(s1Envelope(), "Planned against plan_rev p1; current is p2")).toEqual({
+      p_on_time: null,
+      confidence: null,
+      confidence_reason: null,
+      stale: true,
     });
   });
 
   it("returns null probability when the result carries none, never a made-up value", () => {
-    expect(s1Assessment(s1Envelope({ result: { p_on_time: null } }))?.p_on_time).toBeNull();
-    expect(s1Assessment(s1Envelope({ result: { p_on_time: 1.5 } }))?.p_on_time).toBeNull();
+    expect(s1Assessment(s1Envelope({ result: { p_on_time: null } }), null)?.p_on_time).toBeNull();
+    expect(s1Assessment(s1Envelope({ result: { p_on_time: 1.5 } }), null)?.p_on_time).toBeNull();
   });
 
   it("returns null for anything that does not validate as an envelope", () => {
-    expect(s1Assessment(null)).toBeNull();
-    expect(s1Assessment({ result: { p_on_time: 0.5 } })).toBeNull();
+    expect(s1Assessment(null, null)).toBeNull();
+    expect(s1Assessment({ result: { p_on_time: 0.5 } }, null)).toBeNull();
+  });
+});
+
+describe("pinDriftReason", () => {
+  const current = { requirement_rev: "r1", config_rev: null, offer_rev: "o1", plan_rev: "p2", schedule_rev: null };
+
+  it("is null while every pinned revision matches the subject", () => {
+    expect(pinDriftReason({ requirement_rev: "r1", offer_rev: "o1" }, "pol-1", current)).toBeNull();
+  });
+
+  it("reports a drifted revision", () => {
+    expect(pinDriftReason({ plan_rev: "p1" }, "pol-1", current)).toMatch(/plan_rev p1; current is p2/);
+  });
+
+  it("treats an unverifiable pin as drifted", () => {
+    expect(pinDriftReason({ plan_rev: "p2" }, null, current)).not.toBeNull();
+    expect(pinDriftReason({ plan_rev: "p2" }, "pol-1", null)).not.toBeNull();
+    expect(pinDriftReason({ bogus_rev: "x" }, "pol-1", current)).toMatch(/not a tracked revision/);
   });
 });
 
@@ -58,22 +94,82 @@ describe("uiConfidenceFromTier", () => {
   });
 });
 
-describe("diffPlanSteps", () => {
-  const step = (id: string, description: string, status = "PENDING", assigned_to: string | null = null): PlanStepLike =>
-    ({ step_id: id, description, status, assigned_to });
+describe("diffPlanRevisions", () => {
+  const step = (id: string, extra: Record<string, unknown> = {}): PlanStepRecord =>
+    ({ step_id: id, title: `Step ${id}`, status: "PENDING", specialist: null, ...extra });
 
   it("reports added, removed and changed steps by step_id", () => {
-    const previous = [step("a", "Expedite pump"), step("b", "Notify vendor"), step("c", "Arrange crane")];
-    const current = [step("a", "Expedite pump", "IN_PROGRESS"), step("c", "Arrange crane"), step("d", "Alternate source")];
-    expect(diffPlanSteps(previous, current)).toEqual({
-      added: ["Alternate source"],
-      removed: ["Notify vendor"],
-      changed: ["Expedite pump"],
+    const previous = [step("a"), step("b"), step("c")];
+    const current = [step("a", { status: "IN_PROGRESS" }), step("c"), step("d")];
+    expect(diffPlanRevisions(previous, current)).toEqual({
+      added: ["Step d"],
+      removed: ["Step b"],
+      changed: ["Step a"],
     });
   });
 
-  it("returns empty lists for identical revisions", () => {
-    const steps = [step("a", "Expedite pump")];
-    expect(diffPlanSteps(steps, steps)).toEqual({ added: [], removed: [], changed: [] });
+  it("sees a change to fields the display does not show, such as the action or its prerequisites", () => {
+    const previous = [step("a", { action_type: "EXPEDITE", depends_on: [] })];
+    const current = [step("a", { action_type: "ALTERNATE_SOURCE", depends_on: [] })];
+    expect(diffPlanRevisions(previous, current).changed).toEqual(["Step a"]);
+    expect(diffPlanRevisions([step("a", { depends_on: ["x"] })], [step("a", { depends_on: ["y"] })]).changed).toEqual(["Step a"]);
+  });
+
+  it("ignores key order and reports nothing for identical revisions", () => {
+    const a = { step_id: "a", title: "T", status: "PENDING", extra: { x: 1, y: 2 } };
+    const b = { extra: { y: 2, x: 1 }, status: "PENDING", title: "T", step_id: "a" };
+    expect(diffPlanRevisions([a], [b])).toEqual({ added: [], removed: [], changed: [] });
+  });
+});
+
+describe("approvalTimelineEntries", () => {
+  const base = {
+    id: "ap-1",
+    scope: "PLAN",
+    outcome: "PENDING",
+    decision: "PENDING",
+    required_role: "buyer",
+    action_class: "DRAFT",
+    created_at: new Date("2026-12-01T09:00:00Z"),
+    decided_at: null,
+    granted_at: null,
+    expires_at: null,
+    invalidated_at: null,
+    invalidation_reason: null,
+  };
+
+  it("shows a reviewer's information request as such, not as a plain pending approval", () => {
+    const [entry] = approvalTimelineEntries({ ...base, decision: "REQUEST_INFO", decided_at: new Date("2026-12-02T09:00:00Z") });
+    expect(entry!.summary).toBe("Approval for PLAN: info requested");
+    expect(entry!.timestamp).toEqual(new Date("2026-12-02T09:00:00Z"));
+  });
+
+  it("keeps the grant at its grant time and adds a separate invalidation entry at invalidated_at", () => {
+    const entries = approvalTimelineEntries({
+      ...base,
+      outcome: "GRANTED",
+      decision: "APPROVED",
+      granted_at: new Date("2026-12-01T10:00:00Z"),
+      invalidated_at: new Date("2026-12-03T10:00:00Z"),
+      invalidation_reason: "plan revised",
+    });
+    expect(entries).toHaveLength(2);
+    expect(entries[0]!.summary).toBe("Approval for PLAN: granted");
+    expect(entries[0]!.timestamp).toEqual(new Date("2026-12-01T10:00:00Z"));
+    expect(entries[1]!.id).toBe("approval-invalidated:ap-1");
+    expect(entries[1]!.summary).toBe("Approval for PLAN invalidated: plan revised");
+    expect(entries[1]!.timestamp).toEqual(new Date("2026-12-03T10:00:00Z"));
+  });
+
+  it("emits no invalidation entry for an approval that was never invalidated", () => {
+    expect(approvalTimelineEntries(base)).toHaveLength(1);
+  });
+});
+
+describe("keepNewest", () => {
+  it("keeps the newest entries by timestamp, oldest first, even when input order is arbitrary", () => {
+    const at = (n: number) => ({ timestamp: new Date(2026, 0, n), label: n });
+    const kept = keepNewest([at(3), at(9), at(1), at(7), at(5)], 3);
+    expect(kept.map((e) => e.label)).toEqual([5, 7, 9]);
   });
 });

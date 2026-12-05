@@ -3,14 +3,21 @@ import { parseSpecialistEnvelope } from "@pactline/domain";
 import type { DB } from "../client.js";
 import * as t from "../schema/index.js";
 import {
-  diffPlanSteps,
+  approvalTimelineEntries,
+  diffPlanRevisions,
+  keepNewest,
+  pinDriftReason,
   s1Assessment,
   uiConfidenceFromTier,
+  type IncidentTimelineRow,
   type PlanChanges,
-  type PlanStepLike,
+  type PlanStepRecord,
+  type RevisionSnapshot,
   type S1Assessment,
   type UiConfidence,
 } from "./incident-views.js";
+
+export type { IncidentTimelineRow } from "./incident-views.js";
 
 /** Newest rows read per kind for one incident's timeline. */
 const TIMELINE_KIND_LIMIT = 200;
@@ -31,26 +38,22 @@ export interface IncidentSummaryRow {
   readonly next_review_at: Date | null;
   readonly need_date: string;
   readonly days_until_need: number;
-  /** From the latest COMPLETED S1 delivery-risk task; null when none exists or it carries no probability. */
+  /** From the latest COMPLETED S1 delivery-risk task whose pins are still current; null otherwise. */
   readonly p_on_time: number | null;
-  /** From the same S1 task; null when no S1 result exists. */
+  /** True when the latest S1 result was planned on revisions that have since changed (its P(on-time) is hidden). */
+  readonly p_on_time_stale: boolean;
+  /** From the same S1 task; null when no current S1 result exists. */
   readonly confidence: UiConfidence | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
 
-export interface IncidentTimelineRow {
-  readonly id: string;
-  readonly timestamp: Date;
-  readonly type: string;
-  readonly summary: string;
-  readonly source_link: string | null;
-  readonly confidence: UiConfidence | null;
-  readonly confidence_reason: string | null;
-  readonly metadata: Record<string, unknown> | null;
+export interface PlanStepRow {
+  readonly step_id: string;
+  readonly description: string;
+  readonly status: string;
+  readonly assigned_to: string | null;
 }
-
-export type PlanStepRow = PlanStepLike;
 
 export interface CurrentPlanRow {
   readonly plan_id: string;
@@ -132,6 +135,7 @@ export class IncidentStore {
         .from(t.incidentAuditEvents)
         .where(eq(t.incidentAuditEvents.incidentId, incidentId))
         .orderBy(t.incidentAuditEvents.occurredAt),
+      // Newest by when the work finished (or was created, if still open), so findings from recent completions are not cut off.
       this.db
         .select({
           task_id: t.specialistTasks.taskId,
@@ -144,7 +148,7 @@ export class IncidentStore {
         })
         .from(t.specialistTasks)
         .where(eq(t.specialistTasks.incidentId, incidentId))
-        .orderBy(desc(t.specialistTasks.createdAt))
+        .orderBy(sql`coalesce(${t.specialistTasks.completedAt}, ${t.specialistTasks.createdAt}) DESC`)
         .limit(TIMELINE_KIND_LIMIT),
       this.db
         .select({
@@ -201,7 +205,7 @@ export class IncidentStore {
       latestS1Assessments(this.db, [incidentId]),
     ]);
 
-    const taskTimeline = taskTimelineEntries(taskRows);
+    const tasks = taskTimelineEntries(taskRows);
     const timeline: IncidentTimelineRow[] = [
       ...auditRows.map((r): IncidentTimelineRow => ({
         id: r.id,
@@ -213,22 +217,23 @@ export class IncidentStore {
         confidence_reason: null,
         metadata: r.metadata ?? null,
       })),
-      ...taskTimeline.delegations,
-      ...taskTimeline.findings,
-      ...approvalRows.map(approvalEntry),
+      ...tasks.delegations,
+      ...tasks.findings,
+      ...approvalRows.flatMap(approvalTimelineEntries),
       ...receiptRows.map(receiptEntry),
     ].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
     const decisionPlan = decisionPlanRows[0] ? operatorPlanProjection(decisionPlanRows[0].body) : null;
-    const previousDecisionPlan = decisionPlanRows[1] ? operatorPlanProjection(decisionPlanRows[1].body) : null;
     const recoveryPlan = planRows[0];
 
     let current_plan: CurrentPlanRow | null = null;
     if (decisionPlan && (!recoveryPlan || decisionPlanRows[0]!.recorded_at >= recoveryPlan.recorded_at)) {
+      // Diff the stored steps, not the display projection: an action or prerequisite change must show up too.
+      const previousBody = decisionPlanRows[1]?.body;
       current_plan = {
         ...decisionPlan,
-        changes_from_previous: previousDecisionPlan
-          ? diffPlanSteps(previousDecisionPlan.steps, decisionPlan.steps)
+        changes_from_previous: previousBody
+          ? diffPlanRevisions(planStepRecords(previousBody), planStepRecords(decisionPlanRows[0]!.body))
           : null,
       };
     } else if (recoveryPlan) {
@@ -298,7 +303,10 @@ interface IncidentColumnRow {
   readonly updated_at: Date;
 }
 
-/** Latest COMPLETED S1 result per incident (a STALE or failed run is never shown as current). */
+/**
+ * Latest COMPLETED S1 result per incident. If its pinned revisions no longer match the subject's current ones,
+ * the result is reported as stale and its probability and confidence are withheld.
+ */
 async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Promise<Map<string, S1Assessment>> {
   const assessments = new Map<string, S1Assessment>();
   if (incidentIds.length === 0) return assessments;
@@ -306,6 +314,8 @@ async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Prom
     .selectDistinctOn([t.specialistTasks.incidentId], {
       incident_id: t.specialistTasks.incidentId,
       envelope: t.specialistTasks.resultEnvelope,
+      pin: t.specialistTasks.statePin,
+      pin_subject_id: t.specialistTasks.pinSubjectId,
     })
     .from(t.specialistTasks)
     .where(and(
@@ -318,9 +328,25 @@ async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Prom
       sql`${t.specialistTasks.completedAt} DESC NULLS LAST`,
       desc(t.specialistTasks.createdAt),
     );
+
+  const subjectIds = [...new Set(rows.map((row) => row.pin_subject_id).filter((id): id is string => id !== null))];
+  const subjects = subjectIds.length === 0 ? [] : await db
+    .select()
+    .from(t.subjectRevisions)
+    .where(inArray(t.subjectRevisions.subjectId, subjectIds));
+  const currentBySubject = new Map<string, RevisionSnapshot>(subjects.map((s) => [s.subjectId, {
+    requirement_rev: s.requirementRev,
+    config_rev: s.configRev,
+    offer_rev: s.offerRev,
+    plan_rev: s.planRev,
+    schedule_rev: s.scheduleRev,
+  }]));
+
   for (const row of rows) {
     if (!row.incident_id) continue;
-    const assessment = s1Assessment(row.envelope);
+    const current = row.pin_subject_id ? currentBySubject.get(row.pin_subject_id) ?? null : null;
+    const drift = pinDriftReason(row.pin, row.pin_subject_id, current);
+    const assessment = s1Assessment(row.envelope, drift);
     if (assessment) assessments.set(row.incident_id, assessment);
   }
   return assessments;
@@ -334,6 +360,7 @@ function incidentSummary(row: IncidentColumnRow, s1: S1Assessment | null): Incid
     synthetic: project_name.endsWith(" (SANDBOX)"),
     days_until_need: (Date.parse(row.need_date) - Date.parse(today)) / 86_400_000,
     p_on_time: s1?.p_on_time ?? null,
+    p_on_time_stale: s1?.stale ?? false,
     confidence: s1?.confidence ?? null,
   };
 }
@@ -348,7 +375,7 @@ interface TaskRow {
   readonly completed_at: Date | null;
 }
 
-/** Delegations (one per specialist task) and the findings their completed results carry. */
+/** Delegations (one per specialist task) and the findings their completed results carry, newest kept. */
 function taskTimelineEntries(rows: readonly TaskRow[]): {
   delegations: IncidentTimelineRow[];
   findings: IncidentTimelineRow[];
@@ -383,43 +410,7 @@ function taskTimelineEntries(rows: readonly TaskRow[]): {
       });
     }
   }
-  return { delegations, findings: findings.slice(0, TIMELINE_KIND_LIMIT) };
-}
-
-interface ApprovalRow {
-  readonly id: string;
-  readonly scope: string;
-  readonly outcome: string;
-  readonly decision: string;
-  readonly required_role: string | null;
-  readonly action_class: string | null;
-  readonly created_at: Date;
-  readonly decided_at: Date | null;
-  readonly granted_at: Date | null;
-  readonly expires_at: Date | null;
-  readonly invalidated_at: Date | null;
-  readonly invalidation_reason: string | null;
-}
-
-function approvalEntry(row: ApprovalRow): IncidentTimelineRow {
-  const invalid = row.invalidated_at
-    ? `; invalidated (${row.invalidation_reason ?? "revision changed"})`
-    : "";
-  return {
-    id: `approval:${row.id}`,
-    timestamp: row.granted_at ?? row.decided_at ?? row.created_at,
-    type: "approval",
-    summary: `Approval for ${row.scope}: ${row.outcome.toLowerCase()}${invalid}`,
-    source_link: null,
-    confidence: null,
-    confidence_reason: null,
-    metadata: {
-      decision: row.decision,
-      required_role: row.required_role,
-      action_class: row.action_class,
-      expires_at: row.expires_at?.toISOString() ?? null,
-    },
-  };
+  return { delegations, findings: keepNewest(findings, TIMELINE_KIND_LIMIT) };
 }
 
 interface ReceiptRow {
@@ -445,26 +436,30 @@ function receiptEntry(row: ReceiptRow): IncidentTimelineRow {
   };
 }
 
+/** Every well-formed step of a stored PLAN decision record, with all of its fields. */
+function planStepRecords(body: Record<string, unknown>): PlanStepRecord[] {
+  if (!Array.isArray(body.steps)) return [];
+  return body.steps.flatMap((raw): PlanStepRecord[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const step = raw as Record<string, unknown>;
+    return typeof step.step_id === "string" ? [step as PlanStepRecord] : [];
+  });
+}
+
 function operatorPlanProjection(body: Record<string, unknown>): PlanProjection | null {
   const planId = body.plan_id;
   const revision = body.revision;
-  const rawSteps = body.steps;
-  if (typeof planId !== "string" || typeof revision !== "number" || !Array.isArray(rawSteps)) return null;
+  if (typeof planId !== "string" || typeof revision !== "number" || !Array.isArray(body.steps)) return null;
 
   return {
     plan_id: planId,
     version: revision,
-    steps: rawSteps.flatMap((raw): PlanStepRow[] => {
-      if (!raw || typeof raw !== "object") return [];
-      const step = raw as Record<string, unknown>;
-      if (typeof step.step_id !== "string" || typeof step.title !== "string") return [];
-      return [{
-        step_id: step.step_id,
-        description: step.title,
-        status: typeof step.status === "string" ? step.status : "PENDING",
-        assigned_to: typeof step.specialist === "string" ? step.specialist : null,
-      }];
-    }),
+    steps: planStepRecords(body).map((step) => ({
+      step_id: step.step_id,
+      description: typeof step.title === "string" ? step.title : step.step_id,
+      status: typeof step.status === "string" ? step.status : "PENDING",
+      assigned_to: typeof step.specialist === "string" ? step.specialist : null,
+    })),
   };
 }
 
