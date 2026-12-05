@@ -160,6 +160,64 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
 
   if (incident.status === "INVESTIGATING") {
     const freshResults = specialist_results.filter((r) => r.pin_matches);
+    if (snapshot.pins.plan_rev?.startsWith("reopen:")) {
+      const freshBySpecialist = new Set(freshResults.map((result) => result.specialist));
+      if (!freshBySpecialist.has("S1_DELIVERY_RISK") || !freshBySpecialist.has("S2_INVESTIGATION")) {
+        return {
+          action_kind: "HOLD",
+          reason: "Waiting for fresh delivery risk and investigation results after reopen",
+          next_action: "Await fresh S1 and S2 assessments",
+          next_review_hours: 2,
+          parallel_specialists: [],
+          proposed_actions: [],
+        };
+      }
+      return {
+        action_kind: "TRANSITION",
+        next_status: "PLANNING",
+        reason: "Fresh S1 and S2 evidence collected for the reopened delay",
+        next_action: "Build a recovery proposal from current evidence",
+        next_review_hours: 2,
+        parallel_specialists: ["S6_RECOVERY_PLANNER"],
+        proposed_actions: [],
+        replan_reason: "Reopen generation: reassess delivery and investigation evidence",
+        replan_steps: [
+          {
+            step_id: "reopen-s1-assessment",
+            seq: 1,
+            kind: "SPECIALIST_CALL",
+            title: "Reassess delivery risk (S1)",
+            specialist: "S1_DELIVERY_RISK",
+            depends_on: [],
+            status: "COMPLETED",
+            rationale: "Use fresh schedule evidence for the reopened delay",
+            evidence_refs: [],
+          },
+          {
+            step_id: "reopen-s2-investigation",
+            seq: 2,
+            kind: "SPECIALIST_CALL",
+            title: "Reinvestigate the vendor commitment (S2)",
+            specialist: "S2_INVESTIGATION",
+            depends_on: [],
+            status: "COMPLETED",
+            rationale: "Use fresh vendor commitment evidence for the reopened delay",
+            evidence_refs: [],
+          },
+          {
+            step_id: "reopen-s6-recovery-plan",
+            seq: 3,
+            kind: "SPECIALIST_CALL",
+            title: "Prepare a current recovery proposal (S6)",
+            specialist: "S6_RECOVERY_PLANNER",
+            depends_on: ["reopen-s1-assessment", "reopen-s2-investigation"],
+            status: "PENDING",
+            rationale: "Assess recorded recovery options before human review",
+            evidence_refs: [],
+          },
+        ],
+      };
+    }
     if (freshResults.length > 0) {
       return {
         action_kind: "TRANSITION",
@@ -183,6 +241,17 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
 
   if (incident.status === "PLANNING") {
     const freshResults = specialist_results.filter((r) => r.pin_matches);
+    if (snapshot.active_plan?.pins.plan_rev?.startsWith("reopen:") &&
+        !freshResults.some((result) => result.specialist === "S6_RECOVERY_PLANNER")) {
+      return {
+        action_kind: "HOLD",
+        reason: "No current recovery proposal has been verified for the reopened delay",
+        next_action: "Provide a verified recovery option and review the new delay",
+        next_review_hours: 2,
+        parallel_specialists: [],
+        proposed_actions: [],
+      };
+    }
     return {
       action_kind: "TRANSITION",
       next_status: "AWAITING_APPROVAL",
@@ -215,8 +284,8 @@ export function decideDeterministic(snapshot: OperatorWorldSnapshot): OperatorDe
     }
     return {
       action_kind: "HOLD",
-      reason: "Waiting for human approval",
-      next_action: "Await approval decision",
+      reason: snapshot.approval_decision === "REJECTED" ? "The reviewer rejected the current plan" : "Waiting for human approval",
+      next_action: snapshot.approval_decision === "REJECTED" ? "Review the rejection and propose a revised plan" : "Await approval decision",
       next_review_hours: 24,
       parallel_specialists: [],
       proposed_actions: [],
@@ -305,12 +374,12 @@ export class OperatorDecider {
       // Ensure we reference the latest plan revision in approval pins
       const approvalPins = {
         ...snapshot.pins,
-        plan_rev: nextPlan?.plan_id ?? snapshot.pins.plan_rev,
+        plan_rev: nextPlan && nextPlan !== currentPlan ? nextPlan.plan_id : snapshot.pins.plan_rev,
       };
       
       approvalRequest = buildApprovalRequest({
         incidentId: snapshot.incident.id,
-        recoveryPlanId: nextPlan?.plan_id ?? null,
+        recoveryPlanId: nextPlan?.plan_id === approvalPins.plan_rev ? nextPlan?.plan_id ?? null : null,
         subjectId: snapshot.subject_id,
         scope: decision.approval_request.scope,
         requiredRole: decision.approval_request.required_role,

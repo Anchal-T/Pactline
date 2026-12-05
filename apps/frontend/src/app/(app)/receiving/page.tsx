@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Receiving" };
 
 export default function ReceivingPage() {
   return (
-    <Screen route={APP_ROUTES[6]!}>
+    <Screen route={APP_ROUTES.find((route) => route.href === "/receiving")!}>
       <ReceivingCheck />
     </Screen>
   );

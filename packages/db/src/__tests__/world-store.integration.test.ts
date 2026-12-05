@@ -34,6 +34,7 @@ import {
   PostgresResultCache,
   seed,
   WorldStore,
+  IncidentStore,
   type DB,
   type PgPool,
 } from "../index.js";
@@ -447,6 +448,45 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
       tx.getValidApproval("appr-1", new Date("2026-12-15T10:00:00Z")),
     );
     expect(after).toBeNull();
+  });
+
+  it("projects the latest committed operator plan into incident detail", async () => {
+    await seedMinimalProcurement();
+    await world.incidents.createIncident({
+      id: ids.inc1,
+      projectId: ids.project,
+      packageId: ids.pkg,
+      materialNeedId: ids.need1,
+      poLineId: ids.pol,
+      severity: "CRITICAL",
+      status: "PLANNING",
+      owner: "op-1",
+      nextAction: "Execute plan",
+      nextReviewAt: new Date("2026-12-16T00:00:00Z"),
+      requiredQty: 2,
+    });
+    if (hasDecisionRecords) {
+      await db.insert((await import("../schema/index.js")).incidentDecisionRecords).values({
+        recordId: "plan:operator-plan:r3",
+        incidentId: ids.inc1,
+        kind: "PLAN",
+        recordedAt: new Date("2026-12-05T10:00:00Z"),
+        body: {
+          plan_id: "operator-plan",
+          revision: 3,
+          steps: [{ step_id: "step-investigate", title: "Verify vendor lead time", status: "IN_PROGRESS", specialist: "S2_INVESTIGATION" }],
+        },
+      });
+    } else {
+      return;
+    }
+
+    const detail = await new IncidentStore(db).getIncident(ids.inc1);
+    expect(detail?.current_plan).toEqual({
+      plan_id: "operator-plan",
+      version: 3,
+      steps: [{ step_id: "step-investigate", description: "Verify vendor lead time", status: "IN_PROGRESS", assigned_to: "S2_INVESTIGATION" }],
+    });
   });
 
   it("updates config pins and invalidates affected grants when canonical specs change", async () => {

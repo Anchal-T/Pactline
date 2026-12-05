@@ -5,7 +5,7 @@
 //   build/backend/dist/worker.mjs    apps/worker
 //   build/backend/dist/migrate.mjs   packages/db/scripts/cli.ts (usage: migrate.mjs migrate)
 //   build/backend/migrations/        read by migrate.mjs relative to its own location (../migrations)
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -41,4 +41,8 @@ const packagedMigrations = join(out, "migrations");
 mkdirSync(packagedMigrations);
 for (const file of readdirSync(migrations)) {
   if (file.endsWith(".sql")) copyFileSync(join(migrations, file), join(packagedMigrations, file));
+}
+
+for (const directory of ["fixtures/demo-events", "market-reports", "eval/lead-time"]) {
+  cpSync(join(root, "data", directory), join(out, "data", directory), { recursive: true });
 }

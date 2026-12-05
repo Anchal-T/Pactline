@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createApp } from "../app.js";
 import { issueSession } from "../auth.js";
+import { RECEIVING_BODY_LIMIT_BYTES } from "./receiving.js";
 
 const saved = { db: process.env.DATABASE_URL, secret: process.env.PACTLINE_AUTH_SECRET };
 beforeEach(() => {
@@ -65,4 +66,29 @@ it("answers 503 with a valid body when the database is not configured", async ()
   const res = await post(body());
   expect(res.status).toBe(503);
   expect(await res.json()).toEqual({ error: "Receiving verification needs the database" });
+});
+
+it("answers 413 for a chunked body over the byte cap when no Content-Length is sent", async () => {
+  const { token } = issueSession({ actor: "tester", role: "PROCUREMENT_MANAGER" });
+  const chunk = new TextEncoder().encode("x".repeat(1024 * 1024));
+  let sent = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent > RECEIVING_BODY_LIMIT_BYTES) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(chunk);
+      sent += chunk.byteLength;
+    },
+  });
+  const request = new Request("http://api.test/api/receiving/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: stream,
+    duplex: "half",
+  } as RequestInit);
+  expect(request.headers.get("content-length")).toBeNull();
+  const res = await createApp().request(request);
+  expect(res.status).toBe(413);
 });

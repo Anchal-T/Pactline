@@ -352,6 +352,120 @@ describe("approval request records", () => {
   });
 });
 
+describe("reopened incident assessment dispatch", () => {
+  it("excludes prior evidence and durably queues S1/S2 once for the reopen generation", async () => {
+    const clock = new VirtualClock(T0);
+    const generation = "reopen:inc-1:v8";
+    const view: IncidentView = {
+      severity: "CRITICAL", project_id: "proj-1", package_id: "pkg-1", po_line_id: "pol-1",
+      subject_id: "pol-1", pins: { plan_rev: generation, schedule_rev: "sched-2" }, recent_events: [],
+    };
+    const tasks = new MemoryTaskQueue();
+    tasks.put({
+      id: "old-s1" as TaskId, incident_id: "inc-1" as IncidentId, specialist: "S1_DELIVERY_RISK",
+      input: {}, pin: { schedule_rev: "sched-1" }, status: "COMPLETED", attempts: 1,
+      available_at: new Date(T0), result: { status: "OK", input_versions: { schedule_rev: "sched-1" } } as never, error: null,
+    });
+    const incidents = new MemoryIncidentQueue(undefined, tasks);
+    incidents.put(detected("inc-1", { status: "INVESTIGATING", next_action: "Reassess delay" }));
+    const revisions = new MemoryGatewayStore(() => clock.now());
+    await revisions.setRevisions("pol-1", { plan_rev: generation, schedule_rev: "sched-2" });
+    const captured: { promptSnapshot?: { specialist_results: Array<{ specialist: string; pin_matches: boolean }> } } = {};
+    let operatorCalls = 0;
+    const usage = { model: "scripted", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 };
+    const decide = operatorDecider({
+      operator: { invoker: async (_system, prompt) => {
+        operatorCalls++;
+        const json = prompt.split("<WORLD_SNAPSHOT>\n")[1]!.split("\n</WORLD_SNAPSHOT>")[0]!;
+        captured.promptSnapshot = JSON.parse(json);
+        return { result: { action_kind: "HOLD", reason: "Wait for fresh assessment", parallel_specialists: [], proposed_actions: [] } as never, usage };
+      } },
+      clock,
+      world: { view: async () => view },
+      registry: {
+        S1_DELIVERY_RISK: { prepare: () => ({ po_line_id: "pol-1", schedule_rev: "sched-2" }), run: async () => Promise.reject(new Error("not run")) },
+        S2_INVESTIGATION: { prepare: (_view, incident) => ({ po_line_id: "pol-1", case_id: incident.id }), run: async () => Promise.reject(new Error("not run")) },
+      },
+      tasks, receipts: new MemoryReceiptReader(new MemoryGatewayStore()), incidents,
+    });
+    const runtime = new IncidentRuntime(clock, new MemoryEventStore(), {
+      workerId: "w1", incidents, tasks, outbox: NO_OUTBOX,
+      receipts: new MemoryReceiptReader(new MemoryGatewayStore()), audit: new MemoryAuditLog(), decide,
+      runTask: async () => Promise.reject(new Error("none")),
+    });
+
+    await runtime.tickIncidents();
+    let all = await tasks.forIncident("inc-1" as IncidentId);
+    expect(operatorCalls).toBe(0);
+    expect(all.filter((task) => task.pin.plan_rev === generation).map((task) => task.specialist).sort()).toEqual([
+      "S1_DELIVERY_RISK", "S2_INVESTIGATION",
+    ]);
+
+    // The next review can consume the new generation; a repeated review does not dispatch it again.
+    clock.advance(60 * 60_000);
+    await runtime.tickIncidents();
+    all = await tasks.forIncident("inc-1" as IncidentId);
+    expect(operatorCalls).toBe(1);
+    expect(captured.promptSnapshot?.specialist_results).toContainEqual(expect.objectContaining({ specialist: "S1_DELIVERY_RISK", pin_matches: false }));
+    expect(all.filter((task) => task.pin.plan_rev === generation)).toHaveLength(2);
+  });
+
+  it("replans from fresh S1/S2, waits for S6, then reaches approval with the new plan pin", async () => {
+    const clock = new VirtualClock(T0);
+    const generation = "reopen:inc-2:v6";
+    const revisions = new MemoryGatewayStore(() => clock.now());
+    const tasks = new MemoryTaskQueue();
+    const incidents = new MemoryIncidentQueue(undefined, tasks, revisions);
+    await revisions.setRevisions("pol-2", { plan_rev: generation, schedule_rev: "sched-3" });
+    const view: IncidentView = {
+      severity: "CRITICAL", project_id: "proj-1", package_id: "pkg-1", po_line_id: "pol-2",
+      subject_id: "pol-2", pins: revisions.revisions.get("pol-2")!, recent_events: [],
+    };
+    incidents.put(detected("inc-2", { status: "INVESTIGATING", next_action: "Reassess delay" }));
+    const oldPlan = {
+      plan_id: "plan-inc-2-r1", incident_id: "inc-2", revision: 1, status: "ACTIVE" as const,
+      objective: "Prior delay", pins: { plan_rev: "plan-inc-2-r1" }, steps: [],
+      created_at: T0, updated_at: T0,
+    };
+    incidents.records.set("old-plan", { incident_id: "inc-2" as IncidentId, record: { id: "old-plan", kind: "PLAN", body: oldPlan } });
+    tasks.put({
+      id: "old-s2" as TaskId, incident_id: "inc-2" as IncidentId, specialist: "S2_INVESTIGATION",
+      input: {}, pin: { schedule_rev: "sched-2" }, status: "COMPLETED", attempts: 1,
+      available_at: new Date(T0), result: { status: "OK", input_versions: { schedule_rev: "sched-2" } } as never, error: null,
+    });
+    const registry = {
+      S1_DELIVERY_RISK: { prepare: () => ({ po_line_id: "pol-2" }), run: async (task: TaskRecord) => ({ status: "OK", evidence: [], input_versions: task.pin }) as never },
+      S2_INVESTIGATION: { prepare: () => ({ po_line_id: "pol-2" }), run: async (task: TaskRecord) => ({ status: "OK", evidence: [], input_versions: task.pin }) as never },
+      S6_RECOVERY_PLANNER: { prepare: () => ({ incident_id: "inc-2" }), run: async (task: TaskRecord) => ({ status: "OK", evidence: [], input_versions: task.pin }) as never },
+    };
+    const runtime = new IncidentRuntime(clock, new MemoryEventStore(), {
+      workerId: "w1", incidents, tasks, outbox: NO_OUTBOX,
+      receipts: new MemoryReceiptReader(new MemoryGatewayStore()), audit: new MemoryAuditLog(),
+      decide: operatorDecider({ operator: {}, clock, world: { view: async () => ({ ...view, pins: revisions.revisions.get("pol-2")! }) }, registry, tasks, receipts: new MemoryReceiptReader(new MemoryGatewayStore()), incidents }),
+      runTask: specialistRunner(registry),
+    });
+
+    await runtime.tickIncidents();
+    await runtime.tickTasks();
+    await runtime.tickTasks();
+    clock.advance(60 * 60_000);
+    await runtime.tickIncidents();
+    expect(incidents.get("inc-2" as IncidentId)?.status).toBe("PLANNING");
+    const currentPlanId = revisions.revisions.get("pol-2")?.plan_rev;
+    expect(currentPlanId).toBe("plan-inc-2-r2");
+    expect((await tasks.forIncident("inc-2" as IncidentId)).find((task) => task.specialist === "S6_RECOVERY_PLANNER")?.pin.plan_rev).toBe(currentPlanId);
+
+    await runtime.tickTasks();
+    clock.advance(2 * 60 * 60_000);
+    await runtime.tickIncidents();
+    expect(incidents.get("inc-2" as IncidentId)?.status).toBe("AWAITING_APPROVAL");
+    const approvalRequest = await incidents.decisionRecords("inc-2" as IncidentId, "APPROVAL_REQUEST");
+    expect(approvalRequest).toEqual([expect.objectContaining({
+      body: expect.objectContaining({ recovery_plan_id: currentPlanId, pins: expect.objectContaining({ plan_rev: currentPlanId }) }),
+    })]);
+  });
+});
+
 describe("specialist versions in their own vocabulary", () => {
   it("files own-vocabulary revisions apart from the subject pin, so a current result is not marked STALE", async () => {
     const clock = new VirtualClock(T0);
@@ -380,7 +494,9 @@ describe("specialist versions in their own vocabulary", () => {
 });
 
 describe("pinStillCurrent", () => {
-  it("rejects a pinned revision that was removed from the subject, and ignores revisions the task never pinned", () => {
+  it("requires the current assessment generation and rejects pinned revisions removed from the subject", () => {
+    // A reopen advances plan_rev; even legacy tasks that did not pin it are no longer valid evidence.
+    expect(pinStillCurrent({ offer_rev: "o1", config_rev: "c1" }, { offer_rev: "o1", config_rev: "c1", plan_rev: "reopen:inc-1:v4" })).toBe(false);
     expect(pinStillCurrent({ offer_rev: "o1", config_rev: "c1" }, { offer_rev: "o1", config_rev: "c1", plan_rev: "p9" })).toBe(true);
     expect(pinStillCurrent({ offer_rev: "o1", config_rev: "c1" }, { config_rev: "c1" })).toBe(false);
     expect(pinStillCurrent({ offer_rev: "o1" }, { offer_rev: "o2" })).toBe(false);

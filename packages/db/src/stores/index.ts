@@ -7,3 +7,6 @@ export * from "./procurement-repo.js";
 export * from "./engineering-repo.js";
 export * from "./incident-repo.js";
 export * from "./world-store.js";
+export * from "./pipeline-world.js";
+export * from "./runtime-audit.js";
+export { currentOperatorApproval, OPERATOR_PLAN_APPROVAL_SCOPE } from "./operator-approval.js";

@@ -372,9 +372,18 @@ importers:
 
   apps/worker:
     dependencies:
+      '@pactline/agent-workers':
+        specifier: workspace:*
+        version: link:../../packages/agent-workers
       '@pactline/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@pactline/execution-gateway':
+        specifier: workspace:*
+        version: link:../../packages/execution-gateway
+      '@pactline/incident-runtime':
+        specifier: workspace:*
+        version: link:../../packages/incident-runtime
     devDependencies:
       '@pactline/typescript-config':
         specifier: workspace:*

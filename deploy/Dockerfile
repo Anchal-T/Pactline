@@ -12,6 +12,9 @@ COPY apps/api ./apps/api
 COPY apps/worker ./apps/worker
 COPY packages ./packages
 COPY scripts/bundle-backend.mjs ./scripts/
+COPY data/fixtures/demo-events ./data/fixtures/demo-events
+COPY data/market-reports ./data/market-reports
+COPY data/eval/lead-time ./data/eval/lead-time
 # The store is a BuildKit cache mount, so repeat builds do not re-download packages. Only what the backend and the
 # bundler need is installed (no Next.js, no frontend).
 RUN --mount=type=cache,id=pactline-pnpm-store,target=/pnpm/store \

@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { calculateArgumentsHash } from "@pactline/domain/server";
-import { getDb, approvals, actionReceipts, incidentDecisionRecords, subjectRevisions } from "@pactline/db";
+import { getDb, approvals, actionReceipts, currentOperatorApproval, incidentDecisionRecords, incidents, OPERATOR_PLAN_APPROVAL_SCOPE, subjectRevisions } from "@pactline/db";
 import { and, desc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { classifyApproval, explainInvalidation, pinDrift, PIN_FIELDS, type InvalidationKind, type Pins } from "../approval-invalidation.js";
 
@@ -106,6 +106,7 @@ export function toInvalidatedItem(
 export type InvalidatedApproval = ReturnType<typeof toInvalidatedItem>;
 
 function formatApprovalRow(row: typeof approvals.$inferSelect) {
+  const requestType = row.scope.startsWith(OPERATOR_PLAN_APPROVAL_SCOPE) ? row.scope.slice(OPERATOR_PLAN_APPROVAL_SCOPE.length) : null;
   const pinnedRevisions: Record<string, string> = {};
   if (row.requirementRev) pinnedRevisions.requirement_set = row.requirementRev;
   if (row.configRev) pinnedRevisions.config = row.configRev;
@@ -116,14 +117,15 @@ function formatApprovalRow(row: typeof approvals.$inferSelect) {
   return {
     approval_id: row.id,
     incident_id: row.incidentId ?? "",
-    type: row.scope.toUpperCase(),
+    type: requestType ? "PLAN_APPROVAL" : row.scope.toUpperCase(),
+    request_type: requestType?.toUpperCase() ?? null,
     status: row.decision,
     outcome: row.outcome,
     requested_at: row.createdAt.toISOString(),
     requested_by: row.grantedBy ?? row.decidedBy ?? "operator",
     approver_role: row.requiredRole ?? row.grantedRole ?? "PROJECT_MANAGER",
-    title: `${row.scope.replace(/_/g, " ")} (${row.subjectId})`,
-    description: `Approval request for subject ${row.subjectId}`,
+    title: requestType ? `${requestType.replace(/_/g, " ")} plan (${row.subjectId})` : `${row.scope.replace(/_/g, " ")} (${row.subjectId})`,
+    description: requestType ? `Review the proposed ${requestType.replace(/_/g, " ")} plan` : `Approval request for subject ${row.subjectId}`,
     pinned_revisions: pinnedRevisions,
     evidence_summary: row.evidenceRef ? { evidence_ref: row.evidenceRef } : {},
     // The approvals row records no agent recommendation; null rather than an invented verdict and confidence.
@@ -488,7 +490,7 @@ approvalsRoute.post("/:id/decide", async (c) => {
 
     const db = getDb();
 
-    const [target] = await db.select({ subjectId: approvals.subjectId }).from(approvals).where(eq(approvals.id, id)).limit(1);
+    const [target] = await db.select({ subjectId: approvals.subjectId, scope: approvals.scope, incidentId: approvals.incidentId }).from(approvals).where(eq(approvals.id, id)).limit(1);
     if (!target) {
       return c.json({ error: "Approval not found" }, 404);
     }
@@ -519,8 +521,13 @@ approvalsRoute.post("/:id/decide", async (c) => {
       }
 
       const now = new Date();
-      if (existingApproval.expiresAt && new Date(existingApproval.expiresAt) < now) {
+      if (existingApproval.expiresAt && new Date(existingApproval.expiresAt) <= now) {
         return { status: 409, body: { error: "Approval expired", expires_at: existingApproval.expiresAt } };
+      }
+
+      if (existingApproval.scope.startsWith(OPERATOR_PLAN_APPROVAL_SCOPE)) {
+        const current = existingApproval.incidentId && await currentOperatorApproval(tx, existingApproval.incidentId, target.subjectId, now);
+        if (!current || current.id !== id) return { status: 409, body: { error: "Approval request is no longer current" } };
       }
 
       // Invariant 4: a grant of revisions that are no longer current could never authorize the action.
@@ -604,6 +611,15 @@ approvalsRoute.post("/:id/decide", async (c) => {
         },
       };
     });
+
+    if (reply.status === 200 && decision !== "REQUEST_INFO" && target.incidentId && target.scope.startsWith(OPERATOR_PLAN_APPROVAL_SCOPE)) {
+      // Fence any review started before the decision. The decision is durable even if this wakeup fails.
+      const now = new Date();
+      await db.update(incidents).set({ nextReviewAt: now, updatedAt: now, version: sql`${incidents.version} + 1`,
+        leaseHolder: null, leaseToken: null, leaseExpiresAt: null })
+        .where(and(eq(incidents.id, target.incidentId), eq(incidents.status, "AWAITING_APPROVAL")))
+        .catch((error) => console.error("Could not wake the incident after a plan decision", error));
+    }
 
     return c.json(reply.body, reply.status);
   } catch (err) {

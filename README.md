@@ -91,15 +91,19 @@ See [docs/README.md](docs/README.md) for the full specification index.
 
 ### Docker Compose (backend, optional UI)
 
-The backend (API and the tick worker) runs from one image against Neon; there is no Postgres container. The full
-guide, including the EC2 setup, is [docs/deploy.md](docs/deploy.md).
+Production runs the API and Postgres-backed incident, task, and outbox worker on EC2, with Neon as the database and
+the UI on Vercel. The full guide, including authentication, model limits, rollout steps, and the local judge demo, is
+[docs/deploy.md](docs/deploy.md). Do not deploy a new image until its commit is reviewed and merged.
 
 ```bash
-cp .env.example .env        # set DATABASE_URL, OPENAI_API_KEY, WEB_ORIGIN
-docker compose up --build                  # API + worker (migrations run first)
-docker compose --profile ui up --build     # the same, plus the UI on http://localhost:3000
-docker compose down
+docker compose --profile ui up --build
 ```
+
+Configure the local UI profile with a disposable PostgreSQL 18 database, a local session secret, and a demo account.
+Open `http://localhost:3000`, sign in with that account, then visit `/demo`. The six timed fixture
+paths replay in an isolated in-memory runtime; reset and replay are available, and playback separates observed event
+ingress from fixture annotations describing intended behavior. It does not change shared operational incidents. No
+Neon database or model key is needed for deterministic behavior. Stop the stack with `Ctrl-C` or `docker compose down`.
 
 ### Database Options
 
