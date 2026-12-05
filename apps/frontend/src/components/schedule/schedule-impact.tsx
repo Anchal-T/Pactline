@@ -77,6 +77,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
 
   const critical = impact.affected_activities.filter((a) => a.is_critical).length;
   const p = impact.p_on_time;
+  const stale = impact.s1_stale_reason;
 
   return (
     <div className="grid gap-6">
@@ -112,11 +113,13 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
             <span className="text-[0.8125rem] font-medium">P(on-time)</span>
           </div>
           {p === null ? (
-            <p className="t-numeral text-[2rem] text-ink-3">{NOT_MODELLED}</p>
+            <p className="t-numeral text-[2rem] text-ink-3">{stale ? "outdated" : NOT_MODELLED}</p>
           ) : (
             <p className={cn("t-numeral text-[2rem]", p < 0.5 ? "text-fail" : p < 0.8 ? "text-unknown" : "text-pass")}>{formatPercent(p)}</p>
           )}
-          <p className="text-[0.8125rem] text-ink-3 mt-1">{p === null ? "no S1 delivery-risk result" : "from the S1 delivery-risk run"}</p>
+          <p className="text-[0.8125rem] text-ink-3 mt-1">
+            {stale ? `${stale}. Re-run S1.` : p === null ? "no S1 delivery-risk result" : "from the S1 delivery-risk run"}
+          </p>
         </div>
 
         <div className="glass rounded-[var(--radius-lg)] p-5">
@@ -165,7 +168,11 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
           Monte Carlo simulation{impact.monte_carlo ? ` (${impact.monte_carlo.runs.toLocaleString("en-US")} runs)` : ""}
         </h3>
         {impact.monte_carlo === null ? (
-          <p className="text-[0.875rem] text-ink-3">Not modelled: no S1 delivery-risk result is recorded for this incident.</p>
+          <p className="text-[0.875rem] text-ink-3">
+            {stale
+              ? `Withheld: the latest S1 run is outdated (${stale}). Re-run S1 for current completion dates.`
+              : "Not modelled: no S1 delivery-risk result is recorded for this incident."}
+          </p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

@@ -17,4 +17,4 @@ export { migrate, applyMigrations, MIGRATIONS_DIR } from "./migrate.js";
 export { seed, toNetwork, transcriptionDocuments, type SeedSummary } from "./seed.js";
 export * from "./schema/index.js";
 export * from "./stores/index.js";
-export { IncidentStore, type IncidentSummaryRow, type IncidentDetailRow, type IncidentTimelineRow } from "./stores/incident-store.js";
+export { IncidentStore, s1DriftReasons, type S1TaskPin, type IncidentSummaryRow, type IncidentDetailRow, type IncidentTimelineRow } from "./stores/incident-store.js";

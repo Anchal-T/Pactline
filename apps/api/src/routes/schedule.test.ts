@@ -167,6 +167,21 @@ describe("readiness buffer in the forecast", () => {
   });
 });
 
+describe("outdated S1 result", () => {
+  it("withholds P(on-time) and Monte Carlo and reports why", async () => {
+    const inputs = await sandbox();
+    const view = buildScheduleImpactView({ ...inputs, s1: null, s1StaleReason: "Completed before the incident was reopened" }, NOW);
+    expect(view.p_on_time).toBeNull();
+    expect(view.monte_carlo).toBeNull();
+    expect(view.s1_stale_reason).toBe("Completed before the incident was reopened");
+  });
+
+  it("reports no stale reason for a current result", async () => {
+    const inputs = await sandbox();
+    expect(buildScheduleImpactView(inputs, NOW).s1_stale_reason).toBeNull();
+  });
+});
+
 describe("forecast horizon", () => {
   it("refuses a far-future arrival before walking the calendar", async () => {
     const inputs = await sandbox();

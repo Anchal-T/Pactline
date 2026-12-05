@@ -310,9 +310,23 @@ interface IncidentColumnRow {
  * Latest COMPLETED S1 result per incident. If its pinned revisions no longer match the subject's current ones,
  * the result is reported as stale and its probability and confidence are withheld.
  */
-async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Promise<Map<string, S1Assessment>> {
-  const assessments = new Map<string, S1Assessment>();
-  if (incidentIds.length === 0) return assessments;
+/** A completed S1 task's identity, as needed to decide whether its result is still current. */
+export interface S1TaskPin {
+  readonly incident_id: string | null;
+  readonly pin: Record<string, unknown>;
+  readonly pin_subject_id: string | null;
+  readonly completed_at: Date | null;
+}
+
+/**
+ * Why each S1 result is outdated, keyed by incident id (null when current). An S1 result is stale when its pinned
+ * revisions no longer match the subject's, or when it completed before the incident's latest reopen. The incident
+ * views and the schedule-impact route share this rule.
+ */
+export async function s1DriftReasons(db: DB, tasks: readonly S1TaskPin[]): Promise<Map<string, string | null>> {
+  const drift = new Map<string, string | null>();
+  const incidentIds = [...new Set(tasks.map((task) => task.incident_id).filter((id): id is string => id !== null))];
+  if (incidentIds.length === 0) return drift;
   // A reopen (MITIGATED or CLOSED back to INVESTIGATING) is recorded as a status transition in the audit log.
   const reopens = await db
     .select({
@@ -321,13 +335,41 @@ async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Prom
     })
     .from(t.incidentAuditEvents)
     .where(and(
-      inArray(t.incidentAuditEvents.incidentId, [...incidentIds]),
+      inArray(t.incidentAuditEvents.incidentId, incidentIds),
       inArray(t.incidentAuditEvents.fromStatus, ["MITIGATED", "CLOSED"]),
       eq(t.incidentAuditEvents.toStatus, "INVESTIGATING"),
     ))
     .groupBy(t.incidentAuditEvents.incidentId);
   const reopenedAt = new Map(reopens.map((r) => [r.incident_id, r.reopened_at]));
 
+  const subjectIds = [...new Set(tasks.map((task) => task.pin_subject_id).filter((id): id is string => id !== null))];
+  const subjects = subjectIds.length === 0 ? [] : await db
+    .select()
+    .from(t.subjectRevisions)
+    .where(inArray(t.subjectRevisions.subjectId, subjectIds));
+  const currentBySubject = new Map<string, RevisionSnapshot>(subjects.map((s) => [s.subjectId, {
+    requirement_rev: s.requirementRev,
+    config_rev: s.configRev,
+    offer_rev: s.offerRev,
+    plan_rev: s.planRev,
+    schedule_rev: s.scheduleRev,
+  }]));
+
+  for (const task of tasks) {
+    if (!task.incident_id) continue;
+    const current = task.pin_subject_id ? currentBySubject.get(task.pin_subject_id) ?? null : null;
+    drift.set(
+      task.incident_id,
+      pinDriftReason(task.pin, task.pin_subject_id, current)
+        ?? reopenDrift(task.completed_at, reopenedAt.get(task.incident_id) ?? null),
+    );
+  }
+  return drift;
+}
+
+async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Promise<Map<string, S1Assessment>> {
+  const assessments = new Map<string, S1Assessment>();
+  if (incidentIds.length === 0) return assessments;
   const rows = await db
     .selectDistinctOn([t.specialistTasks.incidentId], {
       incident_id: t.specialistTasks.incidentId,
@@ -348,25 +390,10 @@ async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Prom
       desc(t.specialistTasks.createdAt),
     );
 
-  const subjectIds = [...new Set(rows.map((row) => row.pin_subject_id).filter((id): id is string => id !== null))];
-  const subjects = subjectIds.length === 0 ? [] : await db
-    .select()
-    .from(t.subjectRevisions)
-    .where(inArray(t.subjectRevisions.subjectId, subjectIds));
-  const currentBySubject = new Map<string, RevisionSnapshot>(subjects.map((s) => [s.subjectId, {
-    requirement_rev: s.requirementRev,
-    config_rev: s.configRev,
-    offer_rev: s.offerRev,
-    plan_rev: s.planRev,
-    schedule_rev: s.scheduleRev,
-  }]));
-
+  const drift = await s1DriftReasons(db, rows);
   for (const row of rows) {
     if (!row.incident_id) continue;
-    const current = row.pin_subject_id ? currentBySubject.get(row.pin_subject_id) ?? null : null;
-    const drift = pinDriftReason(row.pin, row.pin_subject_id, current)
-      ?? reopenDrift(row.completed_at, reopenedAt.get(row.incident_id) ?? null);
-    const assessment = s1Assessment(row.envelope, drift);
+    const assessment = s1Assessment(row.envelope, drift.get(row.incident_id) ?? null);
     if (assessment) assessments.set(row.incident_id, assessment);
   }
   return assessments;

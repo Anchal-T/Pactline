@@ -4,7 +4,7 @@
 // P(on-time) and the Monte Carlo percentiles come only from a recorded S1 delivery-risk result; otherwise they are null.
 import { Hono } from "hono";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
-import { getDb, incidents, materialNeeds, poLines, ScheduleRepo, specialistTasks } from "@pactline/db";
+import { getDb, incidents, materialNeeds, poLines, s1DriftReasons, ScheduleRepo, specialistTasks } from "@pactline/db";
 import { DeliveryRiskResultSchema } from "@pactline/agent-workers";
 import { asId, specialistResultSchema, type ActivityId, type ProjectId, type ScheduleRevisionId } from "@pactline/domain";
 import {
@@ -40,6 +40,8 @@ export interface ScheduleImpactInputs {
   /** The allocated material need: the activity that needs the equipment and the date it can be used. */
   need: { materialNeedId: string; activityId: ActivityId; requiredUsableDate: string; readinessBufferDays: number };
   s1: S1Probability | null;
+  /** Why the latest recorded S1 result is outdated; its numbers are then withheld (s1 is null). */
+  s1StaleReason?: string | null;
 }
 
 export interface AffectedActivityView {
@@ -78,6 +80,8 @@ export interface ScheduleImpactView {
   p_on_time: number | null;
   /** Null when no S1 result is recorded for the incident. */
   monte_carlo: { task_id: string | null; generated_at: string; runs: number; p50_completion: string | null; p80_completion: string | null } | null;
+  /** Set when the latest S1 result predates the current revisions or a reopen: p_on_time and monte_carlo are withheld. */
+  s1_stale_reason: string | null;
 }
 
 /**
@@ -148,6 +152,7 @@ export function buildScheduleImpactView(input: ScheduleImpactInputs, now: Date =
       task_id: s1.task_id, generated_at: s1.generated_at, runs: s1.iterations,
       p50_completion: s1.project_finish_p50, p80_completion: s1.project_finish_p80,
     } : null,
+    s1_stale_reason: input.s1StaleReason ?? null,
   };
 }
 
@@ -240,8 +245,8 @@ async function recordedInputs(incidentId: string): Promise<Loaded> {
   // The forecast is the PO line's current arrival; the contractual date stands in only while no revision is recorded.
   const forecastArrival = row.forecastArrival ?? row.contractualArrival;
   if (!forecastArrival) return { error: "The PO line has no arrival date to forecast", status: 422 };
-  const s1 = await recordedS1(incidentId);
-  if (s1 === "UNREADABLE") return { error: "The recorded S1 delivery-risk result does not match the current schema", status: 502 };
+  const recorded = await recordedS1(incidentId);
+  if (recorded === "UNREADABLE") return { error: "The recorded S1 delivery-risk result does not match the current schema", status: 502 };
 
   return {
     inputs: {
@@ -255,15 +260,22 @@ async function recordedInputs(incidentId: string): Promise<Loaded> {
         materialNeedId: row.materialNeedId, activityId: asId<ActivityId>(row.needActivityId),
         requiredUsableDate: row.requiredUsableDate, readinessBufferDays: row.readinessBufferDays,
       },
-      s1,
+      s1: recorded?.s1 ?? null,
+      s1StaleReason: recorded?.staleReason ?? null,
     },
   };
 }
 
 /** The latest COMPLETED S1 delivery-risk result for the incident, or null. Never computed here. */
-async function recordedS1(incidentId: string): Promise<S1Probability | null | "UNREADABLE"> {
-  const [task] = await getDb().select({
+/**
+ * The latest completed S1 result for the incident. An outdated one (pinned revisions drifted, or completed before the
+ * latest reopen) keeps its reason but withholds its numbers, the same rule as the incident views.
+ */
+async function recordedS1(incidentId: string): Promise<{ s1: S1Probability | null; staleReason: string | null } | null | "UNREADABLE"> {
+  const db = getDb();
+  const [task] = await db.select({
     taskId: specialistTasks.taskId, completedAt: specialistTasks.completedAt, resultEnvelope: specialistTasks.resultEnvelope,
+    pin: specialistTasks.statePin, pinSubjectId: specialistTasks.pinSubjectId,
   }).from(specialistTasks).where(and(
     eq(specialistTasks.incidentId, incidentId),
     eq(specialistTasks.role, S1_ROLE),
@@ -272,15 +284,24 @@ async function recordedS1(incidentId: string): Promise<S1Probability | null | "U
   )).orderBy(sql`${specialistTasks.completedAt} DESC NULLS LAST`, desc(specialistTasks.createdAt)).limit(1);
   if (!task) return null;
 
+  const drift = await s1DriftReasons(db, [{
+    incident_id: incidentId, pin: task.pin, pin_subject_id: task.pinSubjectId, completed_at: task.completedAt,
+  }]);
+  const staleReason = drift.get(incidentId) ?? null;
+  if (staleReason) return { s1: null, staleReason };
+
   const parsed = s1Schema.safeParse(task.resultEnvelope);
   if (!parsed.success) return "UNREADABLE";
   const { result, generated_at } = parsed.data;
   return {
-    task_id: task.taskId,
-    generated_at,
-    p_on_time: result.p_on_time,
-    project_finish_p50: result.project_finish_p50,
-    project_finish_p80: result.project_finish_p80,
-    iterations: result.simulation.iterations,
+    s1: {
+      task_id: task.taskId,
+      generated_at,
+      p_on_time: result.p_on_time,
+      project_finish_p50: result.project_finish_p50,
+      project_finish_p80: result.project_finish_p80,
+      iterations: result.simulation.iterations,
+    },
+    staleReason: null,
   };
 }

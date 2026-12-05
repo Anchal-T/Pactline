@@ -31,6 +31,8 @@ export const ScheduleImpactSchema = z.object({
     task_id: z.string().nullable(), generated_at: z.string(), runs: z.number().int(),
     p50_completion: date.nullable(), p80_completion: date.nullable(),
   }).nullable(),
+  /** Set when the latest S1 result is outdated (revisions drifted or the incident reopened): its numbers are withheld. */
+  s1_stale_reason: z.string().nullable(),
 });
 
 export type ScheduleImpact = z.infer<typeof ScheduleImpactSchema>;
