@@ -18,6 +18,8 @@ import type { ComplianceMatrixInput, MatrixFinding, MatrixRequirement } from "./
 export const SANDBOX_PACKAGE_ID = "pkg-pump-chw-001";
 /** Fixed instant for the sandbox findings so the response does not drift with the wall clock. */
 const SANDBOX_RECORDED_AT = new Date("2026-12-01T00:00:00Z");
+/** The reference fixture carries no configuration revision; every sandbox configuration is revision 1. */
+const SANDBOX_REVISION = 1;
 
 const METERS_PER_FOOT = 0.3048;
 const MM_PER_INCH = 25.4;
@@ -163,8 +165,10 @@ export function sandboxComplianceInput(packageId: string): ComplianceMatrixInput
   const findings: MatrixFinding[] = reference.product_configurations.flatMap((entry) => {
     const configuration = configurationFor(entry);
     return CentrifugalPumpModule.evaluate(requirementSet, configuration).findings.map((finding) => ({
+      id: `sandbox:${configuration.id}:${finding.requirementId}`,
       requirementId: finding.requirementId,
       productConfigId: configuration.id,
+      productConfigRevision: SANDBOX_REVISION,
       requirementSetRevision: requirementSet.revision,
       result: finding.result,
       observed: finding.observed ?? null,
@@ -181,7 +185,7 @@ export function sandboxComplianceInput(packageId: string): ComplianceMatrixInput
     requirementSet: { id: requirementSet.id, revision: requirementSet.revision, status: null },
     requirements: rows,
     candidates: reference.product_configurations.map((entry) => ({
-      id: entry.id, manufacturer: entry.manufacturer, model: entry.model, family: entry.family,
+      id: entry.id, manufacturer: entry.manufacturer, model: entry.model, family: entry.family, revision: SANDBOX_REVISION,
     })),
     findings,
     evidence: reference.evidence_sources.map((source) => ({

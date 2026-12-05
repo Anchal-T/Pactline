@@ -78,6 +78,11 @@ function formatObserved(value: unknown): string {
   return String(value);
 }
 
+/** Only http(s) links are rendered; anything else (javascript:, data:, relative paths) is shown as plain text. */
+function safeHref(uri: string | null): string | null {
+  return uri && /^https?:\/\//i.test(uri) ? uri : null;
+}
+
 function locationLabel(ref: EvidenceRef): string | null {
   const parts = [ref.page !== null ? `page ${ref.page}` : null, ref.section].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -317,9 +322,9 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
                 <ul className="grid gap-3">
                   {selectedResult.evidence.map((ref) => (
                     <li key={ref.ref_id} className="grid gap-1">
-                      {ref.uri ? (
+                      {safeHref(ref.uri) ? (
                         <a
-                          href={ref.uri}
+                          href={safeHref(ref.uri)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="t-mono text-[0.875rem] text-brand underline-offset-2 hover:underline break-all"
@@ -334,8 +339,8 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
                           .filter(Boolean)
                           .join(" · ")}
                       </p>
-                      {!ref.uri && (
-                        <p className="text-[0.75rem] text-unknown">No source document is linked to this evidence reference.</p>
+                      {!safeHref(ref.uri) && (
+                        <p className="text-[0.75rem] text-unknown">No safe source link is available for this evidence reference.</p>
                       )}
                     </li>
                   ))}
