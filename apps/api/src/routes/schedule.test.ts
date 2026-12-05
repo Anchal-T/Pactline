@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { asId, type ActivityId } from "@pactline/domain";
+import { ScheduleError } from "@pactline/schedule-engine";
 import { buildScheduleImpactView, scheduleRoute, type ScheduleImpactInputs } from "./schedule.js";
 import { loadSandboxScheduleImpact } from "../schedule-fixture.js";
 import { networkFromRows, selectDeliveryActivity, type NetworkRows } from "../schedule-network.js";
@@ -163,6 +164,29 @@ describe("readiness buffer in the forecast", () => {
     expect(view.delivery.forecast_finish).toBe(view.delivery.baseline_finish);
     expect(view.impact).not.toBe("NONE");
     expect(view.impact).toBe("CRITICAL");
+  });
+});
+
+describe("forecast horizon", () => {
+  it("refuses a far-future arrival before walking the calendar", async () => {
+    const inputs = await sandbox();
+    const started = performance.now();
+    expect(() => buildScheduleImpactView({
+      ...inputs,
+      s1: null,
+      delivery: { ...inputs.delivery, forecastArrival: "9999-12-31" },
+    }, NOW)).toThrow(ScheduleError);
+    // A day-by-day scan to 9999 takes hundreds of milliseconds; the guard must return well before that.
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+
+  it("refuses an arrival that is not a date", async () => {
+    const inputs = await sandbox();
+    expect(() => buildScheduleImpactView({
+      ...inputs,
+      s1: null,
+      delivery: { ...inputs.delivery, forecastArrival: "not-a-date" },
+    }, NOW)).toThrow(ScheduleError);
   });
 });
 

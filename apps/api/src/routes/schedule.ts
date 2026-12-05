@@ -87,6 +87,7 @@ export interface ScheduleImpactView {
  */
 export function buildScheduleImpactView(input: ScheduleImpactInputs, now: Date = new Date()): ScheduleImpactView {
   const { network } = input;
+  assertForecastInHorizon(network.startDate, input.delivery.forecastArrival);
   const calendar = new WorkCalendar(network.calendar, network.startDate);
   // The need cannot start before its arrival plus readiness buffer. That applies to the forecast only; the baseline stays as planned.
   const usableDate = calendar.dateOf(calendar.indexOnOrAfter(input.delivery.forecastArrival) + input.need.readinessBufferDays);
@@ -148,6 +149,23 @@ export function buildScheduleImpactView(input: ScheduleImpactInputs, now: Date =
       p50_completion: s1.project_finish_p50, p80_completion: s1.project_finish_p80,
     } : null,
   };
+}
+
+/** Furthest forecast arrival analysed, in calendar days after the schedule start. */
+export const MAX_FORECAST_HORIZON_DAYS = 3_660;
+
+/**
+ * The calendar is walked day by day up to the arrival, so a vendor-supplied far-future date (e.g. 9999-12-31) would
+ * block the event loop on every request. Such a date is not a schedulable forecast: refuse it before any scan.
+ */
+function assertForecastInHorizon(startDate: string, forecastArrival: string): void {
+  const days = (Date.parse(`${forecastArrival}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000;
+  if (!Number.isFinite(days)) throw new ScheduleError(`Forecast arrival "${forecastArrival}" is not a date`);
+  if (days > MAX_FORECAST_HORIZON_DAYS) {
+    throw new ScheduleError(
+      `Forecast arrival ${forecastArrival} is more than ${MAX_FORECAST_HORIZON_DAYS} days after the schedule start ${startDate}`,
+    );
+  }
 }
 
 /** Schedule-engine failures are a property of the stored schedule, not a server fault. */
