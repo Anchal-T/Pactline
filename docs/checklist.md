@@ -293,7 +293,8 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ **[M]** **Unslop check**
 
 ### 4I — Vendor Commitment Tracker (from plan doc §17)
-- ⬜ 👤 ___________ **[S]** Promised vs revised vs actual per PO line; silence and staleness markers; slip ratio
+- ✅ 👤 ___________ **[S]** Promised vs revised vs actual per PO line; silence and staleness markers; slip ratio
+  - Done (ANC-76): `GET /api/vendor-commitments` ([`routes/vendor-commitments.ts`](../apps/api/src/routes/vendor-commitments.ts), pure `buildCommitmentView`, tested in [`vendor-commitments.test.ts`](../apps/api/src/routes/vendor-commitments.test.ts)) and the `/vendors` screen ([`commitment-tracker.tsx`](../apps/frontend/src/components/vendors/commitment-tracker.tsx)). Sandbox fixtures without `DATABASE_URL`.
 
 ### 4J — Evaluation Scorecard Page (new)
 - 🟡 👤 ___Jayanth________ **[M]** Render `eval/out/scorecard.md` + naive-LLM baseline comparison + calibration/selective-accuracy plots inside the dashboard (`/eval`)

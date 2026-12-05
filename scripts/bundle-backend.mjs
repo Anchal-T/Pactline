@@ -46,3 +46,5 @@ for (const file of readdirSync(migrations)) {
 for (const directory of ["fixtures/demo-events", "market-reports", "eval/lead-time"]) {
   cpSync(join(root, "data", directory), join(out, "data", directory), { recursive: true });
 }
+// The vendor commitment tracker's sandbox view reads the PO-line baseline from this file.
+copyFileSync(join(root, "data", "fixtures", "equipment-packages.json"), join(out, "data", "fixtures", "equipment-packages.json"));
