@@ -50,3 +50,6 @@ for (const directory of ["fixtures/demo-events", "market-reports", "eval/lead-ti
 copyFileSync(join(root, "data", "fixtures", "equipment-packages.json"), join(out, "data", "fixtures", "equipment-packages.json"));
 // The schedule impact view reads the baseline schedule from this file.
 copyFileSync(join(root, "data", "fixtures", "project-schedule.json"), join(out, "data", "fixtures", "project-schedule.json"));
+// The compliance matrix's sandbox path evaluates the public pump curves and schedule in this file.
+mkdirSync(join(out, "data", "specs"), { recursive: true });
+copyFileSync(join(root, "data", "specs", "pump-reference.json"), join(out, "data", "specs", "pump-reference.json"));

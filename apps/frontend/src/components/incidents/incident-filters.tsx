@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "@phosphor-icons/react";
-import type { IncidentFilters, SortKey, SortOrder } from "@/types/incident";
+import type { IncidentFilters, IncidentStatus, SortKey, SortOrder } from "@/types/incident";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,14 @@ interface IncidentFiltersProps {
   onSortChange: (key: SortKey, order: SortOrder) => void;
   totalCount: number;
   filteredCount: number;
+  statusOptions: readonly IncidentStatus[];
+  categoryOptions: readonly string[];
+}
+
+function toggleIn<T>(list: readonly T[] | undefined, value: T): T[] | undefined {
+  const current = list ?? [];
+  const updated = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
+  return updated.length > 0 ? updated : undefined;
 }
 
 export function IncidentFiltersBar({
@@ -37,24 +45,29 @@ export function IncidentFiltersBar({
   onSortChange,
   totalCount,
   filteredCount,
+  statusOptions,
+  categoryOptions,
 }: IncidentFiltersProps) {
   const hasActiveFilters =
     (filters.status && filters.status.length > 0) ||
-    (filters.severity && filters.severity.length > 0);
+    (filters.severity && filters.severity.length > 0) ||
+    (filters.category && filters.category.length > 0);
 
   const clearFilters = () => {
     onFiltersChange({});
   };
 
   const toggleSeverity = (severity: typeof SEVERITY_OPTIONS[number]["value"]) => {
-    const current = filters.severity ?? [];
-    const updated = current.includes(severity)
-      ? current.filter((s) => s !== severity)
-      : [...current, severity];
-    onFiltersChange({ ...filters, severity: updated.length > 0 ? updated : undefined });
+    onFiltersChange({ ...filters, severity: toggleIn(filters.severity, severity) });
   };
 
-  const activeCount = (filters.severity?.length ?? 0);
+  const toggleStatus = (status: IncidentStatus) => {
+    onFiltersChange({ ...filters, status: toggleIn(filters.status, status) });
+  };
+
+  const toggleCategory = (category: string) => {
+    onFiltersChange({ ...filters, category: toggleIn(filters.category, category) });
+  };
 
   return (
     <div className="glass rounded-[var(--radius-lg)] p-4">
@@ -82,6 +95,52 @@ export function IncidentFiltersBar({
             );
           })}
         </div>
+
+        {/* Status and equipment category chips, one per value present in the loaded incidents */}
+        {statusOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[0.8125rem] font-medium text-ink-3">Status:</span>
+            {statusOptions.map((status) => {
+              const isActive = filters.status?.includes(status) ?? false;
+              return (
+                <button
+                  key={status}
+                  onClick={() => toggleStatus(status)}
+                  aria-pressed={isActive}
+                  className={cn(
+                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-all duration-200 ring-1 ring-inset",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                    isActive ? "bg-brand/10 text-brand ring-brand/30" : "bg-surface-2/70 text-ink-3 ring-line-strong hover:text-ink-2"
+                  )}
+                >
+                  {status.replace(/_/g, " ").toLowerCase()}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {categoryOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[0.8125rem] font-medium text-ink-3">Category:</span>
+            {categoryOptions.map((category) => {
+              const isActive = filters.category?.includes(category) ?? false;
+              return (
+                <button
+                  key={category}
+                  onClick={() => toggleCategory(category)}
+                  aria-pressed={isActive}
+                  className={cn(
+                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-all duration-200 ring-1 ring-inset",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                    isActive ? "bg-brand/10 text-brand ring-brand/30" : "bg-surface-2/70 text-ink-3 ring-line-strong hover:text-ink-2"
+                  )}
+                >
+                  {category.replace(/_/g, " ").toLowerCase()}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Clear button */}
         {hasActiveFilters && (

@@ -486,7 +486,29 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
       plan_id: "operator-plan",
       version: 3,
       steps: [{ step_id: "step-investigate", description: "Verify vendor lead time", status: "IN_PROGRESS", assigned_to: "S2_INVESTIGATION" }],
+      changes_from_previous: null,
     });
+
+    // A later revision is diffed against the one before it.
+    await db.insert((await import("../schema/index.js")).incidentDecisionRecords).values({
+      recordId: "plan:operator-plan:r4",
+      incidentId: ids.inc1,
+      kind: "PLAN",
+      recordedAt: new Date("2026-12-05T11:00:00Z"),
+      body: {
+        plan_id: "operator-plan",
+        revision: 4,
+        steps: [
+          { step_id: "step-investigate", title: "Verify vendor lead time", status: "DONE", specialist: "S2_INVESTIGATION" },
+          { step_id: "step-expedite", title: "Request expedite quote", status: "PENDING", specialist: "S6_RECOVERY_PLANNER" },
+        ],
+      },
+    });
+    const revised = await new IncidentStore(db).getIncident(ids.inc1);
+    expect(revised?.current_plan?.version).toBe(4);
+    expect(revised?.current_plan?.changes_from_previous?.added).toHaveLength(1);
+    expect(revised?.current_plan?.changes_from_previous?.changed).toHaveLength(1);
+    expect(revised?.current_plan?.changes_from_previous?.removed).toEqual([]);
   });
 
   it("updates config pins and invalidates affected grants when canonical specs change", async () => {

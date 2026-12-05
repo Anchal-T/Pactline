@@ -17,6 +17,7 @@
     "@pactline/agent-workers": "workspace:*",
     "@pactline/db": "workspace:*",
     "@pactline/domain": "workspace:*",
+    "@pactline/equipment-module": "workspace:*",
     "@pactline/incident-runtime": "workspace:*",
     "@pactline/schedule-engine": "workspace:*",
     "@types/ws": "^8.18.2",

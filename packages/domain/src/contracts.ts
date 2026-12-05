@@ -286,3 +286,9 @@ export function specialistResultSchema<T extends z.ZodTypeAny>(result: T): z.Zod
       if (env.status === "OK" && env.handoff?.blocking) ctx.addIssue({ code: "custom", path: ["status"], message: "a blocking handoff cannot accompany status OK" });
     }) as unknown as z.ZodType<SpecialistResult<z.output<T>>, z.ZodTypeDef, unknown>;
 }
+
+/** Parses a stored specialist result envelope (`specialist_tasks.result_envelope`); null when it does not validate. */
+export function parseSpecialistEnvelope(raw: unknown): SpecialistResult | null {
+  const parsed = specialistResultSchema(z.unknown()).safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
