@@ -5,6 +5,7 @@ import { asId, type ActivityId, type ApprovalId, type IncidentId, type MaterialN
 import {
   approvals,
   createDb,
+  currentOperatorApproval,
   migrate,
   PostgresEventStore,
   PostgresGatewayStore,
@@ -318,6 +319,64 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [], [plan, request, plan])).toBe("COMMITTED");
     expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "PLAN")).toEqual([plan]);
     expect(await incidents.decisionRecords(asId<IncidentId>("inc-r1"), "APPROVAL_REQUEST")).toEqual([request]);
+  });
+
+  it("bridges a committed operator request into a current, expiring human decision row", async () => {
+    await openIncident("inc-approval-bridge");
+    const subject = asId<RevisionSubjectId>(ids.pkg);
+    await world.incidents.upsertSubjectRevisions({ subjectId: subject, subjectType: "EquipmentPackage", pins: { config_rev: "cfg-1" }, now: T0 });
+    const request = {
+      id: "apr-record-inc-approval-bridge",
+      kind: "APPROVAL_REQUEST" as const,
+      body: {
+        approval_request_id: "apr-human-1",
+        incident_id: "inc-approval-bridge",
+        recovery_plan_id: "plan-1",
+        subject_id: subject,
+        scope: "substitute_product",
+        required_role: "ENGINEER_OF_RECORD",
+        pins: { config_rev: "cfg-1", plan_rev: "plan-bridge" },
+        expires_at: at(24 * 3_600_000).toISOString(),
+        rationale: "Review the proposed pump substitution",
+        evidence_refs: ["evidence:pump-curve"],
+      },
+    };
+    const plan = {
+      id: "plan:plan-bridge:r1",
+      kind: "PLAN" as const,
+      body: { plan_id: "plan-bridge", revision: 1 },
+      advances_plan_rev: { subject_id: subject, plan_rev: "plan-bridge" },
+    };
+    const [lease] = await incidents.claimDue("w1", T0, LEASE_MS, 10);
+    expect(await incidents.commit(lease!, at(1), reviewed(lease!.row, 1), [], [], [plan, request])).toBe("COMMITTED");
+
+    const [approval] = await db.select().from(approvals).where(eq(approvals.id, "operator-request:apr-record-inc-approval-bridge"));
+    expect(approval).toMatchObject({
+      incidentId: "inc-approval-bridge",
+      scope: "operator_plan_approval:substitute_product",
+      subjectId: subject,
+      decision: "PENDING",
+      outcome: "PENDING",
+      requiredRole: "ENGINEER_OF_RECORD",
+      actionClass: "DRAFT",
+      configRev: "cfg-1",
+      planRev: "plan-bridge",
+      expiresAt: at(24 * 3_600_000),
+      evidenceRef: "evidence:pump-curve",
+    });
+
+    await db.insert(approvals).values({ ...approval!, id: "unrelated-grant", scope: "substitute_product",
+      decision: "APPROVED", outcome: "GRANTED", grantedAt: at(2), grantedRole: "ENGINEER_OF_RECORD" });
+    expect((await currentOperatorApproval(db, "inc-approval-bridge", subject, at(3)))?.outcome).toBe("PENDING");
+    await db.update(approvals).set({ decision: "APPROVED", outcome: "GRANTED", grantedRole: "ENGINEER_OF_RECORD",
+      grantedAt: at(3) }).where(eq(approvals.id, approval!.id));
+    expect((await currentOperatorApproval(db, "inc-approval-bridge", subject, at(4)))?.id).toBe(approval!.id);
+    expect(await currentOperatorApproval(db, "inc-approval-bridge", subject, at(24 * 3_600_000))).toBeNull();
+
+    const [retry] = await incidents.claimDue("w2", at(48 * 3_600_000 + 2), LEASE_MS, 10);
+    const expired = { ...request, id: "apr-record-expired", body: { ...request.body, expires_at: at(3).toISOString() } };
+    await expect(incidents.commit(retry!, at(48 * 3_600_000 + 3), reviewed(retry!.row, 2), [], [], [expired])).rejects.toThrow(/invalid operator approval request/i);
+    expect(await db.select().from(approvals).where(eq(approvals.id, "operator-request:apr-record-expired"))).toEqual([]);
   });
 
   it("makes a committed plan the subject's plan_rev and invalidates approvals pinned to another plan, only on commit", async () => {

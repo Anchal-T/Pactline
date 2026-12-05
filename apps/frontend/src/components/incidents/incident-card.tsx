@@ -89,6 +89,14 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
     return `${Math.round(incident.p_on_time * 100)}%`;
   }, [incident.p_on_time]);
 
+  const confidenceClass = incident.confidence === "HIGH"
+    ? "bg-pass/10 text-pass"
+    : incident.confidence === "MEDIUM"
+      ? "bg-unknown/10 text-unknown"
+      : incident.confidence === "ABSTAINED"
+        ? "bg-surface-2 text-ink-3"
+        : "bg-fail/10 text-fail";
+
   return (
     <Link
       href={`/incidents/${incident.id}`}
@@ -106,6 +114,9 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
               <Badge className="bg-surface-2/70 ring-line-strong text-ink-2">
                 {status.label}
               </Badge>
+              {incident.synthetic === true && (
+                <span className="rounded-full border border-line px-2.5 py-1 text-xs text-ink-3">Synthetic data</span>
+              )}
             </div>
             <div className="space-y-1">
               <h3 className="font-display text-[1.25rem] leading-tight font-medium tracking-[-0.012em] text-ink line-clamp-2">
@@ -129,26 +140,18 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
               {urgencyLabel}
             </p>
           </div>
-          {pOnTimeFormatted !== null && (
-            <div className="min-w-0">
-              <p className="text-[0.8125rem] text-ink-3 mb-1">P(on-time)</p>
-              <div className="flex items-baseline gap-2">
-                <p className="t-numeral text-[1.5rem] leading-none text-ink">{pOnTimeFormatted}</p>
-                <span className={cn("text-[0.75rem] rounded-full px-1.5 py-0.5", 
-                  incident.confidence === "HIGH" ? "bg-pass/10 text-pass" :
-                  incident.confidence === "MEDIUM" ? "bg-unknown/10 text-unknown" :
-                  "bg-fail/10 text-fail"
-                )}>
-                  {incident.confidence.toLowerCase()}
-                </span>
-              </div>
+          <div className="min-w-0">
+            <p className="mb-1 text-[0.8125rem] text-ink-3">P(on-time)</p>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <p className={cn("t-numeral leading-none text-ink", pOnTimeFormatted === null ? "text-sm" : "text-[1.5rem]")}>{pOnTimeFormatted ?? "Not estimated"}</p>
+              <span className={cn("rounded-full px-1.5 py-0.5 text-xs", confidenceClass)}>{incident.confidence.toLowerCase()}</span>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Footer */}
         <div className="grid grid-cols-2 gap-4 pt-3 text-[0.8125rem] text-ink-3">
-          <span className="truncate">Owner: {incident.owner}</span>
+          <span className="truncate">Owner: {incident.owner || "Unassigned"}</span>
           <span className="tabular-nums text-right">
             Updated {new Date(incident.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
           </span>

@@ -26,12 +26,13 @@ export interface IncidentSummary {
   readonly required_qty: number;
   readonly status: IncidentStatus;
   readonly severity: IncidentSeverity;
-  readonly owner: string;
-  readonly next_review_at: string;
+  readonly owner?: string | null;
+  readonly next_review_at?: string | null;
   readonly need_date: string;
   readonly days_until_need: number;
   readonly p_on_time: number | null;
   readonly confidence: ConfidenceTier;
+  readonly synthetic?: boolean;
   readonly created_at: string;
   readonly updated_at: string;
 }

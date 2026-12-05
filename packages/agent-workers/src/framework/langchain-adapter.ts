@@ -20,6 +20,7 @@ export interface LangChainConfig {
   readonly maxTokens?: number;
   /** Request timeout in milliseconds */
   readonly timeout?: number;
+  readonly maxRetries?: number;
 }
 
 /**
@@ -82,6 +83,7 @@ export function createChatModel(config: LangChainConfig): ChatOpenAI {
     temperature: config.temperature ?? 0,
     maxTokens: config.maxTokens,
     timeout: config.timeout,
+    maxRetries: config.maxRetries,
     configuration: config.baseURL
       ? {
           baseURL: config.baseURL,

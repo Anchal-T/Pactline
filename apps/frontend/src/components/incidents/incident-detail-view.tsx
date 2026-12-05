@@ -124,6 +124,9 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
               {incident.package_name}
             </h1>
             <p className="t-mono mt-2 text-ink-3">{incident.id}</p>
+            {incident.synthetic === true && (
+              <span className="mt-3 inline-flex rounded-full border border-line px-2.5 py-1 text-xs text-ink-3">Synthetic data</span>
+            )}
           </div>
         </div>
 
@@ -142,31 +145,21 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             </p>
           </div>
 
-          {incident.p_on_time !== null && (
-            <div className="glass rounded-[var(--radius-md)] p-4">
-              <div className="flex items-center gap-2 mb-2 text-ink-3">
-                <TrendUp size={16} weight="regular" />
-                <p className="text-[0.8125rem]">P(on-time)</p>
-              </div>
-              <div className="flex items-baseline gap-2">
-                <p className="t-numeral text-[1.75rem] text-ink">
-                  {Math.round(incident.p_on_time * 100)}%
-                </p>
-                <span
-                  className={cn(
-                    "text-[0.75rem] rounded-full px-1.5 py-0.5",
-                    incident.confidence === "HIGH"
-                      ? "bg-pass/10 text-pass"
-                      : incident.confidence === "MEDIUM"
-                        ? "bg-unknown/10 text-unknown"
-                        : "bg-fail/10 text-fail"
-                  )}
-                >
-                  {incident.confidence.toLowerCase()}
-                </span>
-              </div>
+          <div className="glass rounded-[var(--radius-md)] p-4">
+            <div className="mb-2 flex items-center gap-2 text-ink-3">
+              <TrendUp size={16} weight="regular" />
+              <p className="text-[0.8125rem]">P(on-time)</p>
             </div>
-          )}
+            <div className="flex flex-wrap items-baseline gap-2">
+              <p className={cn("t-numeral text-ink", incident.p_on_time === null ? "text-sm" : "text-[1.75rem]")}>{incident.p_on_time === null ? "Not estimated" : `${Math.round(incident.p_on_time * 100)}%`}</p>
+              <span className={cn(
+                "rounded-full px-1.5 py-0.5 text-xs",
+                incident.confidence === "HIGH" ? "bg-pass/10 text-pass" :
+                  incident.confidence === "MEDIUM" ? "bg-unknown/10 text-unknown" :
+                    incident.confidence === "ABSTAINED" ? "bg-surface-2 text-ink-3" : "bg-fail/10 text-fail"
+              )}>{incident.confidence.toLowerCase()}</span>
+            </div>
+          </div>
 
           <div className="glass rounded-[var(--radius-md)] p-4">
             <div className="flex items-center gap-2 mb-2 text-ink-3">
@@ -182,9 +175,9 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             <div className="flex items-center gap-2 mb-2 text-ink-3">
               <p className="text-[0.8125rem]">Owner</p>
             </div>
-            <p className="text-[1.1rem] font-medium text-ink">{incident.owner}</p>
+            <p className="text-[1.1rem] font-medium text-ink">{incident.owner || "Unassigned"}</p>
             <p className="t-mono mt-1 text-[0.75rem] text-ink-3">
-              Next review: {new Date(incident.next_review_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              Next review: {incident.next_review_at ? new Date(incident.next_review_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : "Not scheduled"}
             </p>
           </div>
         </div>

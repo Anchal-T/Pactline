@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { asId, type ActivityId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId } from "@pactline/domain";
-import { connect, migrate, PostgresGatewayStore, PostgresIncidentQueue, PostgresReceiptReader, PostgresTaskQueue, WorldStore, type DB, type PgPool } from "@pactline/db";
+import { asId, type ActivityId, type IncidentId, type MaterialNeedId, type PackageId, type ProjectId, type PurchaseOrderId, type POLineId, type VendorId, type NormalizedEvent } from "@pactline/domain";
+import { connect, migrate, PostgresEventStore, PostgresGatewayStore, PostgresIncidentQueue, PostgresPipelineWorld, PostgresReceiptReader, PostgresTaskQueue, WorldStore, type DB, type PgPool } from "@pactline/db";
 import { ExecutionGateway, SandboxExternalAdapter } from "@pactline/execution-gateway";
 import { IncidentRuntime, MemoryEventStore, VirtualClock } from "./incident-runtime.js";
 import { MemoryAuditLog } from "./memory-stores.js";
@@ -16,6 +16,7 @@ const VENDOR = "expedite@vendor.example";
 const INC = asId<IncidentId>("inc-pg-0001");
 const INC_ACK = asId<IncidentId>("inc-pg-0002");
 const project = asId<ProjectId>("proj-pg"), pkg = asId<PackageId>("pkg-pg"), need = asId<MaterialNeedId>("need-pg");
+const poId = asId<PurchaseOrderId>("po-pg"), poLineId = asId<POLineId>("pol-pg"), vendorId = asId<VendorId>("vendor-pg");
 
 const chase: Decider = async (_i, now) => ({
   kind: "FOLLOW_UP",
@@ -40,8 +41,12 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     await migrate(pool, SCHEMA);
     const world = new WorldStore(db, () => new Date(T0));
     await world.schedule.upsertProject({ id: project, name: "Runtime test" });
+    await world.schedule.upsertProject({ id: asId<ProjectId>("another-project"), name: "Foreign event project" });
     await world.procurement.upsertEquipmentPackage({ id: pkg, projectId: project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: need, projectId: project, packageId: pkg, activityId: asId<ActivityId>("act-pg"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
+    await world.procurement.upsertVendor({ id: vendorId, name: "Runtime vendor" });
+    await world.procurement.upsertPurchaseOrder({ id: poId, projectId: project, vendorId, status: "RELEASED", releasedOn: "2026-11-13" });
+    await world.procurement.upsertPoLine({ id: poLineId, poId, packageId: pkg, quantity: 2, contractualArrivalDate: "2026-12-20", status: "OPEN" });
     for (const id of [INC, INC_ACK]) {
       await world.incidents.createIncident({ id, projectId: project, packageId: pkg, materialNeedId: need, severity: "WARNING", status: "EXECUTING", owner: "operator", nextAction: "Monitor vendor commitment", nextReviewAt: id === INC ? new Date(T0) : new Date("2027-01-01T00:00:00Z"), requiredQty: 2 });
     }
@@ -84,6 +89,33 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     expect(rows).toEqual([{ action_id: `${INC}:v2:follow-up:1`, status: "CONFIRMED" }]);
     expect(sandbox.getOperationCount()).toBe(1);
     expect(await incidents.pendingActions(10)).toEqual([]);
+  });
+
+  it("projects only project-scoped event summaries and excludes client-controlled evidence URIs", async () => {
+    const clock = new VirtualClock(T0);
+    const world = new PostgresPipelineWorld(db);
+    const extraIncident = asId<IncidentId>("inc-pg-pipeline-view");
+    await new WorldStore(db).incidents.createIncident({ id: extraIncident, projectId: project, packageId: pkg, materialNeedId: need,
+      poLineId, severity: "WARNING", status: "EXECUTING", owner: "operator", nextAction: "Monitor vendor commitment",
+      nextReviewAt: new Date("2099-01-01T00:00:00Z"), requiredQty: 2 });
+    const event = (event_id: string, eventProject: string, evidence_ref: string): NormalizedEvent => ({
+      event_id, type: "VendorCommitmentChanged", project_id: eventProject, subject_type: "POLine", subject_id: poLineId,
+      occurred_at: new Date(T0), received_at: new Date(T0), source: "vendor-email", source_event_id: event_id,
+      source_version: null, evidence_ref, correlation_id: null, payload: { revised_arrival_date: "2027-01-07" },
+      tainted_fields: ["payload.revised_arrival_date"],
+    });
+    const store = new PostgresEventStore(db, () => clock.now());
+    const ownEvent = event("550e8400-e29b-41d4-a716-446655440101", project, "https://vendor.example/injected-instructions");
+    const foreignEvent = event("550e8400-e29b-41d4-a716-446655440102", "another-project", "https://vendor.example/foreign");
+    await store.storeIfNew(ownEvent, { dedupeKey: "runtime:1", seriesKey: null });
+    await store.storeIfNew(foreignEvent, { dedupeKey: "runtime:2", seriesKey: null });
+    const projected = await world.view({ id: extraIncident, status: "EXECUTING", owner: "operator", next_action: "Monitor", blocker: null,
+      next_review_at: new Date(T0), accepted_qty: 0, required_qty: 2, has_valid_waiver: false, has_schedule_disposition: false,
+      has_valid_approval: false, approval_expired: false, follow_ups: 0, failures: 0 }, clock.now());
+    expect(projected).toMatchObject({ project_id: project, package_id: pkg, po_line_id: poLineId, subject_id: poLineId,
+      refs: { lead_time: { product_class: "hvac_centrifugal_pump", order_date: "2026-11-13", need_by_date: "2026-12-28" } },
+      recent_events: [{ event_id: ownEvent.event_id, summary: "VendorCommitmentChanged event received", tainted_fields: ["payload.revised_arrival_date"] }] });
+    expect(JSON.stringify(projected)).not.toContain("vendor.example");
   });
 
   it("resumes an incident escalated on a refused handoff only after a human acknowledges the refusal", async () => {

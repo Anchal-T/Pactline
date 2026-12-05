@@ -52,6 +52,7 @@ export interface IncidentView {
   readonly pins: RevisionPins;
   /** A granted approval for the current pins, if any. */
   readonly approval_id?: string;
+  readonly approval_decision?: "REJECTED";
   readonly recent_events: OperatorWorldSnapshot["recent_events"];
   readonly follow_up_timer?: OperatorWorldSnapshot["follow_up_timer"];
   /** Recorded world-store facts some specialists need. A specialist whose facts are missing is not dispatched. */
@@ -147,6 +148,30 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
   const operator = new OperatorDecider({ ...deps.operator, clock: deps.clock, planStore: UNCOMMITTED, actorId: actor });
   return async (incident, now) => {
     const view = await deps.world.view(incident, now);
+    const incidentTasks = await deps.tasks.forIncident(incident.id);
+    // A reopen generation must be reassessed from current inputs before the operator can consume
+    // any earlier specialist result or advance the incident. Queue S1/S2 through the same durable
+    // incident commit as every other dispatch. Presence of a generation-pinned task (including a
+    // failed/completed one) makes this idempotent across retries and later reviews.
+    const generation = typeof view.pins.plan_rev === "string" && view.pins.plan_rev.startsWith("reopen:")
+      ? view.pins.plan_rev
+      : null;
+    if (incident.status === "INVESTIGATING" && generation) {
+      const alreadyQueued = new Set(incidentTasks
+        .filter((task) => task.pin.plan_rev === generation)
+        .map((task) => task.specialist));
+      const wanted = (["S1_DELIVERY_RISK", "S2_INVESTIGATION"] as const)
+        .filter((specialist) => !alreadyQueued.has(specialist));
+      const tasks = dispatch(deps.registry, wanted, view, incident);
+      if (tasks.length > 0) {
+        return {
+          kind: "HOLD",
+          next_review_at: new Date(now.getTime() + 60 * 60_000),
+          next_action: "Reassess reopened delivery risk and investigate the new delay",
+          tasks,
+        };
+      }
+    }
     const plans = await deps.incidents.decisionRecords(incident.id, "PLAN");
     const requests = await deps.incidents.decisionRecords(incident.id, "APPROVAL_REQUEST");
     const snapshot: OperatorWorldSnapshot = {
@@ -154,8 +179,9 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
       subject_id: view.subject_id,
       pins: { ...view.pins },
       ...(view.approval_id ? { approval_id: view.approval_id } : {}),
+      ...(view.approval_decision ? { approval_decision: view.approval_decision } : {}),
       active_plan: (plans.at(-1)?.body as OperatorPlan | undefined) ?? null,
-      specialist_results: taskResults(await deps.tasks.forIncident(incident.id), view.pins),
+      specialist_results: taskResults(incidentTasks, view.pins),
       recent_events: view.recent_events,
       unresolved_receipts: await deps.receipts.unresolved(incident.id),
       refused_actions: await deps.incidents.refusedActions(incident.id),
@@ -173,6 +199,9 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
 
 /** True when every revision the task was pinned to is still present and equal in `current`. */
 export function pinStillCurrent(pin: StatePin, current: RevisionPins): boolean {
+  // A reopen generation invalidates even legacy tasks that did not pin plan_rev. Ordinary plan
+  // revisions retain the existing partial-pin behavior for unrelated specialist workflows.
+  if (current.plan_rev?.startsWith("reopen:") && pin.plan_rev !== current.plan_rev) return false;
   const now = current as Record<string, string | undefined>;
   return Object.entries(pin).every(([key, value]) => value === undefined || (now[key] !== undefined && String(now[key]) === String(value)));
 }
