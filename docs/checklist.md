@@ -291,6 +291,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ **[M]** Role badges, action types, model + cost + latency per specialist call
 - ✅ **[M]** Filter by role, action, incident (satisfies Track 01 "log every action and specialist")
 - ✅ **[M]** **Unslop check**
+  - Done (ANC-50): `GET /api/agents/activity` and `/activity/stats` read recorded rows (`domain_events`, `specialist_tasks`, `incident_decision_records`, `action_receipts`, approvals GRANTED/REJECTED, `incident_audit_events` incl. RUNTIME_*) in [`routes/agent-activity.ts`](../apps/api/src/routes/agent-activity.ts), tested in [`agent-activity.test.ts`](../apps/api/src/routes/agent-activity.test.ts). Without `DATABASE_URL` the feed is empty with `source: UNAVAILABLE`; no mock entries remain. Model, cost, latency and tokens come only from a task result envelope's `model_usage` and are `null` otherwise (operator decisions and events record none). A task is one row, timed at finish or at call while open; there is no separate "called" row. Stats aggregate only entries that recorded a value. `/ws/agent-activity` is not implemented (`ws/incidents.ts` is a stub), so nothing is emitted. Not verified against a live Neon database in this change.
 
 ### 4I — Vendor Commitment Tracker (from plan doc §17)
 - ✅ 👤 ___________ **[S]** Promised vs revised vs actual per PO line; silence and staleness markers; slip ratio
