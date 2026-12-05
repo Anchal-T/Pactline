@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
 import { Screen } from "@/components/app/screen";
-import { ScheduleImpactView } from "@/components/schedule/schedule-impact";
+import { ScheduleWorkspace } from "@/components/schedule/schedule-workspace";
 import { APP_ROUTES } from "@/lib/nav";
 
 export const metadata: Metadata = { title: "Schedule" };
 
-export default function SchedulePage() {
-  // Using inc-demo-001 as default for now
-  // In production, this would be selected from active incidents
+export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ incident?: string | string[] }> }) {
+  const { incident } = await searchParams;
+  const requested = typeof incident === "string" && incident.length > 0 ? incident : undefined;
   return (
     <Screen route={APP_ROUTES[1]!}>
-      <ScheduleImpactView incidentId="inc-demo-001" />
+      <ScheduleWorkspace requestedIncidentId={requested} />
     </Screen>
   );
 }
