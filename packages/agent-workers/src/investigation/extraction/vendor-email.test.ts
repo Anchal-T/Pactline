@@ -77,6 +77,15 @@ describe("extractVendorEmail", () => {
     expect(r.agreement).toBe(1);
   });
 
+  it("keeps the date when runs agree on the reason code but cite different passages", async () => {
+    const reason = { ...DELAY, reason_excerpt: "Our internal assembly queue" };
+    const differentQuote = { ...reason, reason_excerpt: "Our internal assembly queue has moved the forecast arrival" };
+    const r = await extractVendorEmail(delay, scripted([reason, differentQuote, reason]));
+
+    expect(r.extraction).toEqual(DELAY);
+    expect(r.reason_excerpt).toBeNull();
+  });
+
   it("drops a po_ref that does not appear verbatim", async () => {
     const r = await extractVendorEmail(delay, scripted([{ ...DELAY, po_ref: "PO-4500-1124" }]));
 
