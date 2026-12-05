@@ -276,7 +276,8 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ### 4E — Compliance Matrix & Evidence Viewer
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/compliance/{package_id}`: rows = requirements, columns = candidates
-- ✅ **[M]** PASS / FAIL / UNKNOWN / N/A, mandatory vs optional visually distinct, confidence per cell
+  - Done (ANC-47): the route no longer returns invented verdicts. Matrix built by the pure `buildComplianceMatrix` ([`routes/compliance.ts`](../apps/api/src/routes/compliance.ts), tested in [`compliance.test.ts`](../apps/api/src/routes/compliance.test.ts)). With `DATABASE_URL`: the approved requirement set, the latest finding per cell recorded against the set's and the configuration's current revisions (ties by finding id), columns = configurations with findings; a missing finding is UNKNOWN, a PASS without an evidence ref is UNKNOWN, 404 when the package has no approved set. Without: `CentrifugalPumpModule` over [`data/specs/pump-reference.json`](../data/specs/pump-reference.json) for `pkg-pump-chw-001` (`SANDBOX_FIXTURE`, adapter in [`compliance-fixture.ts`](../apps/api/src/compliance-fixture.ts)). Open criteria (NPSH, physical fit, materials, pressure) are not rows there. Pump type and motor data have no evidence in the fixture, so those cells stay UNKNOWN.
+- ✅ **[M]** PASS / FAIL / UNKNOWN / N/A, mandatory vs optional visually distinct; per-cell confidence is not stored, so the detail panel shows each evidence's trust tier instead (ANC-47)
 - ✅ **[M]** **Evidence viewer:** click a cell → PDF page with highlighted bbox for spec clause *and* submittal value
 - ⬜ **[S]** Curve overlay: digitized H-Q with uncertainty band and duty point
 - ✅ **[M]** **Unslop check**

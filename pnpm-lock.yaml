@@ -222,6 +222,9 @@ importers:
       '@pactline/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@pactline/equipment-module':
+        specifier: workspace:*
+        version: link:../../packages/equipment-module
       '@pactline/incident-runtime':
         specifier: workspace:*
         version: link:../../packages/incident-runtime
