@@ -325,16 +325,16 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 ### 5B — End-to-End Pipeline Wiring
 - ✅ 👤 ___Jayanth________ **[M]** Ingress → incident trigger → operator → specialists → plan → approval → outbox → verification → closure, wired in [`pipeline.ts`](../packages/incident-runtime/src/pipeline.ts) (ANC-52): `delayIncidentTrigger` (ingestEvent), `operatorDecider` (tickIncidents; `parallel_specialists` become revision-pinned tasks committed with the incident), `specialistRunner` over a one-entry-per-specialist registry (tickTasks; [`liveSpecialists`](../packages/incident-runtime/src/live-specialists.ts) wires S1, S2, S3, S5, S6, S7, S8; S9 is not yet registered (ANC-73 merged; one registry entry). Incident triggers are durable (`domain_events.trigger_pending`). Plans and approval requests commit with the review (`incident_decision_records`), gateway outbox (tickOutbox). Deterministic offline test: [`pipeline-e2e.test.ts`](../packages/eval-harness/src/pipeline-e2e.test.ts)
 - ✅ **[M]** Reopen on second delay; approval invalidation on offer revision (same test file)
-- ⬜ **[M]** Postgres-backed `PipelineWorld` and incident opener (world view, approval queue, `openOrWake` over `incidents`) for demo mode (ANC-53)
+- ✅ **[M]** Postgres-backed `PipelineWorld` loads event history, exact subject revisions, and current grants. Authenticated event ingestion opens or reopens the persisted incident in the ingest transaction. The worker processes due reviews, specialist tasks, and outbox receipts (ANC-53 / ANC-54).
 - ⬜ **[M]** Runs the full [docs/05 trace](05_Reference_Execution_Trace.md); outputs frozen into the doc
 
 ### 5C — Demo Mode & Replay
 - ✅ **[M]** Replay ordered events through `IncidentRuntime.ingestEvent()` with an event-time clock in memory or an isolated Postgres schema. Verify persisted incident, receipt, acceptance, forecast and sandbox dispatch outcomes. [Replay commands](../data/fixtures/demo-events/README.md)
-- ⬜ **[M]** Reset to clean state; all synthetic data labelled in UI
-- ⬜ **[S]** Guided annotations per phase; kill-worker button for the crash beat
+- ✅ **[M]** The authenticated `/demo` replays six sandbox paths with timed playback, single-event stepping, reset, and synthetic labels. Fixture annotations describe the intent of each event alongside its observed ingress result (ANC-53).
+- ⬜ **[S]** Kill-worker button for the crash beat
 
 ### 5D — Packaging & Deployment
-- 🟡 👤 ___Abhishek________ **[M]** `docker compose up`: Node 24 TypeScript backend + workers, Next.js frontend, Neon (`DATABASE_URL`) or local Postgres, MCP, doc-parser sidecar (ANC-54: backend image, API + worker compose against Neon and optional UI profile are in [`docs/deploy.md`](deploy.md); the worker's runtime is not wired until ANC-53; MCP and the doc-parser sidecar are not containerised; local Postgres is not provided)
+- 🟡 👤 ___Abhishek________ **[M]** `docker compose up`: API and Postgres-backed worker with optional UI profile are documented in [`docs/deploy.md`](deploy.md). The local profile connects to a separately provisioned PostgreSQL 18 database. Production rollout and reboot verification, MCP packaging, and the document-parser sidecar are pending.
 - ✅ **[M]** `.env.example` (gateway URL, API key, model IDs per role)
 - ⬜ **[M]** `pactline check <spec> <submittal>` CLI for unseen inputs
 - ⬜ **[X]** `--profile offline`: Ollama with Qwen3-class text + Qwen-VL-class vision, cached public-data snapshots; cloud-vs-local accuracy/latency table

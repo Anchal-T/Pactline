@@ -9,6 +9,7 @@ export interface IncidentSummaryRow {
   readonly package_name: string;
   readonly material_need_id: string;
   readonly required_qty: string;
+  readonly synthetic: boolean;
   readonly status: string;
   readonly severity: string;
   readonly owner: string | null;
@@ -71,6 +72,7 @@ export class IncidentStore {
       .select({
         id: t.incidents.id,
         project_id: t.incidents.projectId,
+        project_name: t.projects.name,
         package_id: t.incidents.packageId,
         package_name: t.equipmentPackages.description,
         material_need_id: t.incidents.materialNeedId,
@@ -84,42 +86,13 @@ export class IncidentStore {
         updated_at: t.incidents.updatedAt,
       })
       .from(t.incidents)
+      .innerJoin(t.projects, eq(t.incidents.projectId, t.projects.id))
       .innerJoin(t.equipmentPackages, eq(t.incidents.packageId, t.equipmentPackages.id))
       .innerJoin(t.materialNeeds, eq(t.incidents.materialNeedId, t.materialNeeds.id))
       .where(whereClause)
       .orderBy(desc(t.incidents.updatedAt));
 
-    // Calculate days_until_need and p_on_time (mock for now - real calc in Phase 2B)
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return rows.map((row) => {
-      const needDate = new Date(row.need_date);
-      const diffTime = needDate.getTime() - today.getTime();
-      const days_until_need = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-      // Mock p_on_time and confidence based on severity (TODO: wire to schedule engine)
-      let p_on_time: number | null = null;
-      let confidence: string = "MEDIUM";
-
-      if (row.severity === "CRITICAL") {
-        p_on_time = 0.23;
-        confidence = "HIGH";
-      } else if (row.severity === "WARNING") {
-        p_on_time = 0.67;
-        confidence = "MEDIUM";
-      } else if (row.severity === "FLOAT_ABSORBED") {
-        p_on_time = 0.89;
-        confidence = "HIGH";
-      }
-
-      return {
-        ...row,
-        days_until_need,
-        p_on_time,
-        confidence,
-      };
-    });
+    return rows.map(incidentSummary);
   }
 
   /**
@@ -130,6 +103,7 @@ export class IncidentStore {
       .select({
         id: t.incidents.id,
         project_id: t.incidents.projectId,
+        project_name: t.projects.name,
         package_id: t.incidents.packageId,
         package_name: t.equipmentPackages.description,
         material_need_id: t.incidents.materialNeedId,
@@ -143,6 +117,7 @@ export class IncidentStore {
         updated_at: t.incidents.updatedAt,
       })
       .from(t.incidents)
+      .innerJoin(t.projects, eq(t.incidents.projectId, t.projects.id))
       .innerJoin(t.equipmentPackages, eq(t.incidents.packageId, t.equipmentPackages.id))
       .innerJoin(t.materialNeeds, eq(t.incidents.materialNeedId, t.materialNeeds.id))
       .where(eq(t.incidents.id, incidentId))
@@ -216,37 +191,23 @@ export class IncidentStore {
       };
     }
 
-    // Calculate derived fields
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const needDate = new Date(row.need_date);
-    const diffTime = needDate.getTime() - today.getTime();
-    const days_until_need = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    // Mock p_on_time and confidence
-    let p_on_time: number | null = null;
-    let confidence: string = "MEDIUM";
-
-    if (row.severity === "CRITICAL") {
-      p_on_time = 0.23;
-      confidence = "HIGH";
-    } else if (row.severity === "WARNING") {
-      p_on_time = 0.67;
-      confidence = "MEDIUM";
-    } else if (row.severity === "FLOAT_ABSORBED") {
-      p_on_time = 0.89;
-      confidence = "HIGH";
-    }
-
-    return {
-      ...row,
-      days_until_need,
-      p_on_time,
-      confidence,
-      timeline,
-      current_plan,
-    };
+    return { ...incidentSummary(row), timeline, current_plan };
   }
+}
+
+type IncidentProjection = Omit<IncidentSummaryRow, "days_until_need" | "p_on_time" | "confidence" | "synthetic"> & {
+  project_name: string;
+};
+
+function incidentSummary({ project_name, ...row }: IncidentProjection): IncidentSummaryRow {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    ...row,
+    synthetic: project_name.endsWith(" (SANDBOX)"),
+    days_until_need: (Date.parse(row.need_date) - Date.parse(today)) / 86_400_000,
+    p_on_time: null,
+    confidence: "ABSTAINED",
+  };
 }
 
 function mapEventTypeToTimelineType(eventType: string): string {

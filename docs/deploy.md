@@ -1,205 +1,136 @@
-# Deploying the backend (EC2 + Docker, Neon, UI on Vercel)
+# Deploying Pactline (EC2, Neon, and Vercel)
 
-Status: written for ANC-54. Values marked **measured** come from the runs described in [Measured numbers](#measured-numbers); anything marked **TODO** has no real value in the repo yet.
+Status: the existing EC2 deployment was read-only checked on 5 Dec 2026: API and worker containers reported healthy on image `pactline-backend:a37e738`, Caddy was up, and the public API health endpoint returned HTTP 200 in about 0.164 seconds. That single health request measures network and health-route response only; it is not an agent or model latency measurement. The ANC-53/54 work in this checkout has not been confirmed deployed. Do not treat the live image as containing those changes until a new image is explicitly built and shipped.
 
 ## What runs where
 
 | Piece | Where | How |
 | --- | --- | --- |
-| Next.js UI | Vercel | Not part of this deployment. Needs `NEXT_PUBLIC_API_URL` only. |
-| Database | Neon Postgres (version 18, see below) | `DATABASE_URL`. No Postgres container anywhere. |
-| API (`apps/api`) | One EC2 `t3.micro`, Docker | `api` service |
-| Tick worker (`apps/worker`) | Same box, own container | `worker` service |
-| Migrations | Same box, one-shot container | `migrate` service, runs before `api` and `worker` |
-| HTTPS terminator (Caddy) | Same box, opt-in | `tls` profile |
+| Next.js UI | Vercel | Uses `NEXT_PUBLIC_API_URL`; Vercel does not need database or model credentials. |
+| Database | Neon Postgres 18 | `DATABASE_URL` for application traffic, optionally `DATABASE_URL_UNPOOLED` for migrations. |
+| API (`apps/api`) | EC2 `t3.micro`, Docker | Hono API; API and WebSocket routes require signed sessions or the configured internal connector token. `/health` is public. |
+| Runtime worker (`apps/worker`) | Same EC2 host, separate container | Runs incident, task, and outbox ticks against the Postgres-backed runtime. |
+| Migrations | Same EC2 host, one-shot container | Runs before API and worker start. |
+| HTTPS terminator | Caddy on EC2 | Public HTTPS proxy to the loopback-bound API. |
 
-All three Node services come from **one image** built from [`deploy/Dockerfile`](../deploy/Dockerfile). The image holds three bundled entrypoints, shared JavaScript chunks, SQL migrations and the worker health probe. It has no `node_modules`, no pnpm and no build step at runtime, runs as the non-root `node` user, and every Node container has a read-only root filesystem with all capabilities dropped.
+The backend services are bundled in one Node 24 image from [`deploy/Dockerfile`](../deploy/Dockerfile). It contains the API, worker and migration entrypoints, shared JavaScript chunks, SQL migrations and worker health probe. It runs as the non-root `node` user, with read-only root filesystems and dropped capabilities.
 
-### Where the agent loops run
+## Runtime and execution boundaries
 
-The loops are **not** inside the API process. The API (`apps/api/src/index.ts`) is a Hono server that never imports `IncidentRuntime`; its routes return hard-coded mock data, and `POST /api/events/ingest` validates the event and returns `202` without storing it. The `incident`, `task` and `outbox` ticks therefore run in their own process, the **worker** (`apps/worker`): one sequential loop per tick (`tickIncidents`, `tickTasks`, `tickOutbox`), each on its own interval, with exponential backoff on failure, a heartbeat for the container health check, and a clean stop on `SIGTERM`.
+The worker opens one Postgres pool with a maximum of two connections. The incident, task and outbox loops run independently, and each waits for its current tick to finish before scheduling the next one. The runtime scheduler uses batch size 4. Set `OPENAI_API_KEY` to enable the model-backed operator. Without a key, the operator follows its deterministic path. The API does not receive the model key.
 
-**Open gap (blocks "agent loops run continuously"):** the worker's composition root, `createRuntime()` in [`apps/worker/src/runtime.ts`](../apps/worker/src/runtime.ts), returns `null` today. It needs the Postgres-backed `PipelineWorld` and incident opener that are still unchecked in [`docs/checklist.md`](checklist.md) section 5B (ANC-53). Until that lands, the worker connects to Neon, logs `WARNING: no runtime is wired`, and runs its loops over no-op ticks. When ANC-53 lands, build the runtime in `createRuntime()`; the supervisor, health check, shutdown and this deployment need no change. Two things to carry over then:
+External execution remains simulated by `SandboxExternalAdapter`; this deployment does not place supplier credentials or real purchasing authority on the host. If the process restarts after a simulated write whose result is unknown, the adapter cannot recover its in-memory receipt. The runtime must surface that action as uncertain for human reconciliation; it does not guess and retry. Do not describe a simulated write as a real supplier action.
 
-- The worker's data files (`data/market-reports/...`, `data/eval/...`) are read relative to the source tree with `import.meta.url`. A bundle has no such tree, so the lead-time specialist will need those files shipped next to the bundle (or their paths made configurable).
-- The runtime needs a `workerId` unique per process (for example `hostname:pid`), because leases are recorded under it.
+Specialist behavior is bounded by evidence available in the deployment. S1 and S2 can read recorded source material but are read-only. S5 can run when its recorded references and required bundled assets are present. Missing evidence remains unknown; model output does not authorize writes.
 
-## Security: do not expose the API yet
+The bundled lead-time data is copied into the image next to the worker entrypoint. When changing data paths or bundles, verify that the assets remain present in the final image.
 
-**ANC-81: the API has no authentication on any route or on the `/ws/incidents` WebSocket.** Until it lands:
+## Authentication and public access
 
-- Keep the API bound to loopback. The compose file publishes it on `127.0.0.1:3001` by default (`API_BIND`). Do not set `API_BIND=0.0.0.0`.
-- Keep ports 3001, 80 and 443 closed in the EC2 security group. Do not start the `tls` profile.
-- Only SSH (22, restricted to your IP) should be open.
+The deployed API uses Pactline's signed HMAC session tokens from the main branch. Configured users and their roles come from `PACTLINE_AUTH_USERS_JSON`; the API signs one-hour sessions with `PACTLINE_AUTH_SECRET`. Browser requests and the `/ws/incidents` WebSocket must authenticate. The public health route is intentionally unauthenticated. Keep the API published on `127.0.0.1:3001`; Caddy is the public ingress. Do not put the internal connector token in browser configuration.
 
-To check a running server in the meantime, tunnel instead of opening a port:
+This deployment guide describes the signed-token auth present in `c73da61` (`main`). The separate `feat/clerk-auth` branch is not part of this deployment unless it is merged and its auth/environment changes are coordinated deliberately.
 
-```bash
-ssh -L 3001:127.0.0.1:3001 <user>@<ec2-host>
-curl http://127.0.0.1:3001/health
-```
+## One-time EC2 setup
 
-The WebSocket accepts connections from any origin (CORS does not apply to WebSockets), which is part of the same gap.
+The current host is an Ubuntu x86_64 `t3.micro` in `ap-south-1b`, with about 1 GB RAM and 6.7 GB disk. Use Docker Engine and the Compose plugin, enable Docker at boot, and restrict SSH to administrator addresses. The security group needs 22, 80 and 443; the backend port stays private behind Caddy.
 
-## One-time setup of the EC2 box (Ubuntu, x86_64)
+The host has limited memory. A 1 GB swap file is recommended to absorb short spikes. The image is built off-host; do not build on the EC2 instance. Copy only `docker-compose.yml` and the server `.env` into `~/Pactline` (or the chosen deployment directory). Do not copy `docker-compose.override.yml`: it builds images and adds the local UI service.
 
-1. **Docker.** Install Docker Engine and the Compose plugin from [docs.docker.com/engine/install/ubuntu](https://docs.docker.com/engine/install/ubuntu/). Verified with Docker 29.10.1 and Compose 5.8.1. Make sure the service starts on boot (`sudo systemctl enable --now docker`) and add your user to the `docker` group.
-2. **Swap.** `t3.micro` has about 1 GB of RAM and no swap. A small swap file keeps a memory spike from becoming an OOM kill of the whole box:
+## Server environment
 
-   ```bash
-   sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile
-   sudo mkswap /swapfile && sudo swapon /swapfile
-   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-   ```
+Create `.env` on the server and keep it out of source control. Required settings:
 
-3. **Security group.** Inbound: SSH from your IP only. Nothing else until ANC-81 lands (see above).
-4. **Disk.** The box has 6.7 GB. The backend image is 235 MiB uncompressed (**measured**). After each update run `docker image prune -f` so old images do not pile up. Container logs are capped at 3 x 10 MB per service.
-5. **Server files.** Create a directory (for example `~/pactline`) and put exactly two files in it: `docker-compose.yml` from the repo root and a `.env` (next section). Do **not** copy `docker-compose.override.yml`. It adds image builds, and building on a 1 GB box runs it out of memory.
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Neon pooled connection string for API and worker. |
+| `DATABASE_URL_UNPOOLED` | Direct Neon connection for migrations and advisory locks; defaults to `DATABASE_URL` if omitted. |
+| `PACTLINE_AUTH_SECRET` | Long random HMAC signing secret for browser sessions. |
+| `PACTLINE_AUTH_USERS_JSON` | JSON array of configured login emails, passwords, actor IDs and roles. Use unique production credentials. |
+| `WEB_ORIGIN` | Exact browser origin(s) allowed by CORS, including scheme and no trailing slash. |
+| `OPENAI_API_KEY` | Optional operator model key. The worker receives it; the API does not. |
+| `PACTLINE_IMAGE` | Immutable backend image tag to run. |
 
-## Configure `.env`
+Optional settings include `OPENAI_BASE_URL` (defaults to OpenAI; NVIDIA's compatible endpoint is `https://integrate.api.nvidia.com/v1`), `MODEL_OPERATOR`, `MODEL_PRICES_JSON`, the `TICK_*_MS` intervals, `API_BIND`, `API_PORT`, `API_DOMAIN`, and `PACTLINE_INTERNAL_TOKEN`. If `OPENAI_API_KEY` is omitted, the operator follows deterministic behavior. Keep credentials out of shell history and logs.
 
-Copy [`.env.example`](../.env.example) to `.env` on the server and fill it in. Never commit `.env`. Required:
+Neon must run PostgreSQL 18 because the migrations use `uuidv7()`. Use the pooled host for application connections and the direct host for migrations where available. Worker polling can keep Neon compute active; tune tick intervals against the selected Neon plan.
 
-| Variable | Used by | Notes |
-| --- | --- | --- |
-| `DATABASE_URL` | api, worker, migrate | Neon connection string, pooled host (`-pooler`) is fine. |
-| `DATABASE_URL_UNPOOLED` | migrate | Neon direct host. Migrations take a Postgres advisory lock, which a pooled endpoint does not preserve. Falls back to `DATABASE_URL` if unset. |
-| `OPENAI_API_KEY` | worker | Key for the OpenAI-compatible endpoint. The API container does not receive it. |
-| `WEB_ORIGIN` | api | Browser origins allowed by CORS: comma-separated, exact match, scheme included, **no trailing slash**. |
-| `PACTLINE_IMAGE` | all | Image to run, for example `pactline-backend:<tag>`. |
+## Models, cost, and response time
 
-Optional: `OPENAI_BASE_URL` (defaults to `https://api.openai.com/v1`; set it to a Cloudflare AI Gateway or any OpenAI-compatible URL), `MODEL_EXTRACTION`, `MODEL_VISION`, `MODEL_OPERATOR`, `MODEL_PRICES_JSON`, `TICK_INCIDENTS_MS`, `TICK_TASKS_MS`, `TICK_OUTBOX_MS`, `TICK_MAX_BACKOFF_MS`, `API_BIND`, `API_PORT`, `API_DOMAIN`. Set `API_ACCESS_LOG=1` to enable per-request logging for troubleshooting. Startup and error logs are emitted by default.
+The configured operator model is `nvidia/nemotron-3.5-super-vl-120b-a12b` when using NVIDIA's hosted endpoint. NVIDIA labels that endpoint free for prototyping, but does not publish a token price or numeric per-account request quota on the model page. The API can return 429 when rate limited; apply bounded backoff and surface exhaustion rather than assuming unlimited capacity. NVIDIA's Developer Program endpoint is for prototyping, research, development and testing. NVIDIA says production NIM use requires an AI Enterprise license, starting at $4,500 per GPU per year or about $1 per GPU-hour in cloud. This is license/GPU pricing, not a per-token inference price. See NVIDIA's [model endpoint](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build) and [NIM FAQ](https://docs.api.nvidia.com/nim/docs/product).
 
-Neon requirements:
+`MODEL_PRICES_JSON` is intentionally unconfigured because no official NVIDIA-hosted per-token price is published. Do not enter prices listed for alternate providers as NVIDIA's price. Model usage records capture model, elapsed call time and token counts where returned; report token cost only after a supported price source is configured.
 
-- **Postgres 18.** The first migration uses the built-in `uuidv7()`, which does not exist before Postgres 18 (**verified**: the migrations fail on 17 with `function uuidv7() does not exist`). Create the Neon project on version 18.
-- The worker polls, which keeps the Neon compute awake. Check your Neon plan's compute-hour allowance, or raise the `TICK_*_MS` intervals so the compute can scale to zero between ticks. The 5000 ms defaults are placeholders, not tuned values.
+With the default settings, an idle worker polls each queue every 5 seconds. A due review can wait up to roughly 5 seconds for its first poll, plus database and decision time. A busy or retrying queue can take longer. The model timeout is 20 seconds per attempt, with up to one retry. Live model latency has not been measured. The historical health request and throughput figures measure the API alone.
 
-### Models, cost and response time
+## Build and ship an image
 
-Model names are the defaults in the code (`packages/agent-workers/src/framework/langchain-adapter.ts`): extraction `gpt-4o-mini`, vision `gpt-4o`, operator `gpt-4o`. Override them with `MODEL_*`.
-
-- **TODO:** per-call cost. The repo ships no prices (`MODEL_PRICES_JSON` is empty by design). Fill it in from your provider's pricing page, then report cost from the worker's model-usage records.
-- **TODO:** response-time and end-to-end latency estimates. No measured values exist yet, and the LLM-calling path is not wired in the worker (see the open gap above).
-
-The env var names the code reads today are `OPENAI_*` and `MODEL_*`. The checklist (MCP item) plans to standardise on `LLM_*`; if that rename happens, update `.env.example` and `docker-compose.yml` together.
-
-## Build and ship the image
-
-Build off the server, from the repo root. The server is x86_64, so on an Apple-silicon laptop add `--platform linux/amd64`:
+Build on an x86_64 host, or specify `--platform linux/amd64` on Apple silicon. Tag the image with the exact commit being deployed:
 
 ```bash
 TAG=$(git rev-parse --short HEAD)
 docker build --platform linux/amd64 -f deploy/Dockerfile -t pactline-backend:$TAG .
 ```
 
-Option A, a registry (for example GitHub Container Registry):
+Push to a registry and pull on EC2, or transfer the image over SSH:
 
 ```bash
-docker tag pactline-backend:$TAG ghcr.io/<owner>/pactline-backend:$TAG
-docker push ghcr.io/<owner>/pactline-backend:$TAG
-# on the server (after `docker login ghcr.io`):
-docker pull ghcr.io/<owner>/pactline-backend:$TAG
+docker save pactline-backend:$TAG | gzip | ssh anchal@<ec2-host> 'gunzip | docker load'
 ```
 
-Option B, no registry, copy over SSH (the compressed image is about 60 MiB, **measured**):
+Before any rollout, confirm the intended commit is merged and its image was built. Do not replace the currently running image as part of documentation or readiness checks.
+
+## Start or update on EC2
+
+In the deployment directory, set `PACTLINE_IMAGE` to the exact image tag, then run Compose with the production file explicitly:
 
 ```bash
-docker save pactline-backend:$TAG | gzip | ssh <user>@<ec2-host> 'gunzip | docker load'
-```
-
-## Start
-
-On the server, in the directory with `docker-compose.yml` and `.env`:
-
-```bash
-# .env: PACTLINE_IMAGE=pactline-backend:<tag>   (or the ghcr.io name)
 docker compose -f docker-compose.yml up -d
 docker compose -f docker-compose.yml ps
 curl -fsS http://127.0.0.1:3001/health
-docker compose -f docker-compose.yml logs --tail 30 worker
-```
-
-`up` runs `migrate` first (it exits when done), then starts `api` and `worker`. Always pass `-f docker-compose.yml` explicitly so a stray override file is never picked up.
-
-Startup, restart and reboot behaviour (**verified** with a kill-and-restart test in Docker; the reboot case relies on Docker's `unless-stopped` policy and the enabled Docker service, and has not been run on the EC2 box):
-
-- `restart: unless-stopped` restarts a crashed or OOM-killed container, and starts the containers again after a reboot.
-- `api` is healthy when `GET /health` answers. Each worker loop must settle once (success or failure) to start reporting progress. After that, each loop has until its next scheduled start, including backoff, plus three minutes to settle again. A hung loop eventually makes the worker `unhealthy` even if the other loops keep ticking. Docker shows this status in `docker compose ps`; it only auto-restarts exited containers.
-- `docker compose stop` ends both services in under a second (`init: true` forwards `SIGTERM`; the worker finishes its in-flight ticks, with a 20 s limit).
-
-After first start, reboot the box once (`sudo reboot`) and confirm `docker compose ps` shows both services healthy.
-
-## Update and roll back
-
-```bash
-# load or pull the new image, then point .env at it:
-sed -i 's|^PACTLINE_IMAGE=.*|PACTLINE_IMAGE=pactline-backend:<new-tag>|' .env
-docker compose -f docker-compose.yml up -d     # runs migrate, then recreates api and worker
-docker image prune -f
-```
-
-To roll back, set `PACTLINE_IMAGE` to the previous tag and run `up -d` again. Migrations are forward-only; a rollback does not undo them.
-
-## Logs and status
-
-```bash
-docker compose -f docker-compose.yml ps
-docker compose -f docker-compose.yml logs -f --tail 100 api worker
-docker compose -f docker-compose.yml logs migrate
+docker compose -f docker-compose.yml logs --tail 50 api worker migrate
 docker stats --no-stream
 ```
 
+The one-shot `migrate` service completes before API and worker start. Check its logs and exit status before judging application health. Verify API and worker containers are healthy, the public HTTPS health route returns 200, and authenticated API and WebSocket access works from the UI origin. Check memory after startup; do not infer worker capacity from its no-op-era measurements.
+
+For a planned update, preserve the previous image tag for rollback, deploy only the reviewed image, and inspect migration results before moving the API/worker. Database migrations are forward-only; changing the image back does not reverse a migration. Do not blindly retry an uncertain external action.
+
 ## Connect the Vercel UI
 
-1. **HTTPS is required.** The UI is served over `https://`, and browsers block calls from it to a plain `http://` API (mixed content), for `fetch` and for `ws://`. The API needs an HTTPS hostname. The compose file includes Caddy for this, opt-in with `--profile tls`: set `API_DOMAIN` (a DNS name that resolves to the box; a free `<ip-with-dashes>.sslip.io` name also works), open ports 80 and 443, and run `docker compose -f docker-compose.yml --profile tls up -d`. Caddy gets and renews the certificate itself and proxies WebSocket upgrades unchanged. **Do this only after ANC-81 lands.**
-2. In the Vercel project settings, set `NEXT_PUBLIC_API_URL=https://<API_DOMAIN>` and redeploy (it is inlined at build time). The UI derives the WebSocket URL from it (`wss://<API_DOMAIN>/ws/incidents`).
-3. On the server, set `WEB_ORIGIN=https://<your-app>.vercel.app`. CORS is an exact match, so list every origin the UI is served from (production domain, and preview domains if you use them), comma-separated, no trailing slash. Credentials are allowed for the listed origins.
+Set `NEXT_PUBLIC_API_URL=https://<API_DOMAIN>` in Vercel and redeploy the frontend. On EC2, set `API_DOMAIN` and `WEB_ORIGIN=https://<your-app>.vercel.app`. The browser derives `wss://<API_DOMAIN>/ws/incidents` from the API URL. CORS uses exact origins. Caddy obtains/renews HTTPS certificates and proxies WebSocket upgrades; it needs DNS resolving to the EC2 host and inbound ports 80 and 443.
 
-CORS and WebSocket behaviour were checked in a browser against the containers (UI at `http://localhost:3000` calling the API at `http://localhost:3001` with `WEB_ORIGIN=http://localhost:3000`): the preflight and `GET /api/incidents` returned the matching `access-control-allow-origin`, and `/ws/incidents` connected and delivered its `connected` message. A request from an origin not in `WEB_ORIGIN` gets no `access-control-allow-origin` header. The HTTPS path (Caddy plus a public certificate) has not been exercised against a real domain.
+The public endpoint was checked on 5 Dec 2026: `GET https://13-201-190-82.sslip.io/health` returned HTTP 200. Local browser checks previously confirmed CORS and WebSocket behavior against containers. Recheck authenticated browser flows after a frontend/API release.
 
-## Local run for judges (one command)
+## Local judge demo
 
-A repo checkout merges `docker-compose.override.yml` automatically, which builds the images from source:
+Use the local UI profile with a disposable PostgreSQL 18 database. Copy `.env.example` to `.env`, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to that database, and configure a local `PACTLINE_AUTH_SECRET` and `PACTLINE_AUTH_USERS_JSON`. The profile builds the API, worker and UI. Leave the model key empty for deterministic playback.
 
 ```bash
-cp .env.example .env     # set DATABASE_URL, OPENAI_API_KEY; WEB_ORIGIN=http://localhost:3000
-docker compose up --build                  # API (127.0.0.1:3001) and worker
-docker compose --profile ui up --build     # the same, plus the UI on http://localhost:3000
-docker compose down
+docker compose --profile ui up --build
 ```
 
-The UI image is for this local path only; the production UI is on Vercel. It is built from [`deploy/Dockerfile.ui`](../deploy/Dockerfile.ui) with `NEXT_PUBLIC_API_URL` (default `http://localhost:3001`) inlined, so rebuild with `--build` after changing it.
+Open `http://localhost:3000`, sign in with the demo account you configured, and visit `/demo`. The authenticated demo offers six timed fixture playback paths. Playback can be paused, stepped, reset and replayed. Each frame shows its observed ingress result beside the fixture annotation describing intended behavior. The browser replays an isolated in-memory run. Stop the stack with `Ctrl-C` or `docker compose down`.
 
-There is no Postgres container: judges need a Neon `DATABASE_URL` (Postgres 18). **Open decision:** whether to give judges a demo Neon branch, or add a local Postgres 18 profile.
+## Resource sizing and measured numbers
 
-## Memory sizing for a 1 GB box
+Container limits in `docker-compose.yml` are starting points for a 1 GB host: API 160 MiB, worker 192 MiB, migration 160 MiB (runs before the persistent services), and Caddy 64 MiB. The worker uses a two-connection Postgres pool. Re-measure with the runtime and real specialist workload active; the historical idle values below came from an earlier image with no-op ticks and are not a capacity guarantee.
 
-Limits in `docker-compose.yml` (container memory limit / Node `--max-old-space-size`): `api` 160 MiB / 96, `worker` 192 MiB / 128, `migrate` 160 MiB / 96 (runs alone, before the others start), `caddy` 64 MiB. The persistent services add up to 416 MiB with Caddy and 352 MiB without, which leaves roughly 600 MiB of the box for Ubuntu, the Docker daemon and containerd. The heap caps leave 60 to 70 MiB per container for buffers and native memory. These are sizing choices, not tuned values. The worker's real memory under load will change when the runtime is wired (LangChain, drizzle and the specialists load then), so re-measure and adjust the worker's limit at that point.
+Historical measurements from a Cloud Agent VM (x86_64, Linux 6.12, Docker 29.10.1, `node:24-alpine`, local PostgreSQL 18):
 
-### Measured numbers
+| Container | Idle RSS | Anonymous RSS | Idle cgroup memory | Notes |
+| --- | ---: | ---: | ---: | --- |
+| API | 68 MiB | 16 MiB | 18 MiB (23 MiB peak) | 3,000 mock requests at 20 concurrent: cgroup peak 44.6 MiB |
+| Worker | 64 MiB | 14.6 MiB | 16.7 MiB | No-op ticks every 5 seconds; predates Postgres runtime wiring |
+| Caddy | about 50 MiB | 11.8 MiB | 12.6 MiB | Idle, no traffic |
 
-Measured in a Cloud Agent VM (x86_64, Linux 6.12, Docker 29.10.1, `node:24-alpine`), with the production images and the worker's no-op ticks against a local Postgres 18. **Not measured on the EC2 box.**
-
-| Container | Idle RSS (`/proc`) | of which anonymous | cgroup memory, idle | Notes |
-| --- | --- | --- | --- | --- |
-| api | 68 MiB | 16 MiB | 18 MiB (peak 23 MiB) | After 3000 requests at 20 concurrent: cgroup peak 44.6 MiB |
-| worker | 64 MiB | 14.6 MiB | 16.7 MiB | No-op ticks every 5 s |
-| caddy | about 50 MiB | 11.8 MiB | 12.6 MiB (`docker stats`) | Idle, no traffic |
-
-RSS includes about 50 MiB of file-backed pages from the 126 MB `node` binary. Containers from the same image share those pages through the page cache, so they are not paid twice. Docker's own accounting (cgroup memory) counts them only against the first container that touched them, which is why the cgroup column is lower. On the EC2 box, run `docker stats --no-stream` and `free -m` after the stack has been up for a few minutes, and record the numbers here.
-
-Image: 235 MiB uncompressed, about 60 MiB as a gzipped `docker save` (**measured**). The UI image (local path only) is 334 MiB.
-
-The image figures above are from the original deployment build. The packaged JavaScript and migrations dropped from 2.25 MiB to 0.42 MiB after minifying the bundles, sharing common code and excluding migration metadata used only by Drizzle's generator. The Node base image dominates the total image size.
-
-On a local Node 26 benchmark, three runs of 6,000 incident-list requests at 20 concurrent connections produced median throughput of 6,744 requests/s, up from 6,210. API CPU time fell from 1.12 s to 0.96 s. Routine request logs fell from 324,000 bytes per run to zero with the production default; enabling `API_ACCESS_LOG=1` restored them. The benchmark used mock API data over loopback.
+The backend image measured 235 MiB uncompressed and about 60 MiB as a gzipped `docker save`; these are from the earlier deployment build. A historical local Node 26 benchmark of mock incident-list routes measured median 6,744 requests/second over three runs of 6,000 requests at 20 concurrent connections. API CPU time was 0.96 seconds per run. These measurements do not include Neon, real specialist work, or LLM calls and should not be presented as end-to-end performance.
 
 ## Troubleshooting
 
-- **`migrate` exits non-zero, `api` and `worker` never start.** `docker compose logs migrate`. Common causes: wrong `DATABASE_URL_UNPOOLED`, a Postgres older than 18 (`uuidv7`), or a pooled URL (advisory lock).
-- **Worker logs `WARNING: no runtime is wired`.** Expected until ANC-53 (see the open gap): the ticks are no-ops.
-- **Browser shows a CORS error.** `WEB_ORIGIN` must contain the exact origin the page is served from, with scheme and without a trailing slash. Check with `curl -si -H 'Origin: https://<app>.vercel.app' http://127.0.0.1:3001/health | grep -i access-control`.
-- **Browser blocks the request without a CORS message.** Mixed content: the UI is HTTPS and `NEXT_PUBLIC_API_URL` is HTTP. See [Connect the Vercel UI](#connect-the-vercel-ui).
-- **`docker compose up` on the server starts building.** The override file is present. Remove it and use `-f docker-compose.yml`.
-- **Container restarting with exit 137.** Out of memory: raise that service's `mem_limit` (and heap cap), or check `free -m` and the swap file.
+- **Migration fails:** inspect `docker compose -f docker-compose.yml logs migrate`; check Postgres 18 and the direct migration URL/advisory lock support.
+- **Worker unhealthy:** inspect worker logs and heartbeat; verify Neon reachability, bundled assets, and runtime initialization.
+- **Operator model unavailable:** without a key, deterministic mode is expected. With NVIDIA, verify the endpoint/key; treat 429 as rate limiting and avoid tight retry loops.
+- **Browser CORS or mixed-content error:** use HTTPS `NEXT_PUBLIC_API_URL` and exact `WEB_ORIGIN` values with scheme and no trailing slash.
+- **Unexpected local build on EC2:** check that the `docker-compose.override.yml` was not copied; use `-f docker-compose.yml` explicitly.
+- **Container exits 137:** inspect `docker stats --no-stream` and host memory; adjust limits only after measuring the wired runtime.

@@ -8,6 +8,7 @@ import {
   type ActivityId,
   type IncidentId,
   type MaterialNeedId,
+  type NormalizedEvent,
   type POLineId,
   type PackageId,
   type ProjectId,
@@ -20,6 +21,7 @@ import {
   getDb,
   incidents,
   poLines,
+  subjectRevisions,
   type DB,
 } from "@pactline/db";
 import {
@@ -105,8 +107,7 @@ function buildPropagationDeps(
   db: DB,
   clock: RealClock,
   projectId: ProjectId,
-  eventSource: string,
-  tainted: boolean,
+  event: NormalizedEvent,
 ): EventPropagationDeps {
   const world = new WorldStore(db, () => clock.now());
 
@@ -161,6 +162,22 @@ function buildPropagationDeps(
         "CURRENT",
       );
       if (!rev) return null;
+      const [current] = await db.select().from(subjectRevisions)
+        .where(eq(subjectRevisions.subjectId, event.subject_id)).for("update");
+      if (current?.scheduleRev !== rev.id) {
+        await world.incidents.bumpRevisionAndInvalidateApprovals({
+          subjectId: event.subject_id as POLineId,
+          subjectType: "POLine",
+          pins: {
+            requirement_rev: current?.requirementRev ?? undefined,
+            config_rev: current?.configRev ?? undefined,
+            offer_rev: current?.offerRev ?? undefined,
+            plan_rev: current?.planRev ?? undefined,
+            schedule_rev: rev.id,
+          },
+          reason: "Vendor forecast assessed against a new schedule revision",
+        });
+      }
       const [acts, deps] = await Promise.all([
         world.schedule.listActivities(rev.id as ScheduleRevisionId),
         world.schedule.listDependencies(rev.id as ScheduleRevisionId),
@@ -207,15 +224,18 @@ function buildPropagationDeps(
         })
         .where(eq(poLines.id, poLineId));
     },
-    async recordVendorCommitment(poLineId, commitmentDate, _reason, timestamp) {
+    async recordVendorCommitment(poLineId, commitmentDate) {
       await assertPoLineBelongsToProject(world, poLineId, projectId);
       await world.procurement.recordVendorCommitment({
         poLineId: poLineId as POLineId,
         commitmentKind: "FORECAST",
         promisedArrivalDate: commitmentDate,
-        observedAt: timestamp,
-        source: eventSource,
-        taintStatus: tainted ? "untrusted" : "verified",
+        observedAt: event.occurred_at,
+        source: event.source,
+        sourceEventId: event.source_event_id,
+        sourceVersion: event.source_version,
+        evidenceRef: event.evidence_ref,
+        taintStatus: event.tainted_fields.length > 0 ? "untrusted" : "verified",
       });
     },
   };
@@ -230,10 +250,10 @@ function buildPropagationDeps(
         poLineId: trigger.po_line_id as POLineId | null,
         triggerEventId: trigger.trigger_event_id,
         severity: trigger.severity,
-        status: trigger.status,
+        status: "DETECTED",
         owner: trigger.owner,
         nextAction: trigger.next_action,
-        nextReviewAt: trigger.next_review_at,
+        nextReviewAt: trigger.severity === "CRITICAL" ? clock.now() : trigger.next_review_at,
         requiredQty: trigger.required_qty,
         causeHypotheses: [trigger.cause_hypothesis],
         actor: "system:event-propagation",
@@ -258,17 +278,22 @@ function buildPropagationDeps(
       return updated.length > 0;
     },
     async reopenIncident(incidentId, reason, severity, now) {
-      await world.incidents.transitionIncident(
+      const current = await world.incidents.getIncident(incidentId);
+      if (!current?.owner || current.projectId !== projectId) throw new ProjectScopeError("Incident cannot be reopened");
+      const result = await world.incidents.transitionIncident(
         incidentId,
         {
-          to: "DETECTED",
+          to: "INVESTIGATING",
           actor: "system:event-propagation",
+          owner: current.owner,
           reason,
           next_action: `Re-assess ${severity} delay after vendor commitment revision`,
-          next_review_at: new Date(now.getTime() + 4 * 3_600_000),
+          next_review_at: now,
         },
         now,
       );
+      if (!result.success) throw new Error(result.error ?? "Incident reopening failed");
+      await db.update(incidents).set({ severity }).where(eq(incidents.id, incidentId));
     },
   };
 
@@ -346,8 +371,7 @@ eventsRoute.post("/ingest", async (c) => {
         txDb,
         clock,
         event.project_id as ProjectId,
-        event.source,
-        event.tainted_fields.length > 0,
+        event,
       );
 
       const runtime = new IncidentRuntime(clock, eventStore, null, propagation);
