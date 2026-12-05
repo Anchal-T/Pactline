@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowCounterClockwise, CaretLeft, CaretRight, Pause, Play } from "@phosphor-icons/react";
-import { apiGet } from "@/lib/api";
+import { ApiError, apiGet } from "@/lib/api";
 
 type ReplayFrame = {
   file: string;
@@ -22,7 +22,8 @@ function formatDate(value: string) {
 }
 
 function simulatedSpan(frames: ReplayFrame[]) {
-  if (frames.length < 2) return "Single event";
+  if (frames.length === 0) return null;
+  if (frames.length === 1) return "Single event";
   const first = new Date(frames[0]!.receivedAt).valueOf();
   const last = new Date(frames.at(-1)!.receivedAt).valueOf();
   const days = Math.max(0, Math.round((last - first) / 86_400_000));
@@ -39,6 +40,7 @@ export function GuidedDemo() {
   const [error, setError] = useState("");
 
   const load = useCallback(async (selectedPath: string) => {
+    setPath(selectedPath);
     setLoading(true);
     setPlaying(false);
     setError("");
@@ -50,7 +52,9 @@ export function GuidedDemo() {
       setCursor(0);
     } catch (cause) {
       setReplay(null);
-      setError(cause instanceof Error ? cause.message : "Could not load this demo path.");
+      setError(cause instanceof ApiError && cause.status === 401
+        ? "Your session expired. Sign in again to continue."
+        : "The demo replay is temporarily unavailable.");
     } finally {
       setLoading(false);
     }
@@ -80,14 +84,14 @@ export function GuidedDemo() {
     <section className="grid gap-5" aria-label="Synthetic event replay">
       <div className="rounded-[1.5rem] border border-gold-line bg-gold-soft p-4 sm:flex sm:items-start sm:gap-3 sm:p-5">
         <span className="mt-0.5 inline-flex shrink-0 rounded-full border border-gold-line px-2.5 py-1 font-mono text-xs text-ink-2">Synthetic data</span>
-        <p className="mt-3 text-sm leading-6 text-ink-2 sm:mt-0">This walkthrough replays public demo fixtures in an isolated in-memory runtime. Fixture annotations describe intended behavior; the outcome badge below is the replay’s observed ingress result. It does not change operational incidents.</p>
+        <p className="mt-3 text-sm leading-6 text-ink-2 sm:mt-0">This walkthrough runs in an isolated sandbox. The ingress badge reports what the replay observed. The annotation describes the fixture’s intended outcome.</p>
       </div>
 
       <div className="bezel">
         <div className="bezel-core grid gap-5 p-5 sm:p-7">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="t-mono text-ink-3">Timed fixture replay · {span}</p>
+              {span && <p className="t-mono text-ink-3">{span}</p>}
               <h2 className="mt-1 font-display text-3xl font-normal tracking-tight text-ink">Follow the recovery timeline</h2>
             </div>
             <label className="grid gap-1 text-xs text-ink-3">Scenario
@@ -120,7 +124,14 @@ export function GuidedDemo() {
             </div>
           </div>
 
-          {error && <p role="alert" className="rounded-2xl border border-[var(--fail)]/30 bg-[var(--fail)]/5 p-4 text-sm text-ink">Replay could not load: {error}</p>}
+          {error && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--fail)]/30 bg-[var(--fail)]/5 p-4">
+              <p role="alert" className="text-sm text-ink">{error}</p>
+              <button type="button" onClick={() => void load(path)} className="press inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 text-sm text-ink focus-visible:ring-2 focus-visible:ring-ring">
+                <ArrowCounterClockwise size={16} />Retry replay
+              </button>
+            </div>
+          )}
 
           <ol className="grid gap-3" aria-label="Replay events">
             {frames.slice(0, cursor + 1).map((frame, index) => {

@@ -45,7 +45,7 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
     await world.procurement.upsertEquipmentPackage({ id: pkg, projectId: project, type: "CENTRIFUGAL_PUMP", description: "Pump", requiredQuantity: 2, status: "ACTIVE" });
     await world.procurement.upsertMaterialNeed({ id: need, projectId: project, packageId: pkg, activityId: asId<ActivityId>("act-pg"), requiredQuantity: 2, requiredUsableDate: "2026-12-30", readinessBufferDays: 2 });
     await world.procurement.upsertVendor({ id: vendorId, name: "Runtime vendor" });
-    await world.procurement.upsertPurchaseOrder({ id: poId, projectId: project, vendorId, status: "RELEASED" });
+    await world.procurement.upsertPurchaseOrder({ id: poId, projectId: project, vendorId, status: "RELEASED", releasedOn: "2026-11-13" });
     await world.procurement.upsertPoLine({ id: poLineId, poId, packageId: pkg, quantity: 2, contractualArrivalDate: "2026-12-20", status: "OPEN" });
     for (const id of [INC, INC_ACK]) {
       await world.incidents.createIncident({ id, projectId: project, packageId: pkg, materialNeedId: need, severity: "WARNING", status: "EXECUTING", owner: "operator", nextAction: "Monitor vendor commitment", nextReviewAt: id === INC ? new Date(T0) : new Date("2027-01-01T00:00:00Z"), requiredQty: 2 });
@@ -113,6 +113,7 @@ describeIfDb("IncidentRuntime on the Postgres scheduler store", () => {
       next_review_at: new Date(T0), accepted_qty: 0, required_qty: 2, has_valid_waiver: false, has_schedule_disposition: false,
       has_valid_approval: false, approval_expired: false, follow_ups: 0, failures: 0 }, clock.now());
     expect(projected).toMatchObject({ project_id: project, package_id: pkg, po_line_id: poLineId, subject_id: poLineId,
+      refs: { lead_time: { product_class: "hvac_centrifugal_pump", order_date: "2026-11-13", need_by_date: "2026-12-28" } },
       recent_events: [{ event_id: ownEvent.event_id, summary: "VendorCommitmentChanged event received", tainted_fields: ["payload.revised_arrival_date"] }] });
     expect(JSON.stringify(projected)).not.toContain("vendor.example");
   });

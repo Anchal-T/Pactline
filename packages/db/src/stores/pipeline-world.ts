@@ -1,8 +1,9 @@
-import { and, desc, eq, gt, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { IncidentId, IncidentSeverity } from "@pactline/domain";
 import type { DB } from "../client.js";
+import { currentOperatorApproval } from "./operator-approval.js";
 import {
-  approvals, domainEvents, incidents, subjectRevisions,
+  domainEvents, equipmentPackages, incidents, materialNeeds, poLines, purchaseOrders, subjectRevisions,
 } from "../schema/index.js";
 
 interface IncidentInput {
@@ -24,7 +25,9 @@ interface IncidentInput {
 interface IncidentView {
   severity: IncidentSeverity; project_id: string; package_id: string; po_line_id: string | null;
   subject_id: string; pins: Record<string, string>; approval_id?: string;
+  approval_decision?: "REJECTED";
   recent_events: { event_id: string; type: string; occurred_at: string; summary: string; tainted_fields: string[] }[];
+  refs?: { lead_time: { product_class: "hvac_centrifugal_pump"; order_date?: string; need_by_date: string } };
 }
 
 /** Read-only Postgres projection consumed by OperatorDecider. Missing revisions stay absent. */
@@ -32,7 +35,20 @@ export class PostgresPipelineWorld {
   constructor(private readonly db: DB) {}
 
   async view(incident: IncidentInput, now: Date): Promise<IncidentView> {
-    const [row] = await this.db.select().from(incidents).where(eq(incidents.id, incident.id)).limit(1);
+    const [row] = await this.db.select({
+      severity: incidents.severity,
+      projectId: incidents.projectId,
+      packageId: incidents.packageId,
+      poLineId: incidents.poLineId,
+      equipmentType: equipmentPackages.type,
+      orderDate: purchaseOrders.releasedOn,
+      arrivalNeededBy: sql<string>`(${materialNeeds.requiredUsableDate} - ${materialNeeds.readinessBufferDays})::text`,
+    }).from(incidents)
+      .innerJoin(equipmentPackages, and(eq(equipmentPackages.id, incidents.packageId), eq(equipmentPackages.projectId, incidents.projectId)))
+      .innerJoin(materialNeeds, and(eq(materialNeeds.id, incidents.materialNeedId), eq(materialNeeds.projectId, incidents.projectId)))
+      .leftJoin(poLines, and(eq(poLines.id, incidents.poLineId), eq(poLines.packageId, incidents.packageId)))
+      .leftJoin(purchaseOrders, and(eq(purchaseOrders.id, poLines.poId), eq(purchaseOrders.projectId, incidents.projectId)))
+      .where(eq(incidents.id, incident.id)).limit(1);
     if (!row) throw new Error(`Incident ${incident.id} does not exist`);
     const subjectId = row.poLineId ?? row.packageId;
     const [rev] = await this.db.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).limit(1);
@@ -43,14 +59,9 @@ export class PostgresPipelineWorld {
       ...(rev?.planRev ? { plan_rev: rev.planRev } : {}),
       ...(rev?.scheduleRev ? { schedule_rev: rev.scheduleRev } : {}),
     };
-    const grants = await this.db.select().from(approvals).where(and(
-      eq(approvals.subjectId, subjectId), eq(approvals.outcome, "GRANTED"),
-      lte(approvals.grantedAt, now), gt(approvals.expiresAt, now), isNull(approvals.invalidatedAt),
-    ));
-    const approval = grants.find((g) => g.expiresAt && g.expiresAt > now &&
-      g.requirementRev === (pins.requirement_rev ?? null) && g.configRev === (pins.config_rev ?? null) &&
-      g.offerRev === (pins.offer_rev ?? null) && g.planRev === (pins.plan_rev ?? null) &&
-      g.scheduleRev === (pins.schedule_rev ?? null));
+    const approval = incident.status === "AWAITING_APPROVAL"
+      ? await currentOperatorApproval(this.db, incident.id, subjectId, now)
+      : null;
     const events = await this.db.select().from(domainEvents)
       .where(and(eq(domainEvents.projectId, row.projectId), eq(domainEvents.subjectId, subjectId)))
       .orderBy(desc(domainEvents.occurredAt)).limit(12);
@@ -61,7 +72,13 @@ export class PostgresPipelineWorld {
       po_line_id: row.poLineId,
       subject_id: subjectId,
       pins,
-      ...(approval ? { approval_id: approval.id } : {}),
+      ...(row.equipmentType === "CENTRIFUGAL_PUMP" ? { refs: { lead_time: {
+        product_class: "hvac_centrifugal_pump",
+        ...(row.orderDate ? { order_date: row.orderDate } : {}),
+        need_by_date: row.arrivalNeededBy,
+      } } } : {}),
+      ...(approval?.outcome === "GRANTED" ? { approval_id: approval.id } : {}),
+      ...(approval?.decision === "REJECTED" && approval.outcome === "REJECTED" ? { approval_decision: "REJECTED" as const } : {}),
       recent_events: events.reverse().map((e) => ({
         event_id: e.eventId, type: e.type, occurred_at: e.occurredAt.toISOString(),
         summary: `${e.type} event received`,

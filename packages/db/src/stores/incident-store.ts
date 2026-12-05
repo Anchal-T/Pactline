@@ -153,21 +153,35 @@ export class IncidentStore {
       metadata: t.metadata ?? null,
     }));
 
-    // Get current recovery plan (if exists)
-    const planRows = await this.db
-      .select({
-        plan_id: t.recoveryPlans.id,
-        revision: t.recoveryPlans.revision,
-        status: t.recoveryPlans.status,
-      })
-      .from(t.recoveryPlans)
-      .where(eq(t.recoveryPlans.incidentId, incidentId))
-      .orderBy(desc(t.recoveryPlans.revision))
-      .limit(1);
+    // Operator plans are committed in incident_decision_records. Keep the older
+    // recovery_plans projection available and show whichever plan was recorded latest.
+    const [planRows, decisionPlanRows] = await Promise.all([
+      this.db
+        .select({
+          plan_id: t.recoveryPlans.id,
+          revision: t.recoveryPlans.revision,
+          status: t.recoveryPlans.status,
+          recorded_at: t.recoveryPlans.createdAt,
+        })
+        .from(t.recoveryPlans)
+        .where(eq(t.recoveryPlans.incidentId, incidentId))
+        .orderBy(desc(t.recoveryPlans.revision))
+        .limit(1),
+      this.db
+        .select({ body: t.incidentDecisionRecords.body, recorded_at: t.incidentDecisionRecords.recordedAt })
+        .from(t.incidentDecisionRecords)
+        .where(and(eq(t.incidentDecisionRecords.incidentId, incidentId), eq(t.incidentDecisionRecords.kind, "PLAN")))
+        .orderBy(desc(t.incidentDecisionRecords.recordedAt))
+        .limit(1),
+    ]);
 
-    let current_plan = null;
-    if (planRows.length > 0) {
-      const plan = planRows[0]!;
+    let current_plan: IncidentDetailRow["current_plan"] = null;
+    const decisionPlan = decisionPlanRows[0] ? operatorPlanProjection(decisionPlanRows[0].body) : null;
+    const recoveryPlan = planRows[0];
+    if (decisionPlan && (!recoveryPlan || decisionPlanRows[0]!.recorded_at >= recoveryPlan.recorded_at)) {
+      current_plan = decisionPlan;
+    } else if (recoveryPlan) {
+      const plan = recoveryPlan;
       const steps = await this.db
         .select({
           step_id: t.recoveryActions.id,
@@ -193,6 +207,29 @@ export class IncidentStore {
 
     return { ...incidentSummary(row), timeline, current_plan };
   }
+}
+
+function operatorPlanProjection(body: Record<string, unknown>): IncidentDetailRow["current_plan"] {
+  const planId = body.plan_id;
+  const revision = body.revision;
+  const rawSteps = body.steps;
+  if (typeof planId !== "string" || typeof revision !== "number" || !Array.isArray(rawSteps)) return null;
+
+  return {
+    plan_id: planId,
+    version: revision,
+    steps: rawSteps.flatMap((raw) => {
+      if (!raw || typeof raw !== "object") return [];
+      const step = raw as Record<string, unknown>;
+      if (typeof step.step_id !== "string" || typeof step.title !== "string") return [];
+      return [{
+        step_id: step.step_id,
+        description: step.title,
+        status: typeof step.status === "string" ? step.status : "PENDING",
+        assigned_to: typeof step.specialist === "string" ? step.specialist : null,
+      }];
+    }),
+  };
 }
 
 type IncidentProjection = Omit<IncidentSummaryRow, "days_until_need" | "p_on_time" | "confidence" | "synthetic"> & {

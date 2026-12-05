@@ -21,7 +21,7 @@ The worker opens one Postgres pool with a maximum of two connections. The incide
 
 External execution remains simulated by `SandboxExternalAdapter`; this deployment does not place supplier credentials or real purchasing authority on the host. If the process restarts after a simulated write whose result is unknown, the adapter cannot recover its in-memory receipt. The runtime must surface that action as uncertain for human reconciliation; it does not guess and retry. Do not describe a simulated write as a real supplier action.
 
-Specialist behavior is bounded by evidence available in the deployment. S1 and S2 can read recorded source material but are read-only. S5 can run when its recorded references and required bundled assets are present. Missing evidence remains unknown; model output does not authorize writes.
+S1 and S2 read recorded source material. S5 can forecast for a recorded centrifugal pump package using known order and need dates, bundled priors, and vendor history when available. An offer duration without a recorded basis stays out of the forecast. Missing evidence remains unknown. Model output does not authorize writes.
 
 The bundled lead-time data is copied into the image next to the worker entrypoint. When changing data paths or bundles, verify that the assets remain present in the final image.
 
@@ -61,7 +61,7 @@ The configured operator model is `nvidia/nemotron-3.5-super-vl-120b-a12b` when u
 
 `MODEL_PRICES_JSON` is intentionally unconfigured because no official NVIDIA-hosted per-token price is published. Do not enter prices listed for alternate providers as NVIDIA's price. Model usage records capture model, elapsed call time and token counts where returned; report token cost only after a supported price source is configured.
 
-With the default settings, an idle worker polls each queue every 5 seconds. A due review can wait up to roughly 5 seconds for its first poll, plus database and decision time. A busy or retrying queue can take longer. The model timeout is 20 seconds per attempt, with up to one retry. Live model latency has not been measured. The historical health request and throughput figures measure the API alone.
+With the default settings, an idle worker polls each queue every 5 seconds. A due review can wait up to roughly 5 seconds for its first poll, plus database and decision time. A busy or retrying queue can take longer. In a local smoke test with 200 ms polls and the model disabled, a synthetic delay reached its first persisted review in about 150 ms. The model timeout is 20 seconds per attempt, with up to one retry. Live model latency has not been measured.
 
 ## Build and ship an image
 

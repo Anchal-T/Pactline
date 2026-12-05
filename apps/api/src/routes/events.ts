@@ -293,6 +293,29 @@ function buildPropagationDeps(
         now,
       );
       if (!result.success) throw new Error(result.error ?? "Incident reopening failed");
+      // Reopening starts a new assessment generation. Specialist results are evidence only for the
+      // subject revisions they were dispatched against, so advance plan_rev after the successful
+      // CAS transition. Include all existing pins: omitted revisions here would erase them.
+      if (current.poLineId) {
+        const [pins] = await db
+          .select()
+          .from(subjectRevisions)
+          .where(eq(subjectRevisions.subjectId, current.poLineId))
+          .for("update");
+        await world.incidents.bumpRevisionAndInvalidateApprovals({
+          subjectId: current.poLineId as POLineId,
+          subjectType: "POLine",
+          pins: {
+            requirement_rev: pins?.requirementRev ?? undefined,
+            config_rev: pins?.configRev ?? undefined,
+            offer_rev: pins?.offerRev ?? undefined,
+            plan_rev: `reopen:${incidentId}:v${result.new_version}`,
+            schedule_rev: pins?.scheduleRev ?? undefined,
+          },
+          reason: `Incident reopened: ${reason}`,
+          now,
+        });
+      }
       await db.update(incidents).set({ severity }).where(eq(incidents.id, incidentId));
     },
   };
