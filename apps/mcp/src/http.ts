@@ -81,10 +81,10 @@ async function handle(
   const server = options.createMcpServer();
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
-    // The SDK's own check is exact-match on the full header, so it receives the configured hosts expanded with
-    // the port this request arrived on. Our check above already refused anything else.
+    // The SDK's own check matches the full Host header exactly, port included, so it is given the header our check
+    // above already accepted. Configured hosts match on name alone: a forwarded port (8443:3100) must still connect.
     enableDnsRebindingProtection: true,
-    allowedHosts: expandHosts(policy.hosts, req.socket.localPort),
+    allowedHosts: req.headers.host ? [req.headers.host] : [],
     allowedOrigins: [...policy.origins],
   });
   res.on("close", () => {
@@ -110,9 +110,6 @@ export function hostWithoutPort(value: string): string {
   return value.trim().toLowerCase().replace(/:\d+$/, "");
 }
 
-function expandHosts(hosts: ReadonlySet<string>, port: number | undefined): string[] {
-  return [...hosts].flatMap((host) => (port === undefined ? [host] : [host, `${host}:${port}`]));
-}
 
 /** Constant-time comparison over SHA-256 digests, so neither the token nor its length leaks through timing. */
 export function bearerMatches(header: string | undefined, expected: string): boolean {

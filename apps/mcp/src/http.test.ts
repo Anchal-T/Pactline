@@ -127,6 +127,15 @@ describe("DNS rebinding protection on /mcp", () => {
     expect(ipv6.status).toBe(200);
   });
 
+  it("accepts an allowed host on a forwarded port the server does not listen on", async () => {
+    const { port } = await start();
+    const forwarded = await rawPost(port, { Host: "localhost:8443" }, initialize);
+    expect(forwarded.status).toBe(200);
+    const { port: custom } = await start({ allowedHosts: ["pactline.internal:3100"] });
+    const otherPort = await rawPost(custom, { Host: "pactline.internal:9443" }, initialize);
+    expect(otherPort.status).toBe(200);
+  });
+
   it("honours MCP_ALLOWED_HOSTS in place of the loopback defaults", async () => {
     const { port } = await start({ allowedHosts: ["pactline.internal:3100"] });
     const allowed = await rawPost(port, { Host: "pactline.internal" }, initialize);
