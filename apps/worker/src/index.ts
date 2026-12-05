@@ -3,7 +3,7 @@ import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { connect } from "@pactline/db";
 import { createRuntime } from "./runtime.js";
-import { LOOP_NAMES, startLoops, type LoopName, type TickTargets } from "./supervisor.js";
+import { LOOP_NAMES, startLoops, type LoopName } from "./supervisor.js";
 
 if (process.env.NODE_ENV !== "production") {
   const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -27,12 +27,6 @@ function positiveInt(name: string, fallback: number): number {
 
 const log = (message: string) => console.log(`[worker] ${message}`);
 
-const idle: TickTargets = {
-  tickIncidents: async () => undefined,
-  tickTasks: async () => undefined,
-  tickOutbox: async () => undefined,
-};
-
 const intervalMs: Record<LoopName, number> = {
   tickIncidents: positiveInt("TICK_INCIDENTS_MS", 5_000),
   tickTasks: positiveInt("TICK_TASKS_MS", 5_000),
@@ -43,18 +37,18 @@ const maxBackoffMs = positiveInt("TICK_MAX_BACKOFF_MS", 60_000);
 for (const loop of LOOP_NAMES) rmSync(`${HEARTBEAT_FILE}.${loop}`, { force: true });
 
 // Fail fast on a bad DATABASE_URL or an unreachable Neon endpoint: Docker restarts the container and the log says why.
-const database = await connect({ max: 1 });
+const database = await connect({ max: 2 });
+let runtime: ReturnType<typeof createRuntime>;
 try {
   await database.pool.query("SELECT 1");
   log("database reachable");
-} finally {
+  runtime = createRuntime(database.db);
+} catch (error) {
   await database.close();
+  throw error;
 }
 
-const runtime = await createRuntime();
-if (!runtime) log("WARNING: no runtime is wired (ANC-53); ticks are no-ops and nothing is processed");
-
-const loops = startLoops(runtime ?? idle, {
+const loops = startLoops(runtime, {
   intervalMs,
   maxBackoffMs,
   onSettled: (loop, error, nextDelayMs) => {
@@ -77,7 +71,8 @@ async function shutdown(signal: string): Promise<void> {
   stopping = true;
   log(`${signal} received, stopping loops`);
   const timedOut = Symbol("timeout");
-  const outcome = await Promise.race([loops.stop(), new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS, timedOut))]);
+  const drained = loops.stop().then(() => database.close());
+  const outcome = await Promise.race([drained, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS, timedOut))]);
   if (outcome === timedOut) log(`a tick did not finish within ${SHUTDOWN_GRACE_MS}ms; exiting anyway (leases expire on their own)`);
   process.exit(0);
 }

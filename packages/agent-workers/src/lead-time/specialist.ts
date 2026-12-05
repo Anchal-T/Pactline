@@ -1,6 +1,7 @@
 // S5 Lead-Time Forecast specialist (`pactline_forecast_lead_time`): split-conformal intervals around a confirmed
 // quote, or a verified market-report prior when there is none, wrapped in the shared SpecialistResult envelope.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { idempotencyKey, sha256Hex } from "@pactline/domain/server";
 import {
@@ -96,9 +97,10 @@ const CALIBRATION_REF = "lead_time.calibration";
 const PRIORS_FILE = new URL("../../../../data/market-reports/lead-time-priors.json", import.meta.url);
 
 /** The repo's synthetic calibration/held-out pairs and verified market-report registry. */
-export function loadLeadTimeData(): LeadTimeData {
-  const { calibration, heldout } = loadLeadTimeEvalData();
-  const registry = JSON.parse(readFileSync(PRIORS_FILE, "utf8")) as { entries: unknown[] };
+export function loadLeadTimeData(dataDirectory?: string): LeadTimeData {
+  const { calibration, heldout } = loadLeadTimeEvalData(dataDirectory ? join(dataDirectory, "eval", "lead-time") : undefined);
+  const registryFile = dataDirectory ? join(dataDirectory, "market-reports", "lead-time-priors.json") : PRIORS_FILE;
+  const registry = JSON.parse(readFileSync(registryFile, "utf8")) as { entries: unknown[] };
   return { calibration, heldout, priors: registry.entries.map((e) => MarketReportPriorSchema.parse(e)) };
 }
 

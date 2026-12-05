@@ -9,7 +9,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@pactline/db": "workspace:*"
+    "@pactline/agent-workers": "workspace:*",
+    "@pactline/db": "workspace:*",
+    "@pactline/execution-gateway": "workspace:*",
+    "@pactline/incident-runtime": "workspace:*"
   },
   "devDependencies": {
     "@pactline/typescript-config": "workspace:*",
