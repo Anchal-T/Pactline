@@ -7,7 +7,8 @@
 // WS /ws/agent-activity: there is no live agent-activity stream yet (ws/incidents.ts is an empty stub), so nothing is
 // emitted from here and no mock entries exist.
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNotNull, like, lt, not, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, like, not, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { ModelUsageSchema, type ModelUsage } from "@pactline/domain";
 import {
   actionReceipts,
@@ -16,7 +17,6 @@ import {
   getDb,
   incidentAuditEvents,
   incidentDecisionRecords,
-  incidents,
   specialistTasks,
   type DB,
 } from "@pactline/db";
@@ -253,28 +253,75 @@ export function mapAuditRow(row: AuditRow): ActivityEntry {
   };
 }
 
+// ---- Cursor and filters ------------------------------------------------------------------------------------------
+
+/** Position in the feed: the last entry of a page. Entries sort by (at desc, id desc). */
+export interface FeedCursor {
+  at: string;
+  id: string;
+}
+
 export interface FeedFilters {
   role?: string;
   action?: string;
   type?: ActivityKind;
   incident_id?: string;
-  before?: Date;
+  before?: FeedCursor;
   limit: number;
 }
 
 export type ParsedFeedQuery = { ok: true; filters: FeedFilters } | { ok: false; error: string };
 
-/** Pure: validates the query string. `limit` defaults to 50 and must be 1..500; `before` is an ISO timestamp. */
+/** Pure: the opaque `next_before` token. Carries the tie-break id, so rows that share a timestamp are not skipped. */
+export function encodeCursor(entry: Pick<ActivityEntry, "at" | "id">): string {
+  return Buffer.from(JSON.stringify({ at: entry.at, id: entry.id }), "utf8").toString("base64url");
+}
+
+/** Pure: returns null for anything that is not a token from encodeCursor. */
+export function decodeCursor(raw: string): FeedCursor | null {
+  try {
+    const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<FeedCursor>;
+    if (typeof value.at !== "string" || typeof value.id !== "string" || Number.isNaN(Date.parse(value.at))) return null;
+    return { at: value.at, id: value.id };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure: true when the entry comes strictly after the cursor in feed order (older, or same time with a smaller id).
+ * Every source's SQL page condition is this same predicate, so the pages partition the feed exactly.
+ */
+export function isOlderThanCursor(entry: Pick<ActivityEntry, "at" | "id">, cursor: FeedCursor): boolean {
+  return entry.at < cursor.at || (entry.at === cursor.at && entry.id < cursor.id);
+}
+
+/** Which kinds each SQL source can produce. A source is skipped unless the requested type is unset or one of these. */
+export const SOURCE_KINDS = {
+  events: ["EVENT_RECEIVED"],
+  tasks: ["SPECIALIST_CALL"],
+  decisions: ["OPERATOR_DECISION"],
+  receipts: ["ACTION_RECEIPT"],
+  approvals: ["APPROVAL"],
+  audit: ["INCIDENT_AUDIT", "RUNTIME_AUDIT"],
+} as const satisfies Record<string, readonly ActivityKind[]>;
+
+/** Pure: whether a source whose rows have `kinds` can contribute to a feed filtered by `f.type`. */
+export function sourceAdmits(f: { type?: ActivityKind }, kinds: readonly ActivityKind[]): boolean {
+  return f.type === undefined || kinds.includes(f.type);
+}
+
+/** Pure: validates the query string. `limit` defaults to 50 and must be 1..500; `before` is a next_before cursor. */
 export function parseFeedQuery(query: Record<string, string | undefined>): ParsedFeedQuery {
   const limitRaw = query.limit ?? String(DEFAULT_FEED_LIMIT);
   if (!/^\d+$/.test(limitRaw) || Number(limitRaw) < 1 || Number(limitRaw) > MAX_FEED_LIMIT) {
     return { ok: false, error: `limit must be an integer from 1 to ${MAX_FEED_LIMIT}` };
   }
-  let before: Date | undefined;
+  let before: FeedCursor | undefined;
   if (query.before !== undefined) {
-    const parsed = new Date(query.before);
-    if (Number.isNaN(parsed.getTime())) return { ok: false, error: "before must be an ISO timestamp" };
-    before = parsed;
+    const cursor = decodeCursor(query.before);
+    if (!cursor) return { ok: false, error: "before must be a next_before cursor from a previous response" };
+    before = cursor;
   }
   const type = query.type;
   if (type !== undefined && !(ACTIVITY_KINDS as readonly string[]).includes(type)) {
@@ -297,6 +344,31 @@ export function parseFeedQuery(query: Record<string, string | undefined>): Parse
 export function compareEntries(a: ActivityEntry, b: ActivityEntry): number {
   if (a.at !== b.at) return a.at < b.at ? 1 : -1;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
+/**
+ * Pure: merges the per-source lists (each already filtered by the cursor and capped at limit + 1). Drops any entry
+ * whose kind does not match the requested type, then keeps the newest `limit`. `hasMore` is decided on this merged,
+ * truncated list only.
+ */
+export function mergePage(
+  lists: ActivityEntry[][],
+  f: { type?: ActivityKind; limit: number },
+): { entries: ActivityEntry[]; hasMore: boolean } {
+  const merged = lists.flat().filter((e) => f.type === undefined || e.kind === f.type).sort(compareEntries);
+  return { entries: merged.slice(0, f.limit), hasMore: merged.length > f.limit };
+}
+
+/**
+ * Pure: whether an event belongs to an incident. A trigger event opens the incident; later events on the same PO line
+ * (subject_type POLine) belong to it too. The SQL in eventEntries applies this same rule.
+ */
+export function eventRelatesToIncident(
+  event: { eventId: string; subjectType: string; subjectId: string },
+  incident: { triggerEventId: string | null; poLineId: string | null },
+): boolean {
+  return event.eventId === incident.triggerEventId
+    || (event.subjectType === "POLine" && incident.poLineId !== null && event.subjectId === incident.poLineId);
 }
 
 export interface ActivityStats {
@@ -339,38 +411,55 @@ export function buildActivityStats(entries: ActivityEntry[], truncated: boolean)
 }
 
 // ---- SQL feed ------------------------------------------------------------------------------------------------------
+// Each source orders by (at, id). `at` is truncated to milliseconds, matching the ISO strings the mappers emit, and
+// `id` is the entry id (source prefix plus key) compared bytewise (COLLATE "C"), matching compareEntries.
 
-const wants = (f: FeedFilters, kind: ActivityKind): boolean => f.type === undefined || f.type === kind;
+const atMs = (col: AnyPgColumn | SQL) => sql<Date>`date_trunc('milliseconds', ${col})`;
+const entryId = (prefix: string, col: AnyPgColumn) => sql<string>`((${prefix}::text || ${col}::text) COLLATE "C")`;
+
+/** Keyset condition for a page after the cursor: (at, id) strictly older than the cursor. */
+function afterCursor(at: ReturnType<typeof atMs>, id: ReturnType<typeof entryId>, cursor: FeedCursor | undefined) {
+  if (!cursor) return undefined;
+  const cursorAt = new Date(cursor.at);
+  return sql`(${at} < ${cursorAt} or (${at} = ${cursorAt} and ${id} < ${cursor.id}))`;
+}
 
 async function eventEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (f.role || !wants(f, "EVENT_RECEIVED")) return [];
+  if (f.role || !sourceAdmits(f, SOURCE_KINDS.events)) return [];
+  const at = atMs(domainEvents.receivedAt);
+  const id = entryId("evt-", domainEvents.eventId);
+  // Display: the trigger incident, or the incident on the same PO line for POLine events.
+  const incidentId = sql<string | null>`(select min(i.id) from incidents i where i.trigger_event_id = ${domainEvents.eventId} or (${domainEvents.subjectType} = 'POLine' and i.po_line_id = ${domainEvents.subjectId}))`;
+  // Filter: the same relation as eventRelatesToIncident, evaluated for every incident that matches the filter.
+  const incidentFilter = f.incident_id
+    ? sql`(${domainEvents.eventId} in (select i.trigger_event_id from incidents i where i.id = ${f.incident_id}) or (${domainEvents.subjectType} = 'POLine' and ${domainEvents.subjectId} in (select i.po_line_id from incidents i where i.id = ${f.incident_id})))`
+    : undefined;
   const rows = await db
     .select({
-      id: domainEvents.id,
       eventId: domainEvents.eventId,
       type: domainEvents.type,
       subjectId: domainEvents.subjectId,
       source: domainEvents.source,
-      receivedAt: domainEvents.receivedAt,
+      receivedAt: at,
       triggerPending: domainEvents.triggerPending,
-      incidentId: incidents.id,
+      incidentId,
     })
     .from(domainEvents)
-    .leftJoin(incidents, eq(incidents.triggerEventId, domainEvents.eventId))
     .where(and(
-      f.before ? lt(domainEvents.receivedAt, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.action ? eq(domainEvents.type, f.action) : undefined,
-      f.incident_id ? eq(incidents.id, f.incident_id) : undefined,
+      incidentFilter,
     ))
-    .orderBy(desc(domainEvents.receivedAt), desc(domainEvents.id))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
-  return rows.map(mapEventRow);
+  return rows.map((r) => mapEventRow({ ...r, id: r.eventId }));
 }
 
 async function taskEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (!wants(f, "SPECIALIST_CALL")) return [];
+  if (!sourceAdmits(f, SOURCE_KINDS.tasks)) return [];
   // A task's time is when it finished, or when it was called while still open.
-  const at = sql<Date>`coalesce(${specialistTasks.completedAt}, ${specialistTasks.createdAt})`;
+  const at = atMs(sql`coalesce(${specialistTasks.completedAt}, ${specialistTasks.createdAt})`);
+  const id = entryId("task-", specialistTasks.taskId);
   const rows = await db
     .select({
       taskId: specialistTasks.taskId,
@@ -378,44 +467,48 @@ async function taskEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
       role: specialistTasks.role,
       objective: specialistTasks.objective,
       status: specialistTasks.status,
-      createdAt: specialistTasks.createdAt,
-      completedAt: specialistTasks.completedAt,
+      createdAt: atMs(specialistTasks.createdAt),
+      completedAt: sql<Date | null>`date_trunc('milliseconds', ${specialistTasks.completedAt})`,
       resultEnvelope: specialistTasks.resultEnvelope,
     })
     .from(specialistTasks)
     .where(and(
-      f.before ? lt(at, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.role ? eq(specialistTasks.role, f.role) : undefined,
       f.action ? eq(specialistTasks.objective, f.action) : undefined,
       f.incident_id ? eq(specialistTasks.incidentId, f.incident_id) : undefined,
     ))
-    .orderBy(desc(at), desc(specialistTasks.taskId))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
   return rows.map(mapTaskRow);
 }
 
 async function decisionEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (!wants(f, "OPERATOR_DECISION") || (f.role && f.role !== "OPERATOR")) return [];
+  if (!sourceAdmits(f, SOURCE_KINDS.decisions) || (f.role && f.role !== "OPERATOR")) return [];
+  const at = atMs(incidentDecisionRecords.recordedAt);
+  const id = entryId("dec-", incidentDecisionRecords.recordId);
   const rows = await db
     .select({
       recordId: incidentDecisionRecords.recordId,
       incidentId: incidentDecisionRecords.incidentId,
       kind: incidentDecisionRecords.kind,
-      recordedAt: incidentDecisionRecords.recordedAt,
+      recordedAt: at,
     })
     .from(incidentDecisionRecords)
     .where(and(
-      f.before ? lt(incidentDecisionRecords.recordedAt, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.action ? eq(incidentDecisionRecords.kind, f.action) : undefined,
       f.incident_id ? eq(incidentDecisionRecords.incidentId, f.incident_id) : undefined,
     ))
-    .orderBy(desc(incidentDecisionRecords.recordedAt), desc(incidentDecisionRecords.recordId))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
   return rows.map(mapDecisionRow);
 }
 
 async function receiptEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (f.role || !wants(f, "ACTION_RECEIPT")) return [];
+  if (f.role || !sourceAdmits(f, SOURCE_KINDS.receipts)) return [];
+  const at = atMs(actionReceipts.createdAt);
+  const id = entryId("rcpt-", actionReceipts.receiptId);
   const rows = await db
     .select({
       receiptId: actionReceipts.receiptId,
@@ -425,21 +518,23 @@ async function receiptEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> 
       incidentId: actionReceipts.incidentId,
       recipient: actionReceipts.recipient,
       subjectId: actionReceipts.subjectId,
-      createdAt: actionReceipts.createdAt,
+      createdAt: at,
     })
     .from(actionReceipts)
     .where(and(
-      f.before ? lt(actionReceipts.createdAt, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.action ? eq(actionReceipts.actionType, f.action) : undefined,
       f.incident_id ? eq(actionReceipts.incidentId, f.incident_id) : undefined,
     ))
-    .orderBy(desc(actionReceipts.createdAt), desc(actionReceipts.receiptId))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
   return rows.map(mapReceiptRow);
 }
 
 async function approvalEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (f.role || !wants(f, "APPROVAL")) return [];
+  if (f.role || !sourceAdmits(f, SOURCE_KINDS.approvals)) return [];
+  const at = atMs(approvals.decidedAt);
+  const id = entryId("appr-", approvals.id);
   const rows = await db
     .select({
       id: approvals.id,
@@ -447,23 +542,25 @@ async function approvalEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]>
       scope: approvals.scope,
       outcome: approvals.outcome,
       decidedBy: approvals.decidedBy,
-      decidedAt: approvals.decidedAt,
+      decidedAt: at,
     })
     .from(approvals)
     .where(and(
       inArray(approvals.outcome, ["GRANTED", "REJECTED"]),
       isNotNull(approvals.decidedAt),
-      f.before ? lt(approvals.decidedAt, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.action ? eq(approvals.scope, f.action) : undefined,
       f.incident_id ? eq(approvals.incidentId, f.incident_id) : undefined,
     ))
-    .orderBy(desc(approvals.decidedAt), desc(approvals.id))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
-  return rows.flatMap((r) => (r.decidedAt ? [mapApprovalRow({ ...r, decidedAt: r.decidedAt })] : []));
+  return rows.map(mapApprovalRow);
 }
 
 async function auditEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
-  if (f.role) return [];
+  if (f.role || !sourceAdmits(f, SOURCE_KINDS.audit)) return [];
+  const at = atMs(incidentAuditEvents.occurredAt);
+  const id = entryId("aud-", incidentAuditEvents.id);
   const runtimeFilter =
     f.type === "RUNTIME_AUDIT" ? like(incidentAuditEvents.eventType, "RUNTIME\\_%")
     : f.type === "INCIDENT_AUDIT" ? not(like(incidentAuditEvents.eventType, "RUNTIME\\_%"))
@@ -476,21 +573,21 @@ async function auditEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
       toStatus: incidentAuditEvents.toStatus,
       actor: incidentAuditEvents.actor,
       reason: incidentAuditEvents.reason,
-      occurredAt: incidentAuditEvents.occurredAt,
+      occurredAt: at,
     })
     .from(incidentAuditEvents)
     .where(and(
       runtimeFilter,
-      f.before ? lt(incidentAuditEvents.occurredAt, f.before) : undefined,
+      afterCursor(at, id, f.before),
       f.action ? eq(incidentAuditEvents.eventType, f.action) : undefined,
       f.incident_id ? eq(incidentAuditEvents.incidentId, f.incident_id) : undefined,
     ))
-    .orderBy(desc(incidentAuditEvents.occurredAt), desc(incidentAuditEvents.id))
+    .orderBy(desc(at), desc(id))
     .limit(f.limit + 1);
   return rows.map(mapAuditRow);
 }
 
-/** Merges the capped per-table lists and keeps the newest `limit + 1` so `has_more` is exact. */
+/** Runs every source (each capped at limit + 1, after the cursor) and merges them into one page. */
 export async function loadFeed(db: DB, f: FeedFilters): Promise<{ entries: ActivityEntry[]; hasMore: boolean }> {
   const lists = await Promise.all([
     eventEntries(db, f),
@@ -500,10 +597,8 @@ export async function loadFeed(db: DB, f: FeedFilters): Promise<{ entries: Activ
     approvalEntries(db, f),
     auditEntries(db, f),
   ]);
-  const merged = lists.flat().sort(compareEntries);
-  return { entries: merged.slice(0, f.limit), hasMore: merged.length > f.limit };
+  return mergePage(lists, f);
 }
-
 
 const UNAVAILABLE_MESSAGE =
   "The agent activity log reads recorded runs and needs the database. DATABASE_URL is not set, so no activity is shown.";
@@ -525,13 +620,14 @@ agentActivityRoute.get("/activity", async (c) => {
   }
 
   const { entries, hasMore } = await loadFeed(getDb(), parsed.filters);
+  const last = entries.at(-1);
   return c.json({
     source: "RECORDED",
     message: null,
     activity: entries,
     total: entries.length,
     has_more: hasMore,
-    next_before: hasMore ? entries.at(-1)?.at ?? null : null,
+    next_before: hasMore && last ? encodeCursor(last) : null,
     timestamp: new Date().toISOString(),
   });
 });
@@ -557,4 +653,3 @@ agentActivityRoute.get("/activity/stats", async (c) => {
     timestamp: new Date().toISOString(),
   });
 });
-

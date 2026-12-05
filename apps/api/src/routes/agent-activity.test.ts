@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   buildActivityStats,
   compareEntries,
+  decodeCursor,
+  encodeCursor,
+  eventRelatesToIncident,
+  isOlderThanCursor,
+  mergePage,
+  SOURCE_KINDS,
+  sourceAdmits,
   mapApprovalRow,
   mapAuditRow,
   mapDecisionRow,
@@ -12,6 +19,7 @@ import {
   readModelUsage,
   summarizeUsage,
   type ActivityEntry,
+  type FeedCursor,
 } from "./agent-activity.js";
 
 const T = new Date("2026-12-05T10:00:00Z");
@@ -151,9 +159,11 @@ describe("parseFeedQuery", () => {
     expect(parseFeedQuery({ type: "MOCK_ENTRY" }).ok).toBe(false);
   });
 
-  it("parses a before cursor", () => {
-    const r = parseFeedQuery({ before: "2026-12-05T10:00:00Z", limit: "10" });
-    expect(r.ok && r.filters.before?.toISOString()).toBe("2026-12-05T10:00:00.000Z");
+  it("parses a next_before cursor and rejects a raw timestamp", () => {
+    const cursor = encodeCursor({ at: "2026-12-05T10:00:00.000Z", id: "task-1" });
+    const r = parseFeedQuery({ before: cursor, limit: "10" });
+    expect(r.ok && r.filters.before).toEqual({ at: "2026-12-05T10:00:00.000Z", id: "task-1" });
+    expect(parseFeedQuery({ before: "2026-12-05T10:00:00Z" }).ok).toBe(false);
   });
 });
 
@@ -163,5 +173,94 @@ describe("compareEntries", () => {
     const b = { at: "2026-12-05T11:00:00.000Z", id: "b" } as ActivityEntry;
     const c = { at: "2026-12-05T11:00:00.000Z", id: "c" } as ActivityEntry;
     expect([a, b, c].sort(compareEntries).map((e) => e.id)).toEqual(["c", "b", "a"]);
+  });
+});
+
+const entry = (id: string, at: string, kind: ActivityEntry["kind"] = "SPECIALIST_CALL"): ActivityEntry => ({
+  id, at, kind, role: null, action: null, incident_id: null, summary: "", status: null,
+  model: null, cost_usd: null, latency_ms: null, tokens: null, ref: null,
+});
+
+// Mirrors what every source query does: rows strictly after the cursor, newest first, capped at limit + 1.
+function sourcePage(rows: ActivityEntry[], limit: number, cursor?: FeedCursor): ActivityEntry[] {
+  return rows
+    .filter((r) => !cursor || isOlderThanCursor(r, cursor))
+    .sort(compareEntries)
+    .slice(0, limit + 1);
+}
+
+describe("paging across sources (ANC-50 review: no skips at a shared timestamp)", () => {
+  const SAME = "2026-12-05T10:00:00.000Z";
+  // Several rows share one timestamp across three sources, plus rows on either side.
+  const sources: ActivityEntry[][] = [
+    [entry("task-b", SAME), entry("task-a", SAME), entry("task-z", "2026-12-05T11:00:00.000Z")],
+    [entry("dec-c", SAME, "OPERATOR_DECISION"), entry("dec-a", "2026-12-05T09:00:00.000Z", "OPERATOR_DECISION")],
+    [entry("aud-b", SAME, "INCIDENT_AUDIT"), entry("aud-d", SAME, "INCIDENT_AUDIT"), entry("rcpt-x", SAME, "ACTION_RECEIPT")],
+  ];
+  const everything = sources.flat().sort(compareEntries).map((e) => e.id);
+
+  it("pages through every row with limit 1 and no skips or duplicates", () => {
+    const seen: string[] = [];
+    let cursor: FeedCursor | undefined;
+    for (let guard = 0; guard < 50; guard++) {
+      const lists = sources.map((rows) => sourcePage(rows, 1, cursor));
+      const page = mergePage(lists, { limit: 1 });
+      seen.push(...page.entries.map((e) => e.id));
+      if (!page.hasMore) break;
+      // The cursor travels through the opaque token, as it would over HTTP.
+      cursor = decodeCursor(encodeCursor(page.entries.at(-1)!)) ?? undefined;
+    }
+    expect(seen).toEqual(everything);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it("reports has_more only from the merged, truncated list", () => {
+    const page = mergePage(sources.map((rows) => sourcePage(rows, 2)), { limit: 2 });
+    expect(page.entries).toHaveLength(2);
+    expect(page.hasMore).toBe(true);
+    const last = mergePage(sources.map((rows) => sourcePage(rows, 20, { at: SAME, id: "zzz" })), { limit: 20 });
+    expect(last.hasMore).toBe(false);
+  });
+
+  it("rejects a cursor that is not a token", () => {
+    expect(decodeCursor("not a cursor")).toBeNull();
+  });
+});
+
+describe("kind filters (ANC-50 review: unrelated rows)", () => {
+  it("admits a source only when the requested type is unset or one of its kinds", () => {
+    const specialist = { type: "SPECIALIST_CALL" as const };
+    expect(sourceAdmits(specialist, SOURCE_KINDS.tasks)).toBe(true);
+    for (const kinds of [SOURCE_KINDS.events, SOURCE_KINDS.decisions, SOURCE_KINDS.receipts, SOURCE_KINDS.approvals, SOURCE_KINDS.audit]) {
+      expect(sourceAdmits(specialist, kinds)).toBe(false);
+    }
+    expect(sourceAdmits({}, SOURCE_KINDS.audit)).toBe(true);
+    expect(sourceAdmits({ type: "RUNTIME_AUDIT" }, SOURCE_KINDS.audit)).toBe(true);
+    expect(sourceAdmits({ type: "RUNTIME_AUDIT" }, SOURCE_KINDS.tasks)).toBe(false);
+  });
+
+  it("drops a newer audit row from a specialist-type feed so it cannot push a call off the page", () => {
+    const lists = [
+      [entry("task-1", "2026-12-05T09:00:00.000Z")],
+      [entry("aud-9", "2026-12-05T10:00:00.000Z", "INCIDENT_AUDIT")],
+    ];
+    const page = mergePage(lists, { type: "SPECIALIST_CALL", limit: 1 });
+    expect(page.entries.map((e) => e.id)).toEqual(["task-1"]);
+    expect(page.hasMore).toBe(false);
+  });
+});
+
+describe("incident filter (ANC-50 review: later events)", () => {
+  const incident = { triggerEventId: "evt-open", poLineId: "pol-7" };
+
+  it("includes the trigger event and a later event on the same PO line", () => {
+    expect(eventRelatesToIncident({ eventId: "evt-open", subjectType: "POLine", subjectId: "pol-7" }, incident)).toBe(true);
+    expect(eventRelatesToIncident({ eventId: "evt-later", subjectType: "POLine", subjectId: "pol-7" }, incident)).toBe(true);
+  });
+
+  it("excludes events on other PO lines and non-PO subjects", () => {
+    expect(eventRelatesToIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-8" }, incident)).toBe(false);
+    expect(eventRelatesToIncident({ eventId: "evt-y", subjectType: "Package", subjectId: "pol-7" }, incident)).toBe(false);
+    expect(eventRelatesToIncident({ eventId: "evt-z", subjectType: "POLine", subjectId: "pol-7" }, { triggerEventId: "evt-open", poLineId: null })).toBe(false);
   });
 });
