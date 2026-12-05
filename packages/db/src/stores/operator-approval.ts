@@ -3,6 +3,10 @@ import type { DB } from "../client.js";
 import { approvals, incidentDecisionRecords, subjectRevisions } from "../schema/index.js";
 
 export const OPERATOR_PLAN_APPROVAL_SCOPE = "operator_plan_approval:";
+/** Roles a person can hold when deciding in the approval queue; the operator cannot approve its own plan. */
+const APPROVER_ROLES: readonly unknown[] = ["PROCUREMENT_MANAGER", "ENGINEER_OF_RECORD", "PROJECT_MANAGER"];
+/** A scope names what is being approved; the queue shows it, so keep it a short identifier. */
+const SCOPE_IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
 const PIN_COLUMNS = {
   requirement_rev: "requirementRev",
   config_rev: "configRev",
@@ -26,11 +30,11 @@ export function operatorApprovalExpiry(
 ): Date | null {
   const expiry = typeof body.expires_at === "string" ? new Date(body.expires_at) : null;
   if (body.incident_id !== incidentId || body.subject_id !== subjectId ||
-      body.scope !== "substitute_product" || body.required_role !== "ENGINEER_OF_RECORD" ||
+      typeof body.scope !== "string" || !SCOPE_IDENTIFIER.test(body.scope) || !APPROVER_ROLES.includes(body.required_role) ||
       !expiry || !Number.isFinite(expiry.getTime()) || expiry <= now ||
       !body.pins || typeof body.pins !== "object" || Array.isArray(body.pins)) return null;
   const pins = body.pins as Record<string, unknown>;
-  return Object.keys(pins).every((key) => Object.hasOwn(PIN_COLUMNS, key) && typeof pins[key] === "string") &&
+  return Object.keys(pins).every((key) => Object.hasOwn(PIN_COLUMNS, key) && (pins[key] === undefined || typeof pins[key] === "string")) &&
     PIN_KEYS.every((key) => (pins[key] ?? null) === revisions[PIN_COLUMNS[key]]) ? expiry : null;
 }
 

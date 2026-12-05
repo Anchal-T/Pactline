@@ -22,9 +22,11 @@ const EVENTS = join(ROOT, "data", "fixtures", "demo-events");
 const HOUR = 3_600_000;
 const PROJECT = "proj-hvac-demo-001";
 const BASE = "http://pactline.test";
+const USAGE = { model: "scripted", tokens_in: 0, tokens_out: 0, usd: 0, ms: 0 };
 
 type Role = "ENGINEER_OF_RECORD" | "PROJECT_MANAGER" | "VIEWER";
 type Runtime = ReturnType<typeof createPostgresIncidentRuntime>["runtime"];
+type Operator = NonNullable<Parameters<typeof createPostgresIncidentRuntime>[0]["operator"]>;
 
 const fixture = (file: string) => {
   const { fixture: _expectations, _note, ...event } = JSON.parse(readFileSync(join(EVENTS, file), "utf8"));
@@ -80,8 +82,8 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
     return (ids ?? Object.keys(all)).length > 0 && (ids ?? Object.keys(all)).every((id) => all[id] === status);
   };
 
-  const buildRuntime = () => {
-    runtime = createPostgresIncidentRuntime({ db, clock, workerId: "api-flow", adapter: new SandboxExternalAdapter() }).runtime;
+  const buildRuntime = (operator?: Operator) => {
+    runtime = createPostgresIncidentRuntime({ db, clock, workerId: "api-flow", adapter: new SandboxExternalAdapter(), ...(operator ? { operator } : {}) }).runtime;
   };
 
   beforeAll(async () => {
@@ -174,4 +176,49 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
 
     await drive(reach("PLANNING", [a]));
   }, 60_000);
+
+  describe("with an operator that chooses its own approval scope and role", () => {
+    const script = (scope: string, role: string): Operator => ({
+      invoker: async (_system, prompt) => {
+        const snapshot = JSON.parse(prompt.split("<WORLD_SNAPSHOT>\n")[1]!.split("\n</WORLD_SNAPSHOT>")[0]!);
+        const base = { reason: "scripted", next_action: "scripted", next_review_hours: 2, parallel_specialists: [] as string[], proposed_actions: [] };
+        const decision = (() => {
+          switch (snapshot.incident.status) {
+            case "DETECTED": return { ...base, action_kind: "TRANSITION", next_status: "INVESTIGATING", parallel_specialists: ["S1_DELIVERY_RISK"] };
+            case "INVESTIGATING": return { ...base, action_kind: "TRANSITION", next_status: "PLANNING" };
+            case "PLANNING": return { ...base, action_kind: "TRANSITION", next_status: "AWAITING_APPROVAL", approval_request: { scope, required_role: role, rationale: "Review the plan", ttl_hours: 24, evidence_refs: [] } };
+            case "AWAITING_APPROVAL": return snapshot.approval_id ? { ...base, action_kind: "TRANSITION", next_status: "EXECUTING" } : { ...base, action_kind: "HOLD" };
+            default: return { ...base, action_kind: "HOLD" };
+          }
+        })();
+        return { result: decision as never, usage: USAGE };
+      },
+    });
+
+    it("queues a request for the role and scope the operator chose, decidable only by that role", async () => {
+      buildRuntime(script("approve_recovery_plan", "PROJECT_MANAGER"));
+      await ingest("01-vendor-delay.json");
+      const incident = await onlyIncident();
+      await drive(reach("AWAITING_APPROVAL"));
+
+      const [request] = await approvalsOf(incident);
+      expect(request).toMatchObject({ scope: "operator_plan_approval:approve_recovery_plan", required_role: "PROJECT_MANAGER", action_class: "DRAFT", outcome: "PENDING" });
+      expect((await decide(request.id, "ENGINEER_OF_RECORD")).status).toBe(403);
+      expect((await decide(request.id, "PROJECT_MANAGER")).status).toBe(200);
+      await drive(reach("EXECUTING"));
+    }, 60_000);
+
+    it("treats a request no human can decide as a failed review instead of wedging the incident", async () => {
+      buildRuntime(script("approve_recovery_plan", "OPERATOR"));
+      await ingest("01-vendor-delay.json");
+      const incident = await onlyIncident();
+      await drive(reach("PLANNING"));
+
+      clock.advance(3 * HOUR);
+      await expect(runtime.tickIncidents()).resolves.toBe(1);
+      const { rows: [row] } = await pool.query("SELECT status, review_failures FROM incidents WHERE id = $1", [incident]);
+      expect(row).toMatchObject({ status: "PLANNING", review_failures: 1 });
+      expect(await approvalsOf(incident)).toEqual([]);
+    }, 60_000);
+  });
 });

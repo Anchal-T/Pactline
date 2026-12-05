@@ -82,7 +82,11 @@ export interface Lease<T> {
   readonly version: number;
 }
 
-export type CommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
+/**
+ * APPROVAL_INVALID: the approval behind the transition lapsed. REQUEST_INVALID: a decision record could not be made
+ * decidable (invalid scope or role, or its pins went stale). Both leave nothing committed and the lease intact.
+ */
+export type CommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID" | "REQUEST_INVALID";
 
 export type IncidentRecord = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
