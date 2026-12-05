@@ -12,6 +12,7 @@ import { approvalsRoute } from "./routes/approvals.js";
 import { agentActivityRoute } from "./routes/agent-activity.js";
 import { authRoute } from "./routes/auth.js";
 import { vendorCommitmentsRoute } from "./routes/vendor-commitments.js";
+import { receivingRoute } from "./routes/receiving.js";
 import { demoRoute } from "./routes/demo.js";
 
 export function createApp(): Hono {
@@ -37,6 +38,7 @@ export function createApp(): Hono {
   app.route("/api/approvals", approvalsRoute);
   app.route("/api/agents", agentActivityRoute);
   app.route("/api/vendor-commitments", vendorCommitmentsRoute);
+  app.route("/api/receiving", receivingRoute);
   app.route("/api/demo", demoRoute);
   return app;
 }

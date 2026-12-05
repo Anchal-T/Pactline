@@ -17,7 +17,7 @@ The backend services are bundled in one Node 24 image from [`deploy/Dockerfile`]
 
 ## Runtime and execution boundaries
 
-The worker opens one Postgres pool with a maximum of two connections. The incident, task and outbox loops run independently, and each waits for its current tick to finish before scheduling the next one. The runtime scheduler uses batch size 4. Set `OPENAI_API_KEY` to enable the model-backed operator. Without a key, the operator follows its deterministic path. The API does not receive the model key.
+The worker opens one Postgres pool with a maximum of two connections. The incident, task and outbox loops run independently, and each waits for its current tick to finish before scheduling the next one. The runtime scheduler uses batch size 4. Set `OPENAI_API_KEY` to enable the model-backed operator. Without a key, the operator follows its deterministic path. The API receives the model key only for reading receiving nameplate photos; it never runs the operator.
 
 External execution remains simulated by `SandboxExternalAdapter`; this deployment does not place supplier credentials or real purchasing authority on the host. If the process restarts after a simulated write whose result is unknown, the adapter cannot recover its in-memory receipt. The runtime must surface that action as uncertain for human reconciliation; it does not guess and retry. Do not describe a simulated write as a real supplier action.
 
@@ -48,10 +48,10 @@ Create `.env` on the server and keep it out of source control. Required settings
 | `PACTLINE_AUTH_SECRET` | Long random HMAC signing secret for browser sessions. |
 | `PACTLINE_AUTH_USERS_JSON` | JSON array of configured login emails, passwords, actor IDs and roles. Use unique production credentials. |
 | `WEB_ORIGIN` | Exact browser origin(s) allowed by CORS, including scheme and no trailing slash. |
-| `OPENAI_API_KEY` | Optional operator model key. The worker receives it; the API does not. |
+| `OPENAI_API_KEY` | Optional model key. The worker uses it for the operator; the API uses it only to read receiving nameplate photos (`/api/receiving/verify`). Without it, photos are reported unread. |
 | `PACTLINE_IMAGE` | Immutable backend image tag to run. |
 
-Optional settings include `OPENAI_BASE_URL` (defaults to OpenAI; NVIDIA's compatible endpoint is `https://integrate.api.nvidia.com/v1`), `MODEL_OPERATOR`, `MODEL_PRICES_JSON`, the `TICK_*_MS` intervals, `API_BIND`, `API_PORT`, `API_DOMAIN`, and `PACTLINE_INTERNAL_TOKEN`. If `OPENAI_API_KEY` is omitted, the operator follows deterministic behavior. Keep credentials out of shell history and logs.
+Optional settings include `OPENAI_BASE_URL` (defaults to OpenAI; NVIDIA's compatible endpoint is `https://integrate.api.nvidia.com/v1`), `MODEL_OPERATOR`, `MODEL_VISION` (nameplate reading, API and worker), `MODEL_PRICES_JSON`, the `TICK_*_MS` intervals, `API_BIND`, `API_PORT`, `API_DOMAIN`, and `PACTLINE_INTERNAL_TOKEN`. If `OPENAI_API_KEY` is omitted, the operator follows deterministic behavior. Keep credentials out of shell history and logs.
 
 Neon must run PostgreSQL 18 because the migrations use `uuidv7()`. Use the pooled host for application connections and the direct host for migrations where available. Worker polling can keep Neon compute active; tune tick intervals against the selected Neon plan.
 

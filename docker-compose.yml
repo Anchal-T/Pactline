@@ -55,6 +55,10 @@ services:
       PACTLINE_INTERNAL_TOKEN: ${PACTLINE_INTERNAL_TOKEN:-}
       PACTLINE_TRUST_PROXY_HEADERS: ${PACTLINE_TRUST_PROXY_HEADERS:-0}
       API_ACCESS_LOG: ${API_ACCESS_LOG:-0}
+      # Nameplate photo reading for /api/receiving/verify. Unset means photos are reported unread.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      MODEL_VISION:
       NODE_OPTIONS: --max-old-space-size=96
     # Loopback by default. Publish on 0.0.0.0 only after ANC-81 (API authentication) lands.
     ports:
