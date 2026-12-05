@@ -83,6 +83,20 @@ export function analyzeDelay(
   const slip = next.efx - base.efx;
   const remainingFloat = base.lfx - next.efx;
 
+  // Activities held by projected constraints can slip with the delivery untouched; each is classified against its own
+  // late finish and the worst result wins, so a moved need or completion is never reported as no impact.
+  let impact = classify(slip, remainingFloat, warningFloat);
+  let constrainedCriticalMoved = false;
+  for (const constraint of options.projectedConstraints ?? []) {
+    const constrainedBase = baseline.timings.get(constraint.activityId);
+    const constrainedNext = projected.timings.get(constraint.activityId);
+    if (!constrainedBase || !constrainedNext) throw new ScheduleError(`Unknown activity "${constraint.activityId}"`);
+    const constrainedSlip = constrainedNext.efx - constrainedBase.efx;
+    if (constrainedSlip <= 0) continue;
+    impact = worse(impact, classify(constrainedSlip, constrainedBase.lfx - constrainedNext.efx, warningFloat));
+    if (constrainedNext.critical) constrainedCriticalMoved = true;
+  }
+
   const delayedActivities: ActivitySlip[] = [];
   const newlyCriticalActivityIds: ActivityId[] = [];
   for (const id of projected.order) {
@@ -103,7 +117,7 @@ export function analyzeDelay(
   const projectSlip = projected.projectFinishDay - baseline.projectFinishDay;
 
   return {
-    impact: classify(slip, remainingFloat, warningFloat),
+    impact,
     activityId: delay.activityId,
     baselineFinish: finishDate(calendar, base.es, base.efx),
     projectedFinish: finishDate(calendar, next.es, next.efx),
@@ -113,7 +127,7 @@ export function analyzeDelay(
     floatConsumedWorkdays: Math.max(0, Math.min(slip, base.float)),
     remainingFloatWorkdays: remainingFloat,
     delayedActivities,
-    criticalPathAffected: slip > 0 && (next.critical || projectSlip > 0),
+    criticalPathAffected: (slip > 0 && (next.critical || projectSlip > 0)) || constrainedCriticalMoved,
     newlyCriticalActivityIds,
     projectFinish: {
       baseline: baseline.result.projectFinish,
@@ -129,4 +143,10 @@ function classify(slip: number, remainingFloat: number, warningFloat: number): I
   if (remainingFloat < 0) return "CRITICAL";
   if (remainingFloat <= warningFloat) return "WARNING";
   return "FLOAT_ABSORBED";
+}
+
+const SEVERITY_RANK: Record<IncidentSeverity, number> = { NONE: 0, FLOAT_ABSORBED: 1, WARNING: 2, CRITICAL: 3 };
+
+function worse(a: IncidentSeverity, b: IncidentSeverity): IncidentSeverity {
+  return SEVERITY_RANK[b] > SEVERITY_RANK[a] ? b : a;
 }

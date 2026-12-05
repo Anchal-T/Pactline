@@ -224,6 +224,52 @@ describe("analyzeDelay projectedConstraints", () => {
     expect(impact.projectedSchedule.activities.get(id("b"))!.earlyStart).toBe("2026-12-04");
     expect(computeSchedule(network).activities.get(id("b"))!.earlyStart).toBe(baselineStart);
   });
+
+  it("classifies a completion slip caused only by a projected constraint, with the delivery untouched", () => {
+    const network: ScheduleNetwork = {
+      startDate: "2026-11-30",
+      calendar: CALENDAR,
+      activities: [
+        { id: id("a"), durationWorkdays: 1 },
+        { id: id("b"), durationWorkdays: 1 },
+      ],
+      dependencies: [{ predecessorId: id("a"), successorId: id("b") }],
+    };
+    const impact = analyzeDelay(network, { activityId: id("a"), forecastFinishDate: "2026-11-30" }, {
+      projectedConstraints: [{ type: "START_NO_EARLIER_THAN", activityId: id("b"), date: "2026-12-04" }],
+    });
+
+    // b is critical with no float against the baseline finish, so the 3-workday move breaches the deadline.
+    expect(impact.slipWorkdays).toBe(0);
+    expect(impact.projectFinish.slipWorkdays).toBeGreaterThan(0);
+    expect(impact.impact).toBe("CRITICAL");
+    expect(impact.criticalPathAffected).toBe(true);
+  });
+
+  it("classifies a constrained activity that moves within its float as FLOAT_ABSORBED", () => {
+    const network: ScheduleNetwork = {
+      startDate: "2026-11-30",
+      calendar: CALENDAR,
+      activities: [
+        { id: id("a"), durationWorkdays: 1 },
+        { id: id("b"), durationWorkdays: 1 },
+        { id: id("c"), durationWorkdays: 10 },
+        { id: id("d"), durationWorkdays: 1 },
+      ],
+      dependencies: [
+        { predecessorId: id("a"), successorId: id("b") },
+        { predecessorId: id("b"), successorId: id("d") },
+        { predecessorId: id("c"), successorId: id("d") },
+      ],
+    };
+    // b has float against the critical c chain; a one-day move of b stays inside it.
+    const impact = analyzeDelay(network, { activityId: id("a"), forecastFinishDate: "2026-11-30" }, {
+      projectedConstraints: [{ type: "START_NO_EARLIER_THAN", activityId: id("b"), date: "2026-12-02" }],
+    });
+    expect(impact.projectFinish.slipWorkdays).toBe(0);
+    expect(impact.impact).toBe("FLOAT_ABSORBED");
+    expect(impact.criticalPathAffected).toBe(false);
+  });
 });
 
 describe("analyzeDelay", () => {

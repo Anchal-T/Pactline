@@ -159,6 +159,10 @@ describe("readiness buffer in the forecast", () => {
     const install = view.affected_activities.find((a) => a.activity_id === "act-pump-installation");
     expect(install).toMatchObject({ baseline_start: "2026-12-30", forecast_start: "2027-01-04", slip_workdays: 2 });
     expect(view.completion.slip_workdays).toBeGreaterThan(0);
+    // The delivery does not move, but the slipping completion must not read as "No impact".
+    expect(view.delivery.forecast_finish).toBe(view.delivery.baseline_finish);
+    expect(view.impact).not.toBe("NONE");
+    expect(view.impact).toBe("CRITICAL");
   });
 });
 
