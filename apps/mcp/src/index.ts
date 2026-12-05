@@ -14,6 +14,12 @@ function httpRequested(): boolean {
   return mode === "http" || process.argv.includes("--http");
 }
 
+/** Comma-separated env list; undefined when unset or blank so the caller's default applies. */
+function envList(name: string): string[] | undefined {
+  const items = (process.env[name] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return items.length > 0 ? items : undefined;
+}
+
 function httpPort(): number {
   const raw = process.env.MCP_PORT ?? String(DEFAULT_HTTP_PORT);
   const port = Number(raw);
@@ -28,6 +34,8 @@ if (httpRequested()) {
     createMcpServer: createServer,
     toolCount: await countRegisteredTools(),
     authToken,
+    allowedHosts: envList("MCP_ALLOWED_HOSTS"),
+    allowedOrigins: envList("MCP_ALLOWED_ORIGINS"),
   });
   httpServer.listen(port, () => {
     console.error(`Pactline MCP server listening on http://localhost:${port}/mcp${authToken ? " (bearer auth on)" : ""}`);

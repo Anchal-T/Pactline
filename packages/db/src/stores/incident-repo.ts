@@ -298,13 +298,28 @@ export class IncidentRepo {
   async explainIncident(incidentId: IncidentId, limit: number) {
     const [decisions, tasks] = await Promise.all([
       this.db
-        .select()
+        .select({
+          recordId: incidentDecisionRecords.recordId,
+          kind: incidentDecisionRecords.kind,
+          body: incidentDecisionRecords.body,
+          recordedAt: incidentDecisionRecords.recordedAt,
+        })
         .from(incidentDecisionRecords)
         .where(eq(incidentDecisionRecords.incidentId, incidentId))
         .orderBy(desc(incidentDecisionRecords.recordedAt), desc(incidentDecisionRecords.recordId))
         .limit(limit),
+      // Explicit columns: inputPayload and resultEnvelope can be large and the trail never returns them.
       this.db
-        .select()
+        .select({
+          taskId: specialistTasks.taskId,
+          role: specialistTasks.role,
+          objective: specialistTasks.objective,
+          status: specialistTasks.status,
+          attemptCount: specialistTasks.attemptCount,
+          createdAt: specialistTasks.createdAt,
+          completedAt: specialistTasks.completedAt,
+          error: specialistTasks.error,
+        })
         .from(specialistTasks)
         .where(eq(specialistTasks.incidentId, incidentId))
         .orderBy(asc(specialistTasks.createdAt), asc(specialistTasks.taskId)),
