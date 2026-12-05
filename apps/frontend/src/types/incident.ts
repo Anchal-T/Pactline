@@ -22,6 +22,7 @@ export interface IncidentSummary {
   readonly project_id: string;
   readonly package_id: string;
   readonly package_name: string;
+  readonly equipment_type: string;
   readonly material_need_id: string;
   readonly required_qty: number;
   readonly status: IncidentStatus;
@@ -30,8 +31,10 @@ export interface IncidentSummary {
   readonly next_review_at?: string | null;
   readonly need_date: string;
   readonly days_until_need: number;
+  /** Null means not modelled: no completed S1 delivery-risk result exists for the incident. */
   readonly p_on_time: number | null;
-  readonly confidence: ConfidenceTier;
+  /** Null means not modelled, the same as p_on_time. */
+  readonly confidence: ConfidenceTier | null;
   readonly synthetic?: boolean;
   readonly created_at: string;
   readonly updated_at: string;
@@ -43,8 +46,8 @@ export interface IncidentTimelineEntry {
   readonly type: "event" | "delegation" | "finding" | "approval" | "receipt" | "plan_step";
   readonly summary: string;
   readonly source_link?: string;
-  readonly confidence?: ConfidenceTier;
-  readonly confidence_reason?: string;
+  readonly confidence?: ConfidenceTier | null;
+  readonly confidence_reason?: string | null;
   readonly metadata?: Record<string, unknown>;
 }
 
@@ -57,8 +60,14 @@ export interface IncidentDetail extends IncidentSummary {
       readonly step_id: string;
       readonly description: string;
       readonly status: string;
-      readonly assigned_to?: string;
+      readonly assigned_to?: string | null;
     }[];
+    /** Step diff against the previous plan revision; null when there is no earlier revision. */
+    readonly changes_from_previous?: {
+      readonly added: readonly string[];
+      readonly removed: readonly string[];
+      readonly changed: readonly string[];
+    } | null;
   };
 }
 

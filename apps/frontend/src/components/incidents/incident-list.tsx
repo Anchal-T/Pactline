@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { IncidentCard } from "./incident-card";
 import { IncidentFiltersBar } from "./incident-filters";
-import type { IncidentSummary, IncidentFilters, SortKey, SortOrder } from "@/types/incident";
+import type { IncidentSummary, IncidentFilters, IncidentStatus, SortKey, SortOrder } from "@/types/incident";
 import { apiGet } from "@/lib/api";
 import { useIncidentWebSocket } from "@/lib/websocket";
 import { cn } from "@/lib/utils";
@@ -29,9 +29,14 @@ export function IncidentList() {
     }
   }, []);
 
-  // Initial load
+  // Initial load, then a 15s poll while the tab is visible. The WebSocket below is subscribed but the API
+  // never broadcasts on /ws/incidents yet, so polling is what keeps the list current.
   useEffect(() => {
     fetchIncidents();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") fetchIncidents();
+    }, 15_000);
+    return () => clearInterval(timer);
   }, [fetchIncidents]);
 
   // WebSocket real-time updates
@@ -58,6 +63,12 @@ export function IncidentList() {
     }
     if (filters.severity && filters.severity.length > 0) {
       result = result.filter((i) => filters.severity!.includes(i.severity));
+    }
+    if (filters.status && filters.status.length > 0) {
+      result = result.filter((i) => filters.status!.includes(i.status));
+    }
+    if (filters.category && filters.category.length > 0) {
+      result = result.filter((i) => filters.category!.includes(i.equipment_type));
     }
 
     // Sort
@@ -88,6 +99,16 @@ export function IncidentList() {
 
     return result;
   }, [incidents, filters, sortKey, sortOrder]);
+
+  // Filter options come from the loaded data, so no value is offered that no incident has.
+  const statusOptions = useMemo(
+    () => [...new Set(incidents.map((i) => i.status))].sort() as IncidentStatus[],
+    [incidents]
+  );
+  const categoryOptions = useMemo(
+    () => [...new Set(incidents.map((i) => i.equipment_type))].sort(),
+    [incidents]
+  );
 
   // Containment counter (recovered vs at-risk)
   const containmentStats = useMemo(() => {
@@ -167,6 +188,8 @@ export function IncidentList() {
       <IncidentFiltersBar
         filters={filters}
         onFiltersChange={setFilters}
+        statusOptions={statusOptions}
+        categoryOptions={categoryOptions}
         sortKey={sortKey}
         sortOrder={sortOrder}
         onSortChange={(key, order) => {

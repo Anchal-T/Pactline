@@ -196,7 +196,7 @@ No spinner overlays (non-blocking).
 ## Known Limitations (Pre-Backend)
 
 - API endpoints not yet implemented → shows "Failed to load" or empty state
-- WebSocket not wired → uses polling (10s delay on updates)
+- `WS /ws/incidents` is subscribed but nothing on the API calls `wsManager.notify*`, so no pushes arrive. The dashboard polls `GET /api/incidents` every 15s while visible; the detail page polls every 10s.
 - Filters don't persist to URL (not in Phase 4 scope)
 - No optimistic updates (incident state changes wait for server roundtrip)
 
