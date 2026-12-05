@@ -159,7 +159,8 @@ function FieldRow({ match, sources }: { match: FieldMatch; sources: Map<string, 
       <div className="grid min-w-0 gap-0.5">
         <span className="t-label sm:hidden">Read</span>
         <p className={cn("t-mono break-words text-[0.8125rem]", match.observed === null ? "text-ink-3" : "text-ink")}>
-          {formatValue(match.observed, match.unit)}
+          {/* S9 returns an unconvertible reading as printed, so match.unit (the compared unit) does not describe it. */}
+          {formatValue(match.observed, match.unknown_reason === "UNIT_NOT_CONVERTIBLE" ? undefined : match.unit)}
         </p>
       </div>
       <div className="grid gap-1 sm:justify-items-end">

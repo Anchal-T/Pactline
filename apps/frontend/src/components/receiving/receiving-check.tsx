@@ -107,6 +107,15 @@ export function ReceivingCheck() {
   const resultRef = useRef<HTMLDivElement>(null);
   /** Every object URL this form created. Any that no longer belongs to a photo in state is revoked. */
   const createdUrls = useRef(new Set<string>());
+  /** Bumped on every edit to the PO line or units, so a reply for older inputs is dropped instead of shown. */
+  const inputsVersion = useRef(0);
+
+  // A recommendation describes exactly the inputs it was asked about: any edit clears it.
+  useEffect(() => {
+    inputsVersion.current += 1;
+    setResult(null);
+    setFailure(null);
+  }, [poLineId, units]);
 
   useEffect(() => {
     if (result) resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -187,6 +196,7 @@ export function ReceivingCheck() {
     setChecking(true);
     setFailure(null);
     setResult(null);
+    const askedFor = inputsVersion.current;
     try {
       const envelope = await apiPost<ReceivingEnvelope>(
         "/api/receiving/verify",
@@ -205,9 +215,13 @@ export function ReceivingCheck() {
         },
         { timeoutMs: CHECK_TIMEOUT_MS },
       );
+      if (askedFor !== inputsVersion.current) {
+        setNotices(["The delivery changed while it was being checked. Run the check again."]);
+        return;
+      }
       setResult(envelope);
     } catch (err) {
-      setFailure(apiMessage(err));
+      if (askedFor === inputsVersion.current) setFailure(apiMessage(err));
     } finally {
       setChecking(false);
     }
