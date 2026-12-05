@@ -5,6 +5,7 @@ import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
 import { actionReceipts, incidentActionProposals, incidentDecisionRecords, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
+import { currentOperatorApproval, operatorApprovalExpiry, operatorApprovalId, OPERATOR_PLAN_APPROVAL_SCOPE } from "./operator-approval.js";
 
 /*
  * Postgres implementation of the @pactline/incident-runtime storage ports (IncidentQueue, TaskQueue,
@@ -111,15 +112,16 @@ export class PostgresIncidentQueue {
           isNull(approvals.invalidatedAt),
         ),
       );
-    return rows
+    return Promise.all(rows
       .sort((a, b) => a.nextReviewAt!.getTime() - b.nextReviewAt!.getTime())
-      .map((row) => ({
-        row: toIncident(row, grants.filter((g) => g.incidentId === row.id), now),
+      .map(async (row) => ({
+        row: toIncident(row, grants.filter((g) => g.incidentId === row.id), now,
+          row.status === "AWAITING_APPROVAL" ? await grantedOperatorApprovalId(this.db, row, now) : null),
         token: row.leaseToken as SchedulerLeaseToken,
         owner,
         expires_at: expires,
         version: row.version,
-      }));
+      })));
   }
 
   /**
@@ -143,7 +145,10 @@ export class PostgresIncidentQueue {
           .from(approvals)
           .where(and(eq(approvals.incidentId, row.id), eq(approvals.outcome, "GRANTED"), isNull(approvals.invalidatedAt)))
           .for("share");
-        if (IncidentStateMachine.recheckTransition({ ...toIncident(row, grants, now), version: row.version }, next)) return "APPROVAL_INVALID";
+        const planApprovalId = row.status === "AWAITING_APPROVAL" && next.status === "EXECUTING"
+          ? await grantedOperatorApprovalId(tx, row, now)
+          : null;
+        if (IncidentStateMachine.recheckTransition({ ...toIncident(row, grants, now, planApprovalId), version: row.version }, next)) return "APPROVAL_INVALID";
       }
       const updated = await tx
         .update(incidents)
@@ -170,7 +175,7 @@ export class PostgresIncidentQueue {
             eq(incidents.version, lease.version),
           ),
         )
-        .returning({ id: incidents.id, projectId: incidents.projectId });
+        .returning({ id: incidents.id, projectId: incidents.projectId, subjectId: sql<string>`coalesce(${incidents.poLineId}, ${incidents.packageId})` });
       if (updated.length === 0) return "LEASE_LOST";
 
       if (tasks.length > 0) {
@@ -213,6 +218,13 @@ export class PostgresIncidentQueue {
           .values(records.map((r) => ({ recordId: r.id, incidentId: lease.row.id, kind: r.kind, body: r.body, recordedAt: now })))
           .onConflictDoNothing({ target: incidentDecisionRecords.recordId });
         for (const r of records) if (r.advances_plan_rev) await advancePlanRevision(tx, r.advances_plan_rev.subject_id, r.advances_plan_rev.plan_rev, now);
+        // Human plan decisions are represented in the existing approval queue, in this same commit.
+        // They use a dedicated scope and DRAFT class: a plan acknowledgement cannot authorize an external action.
+        for (const r of records) {
+          if (r.kind === "APPROVAL_REQUEST" && typeof r.body.approval_request_id === "string") {
+            await materializePlanApproval(tx, r, lease.row.id, updated[0]!.subjectId, now);
+          }
+        }
       }
       if (next.status !== lease.row.status) {
         await tx.insert(incidentAuditEvents).values({
@@ -292,8 +304,38 @@ export class PostgresIncidentQueue {
   }
 }
 
+/** Validate the persisted operator request against the just-committed current revisions before making it decidable. */
+async function materializePlanApproval(tx: Tx, record: DecisionRecordRow, incidentId: string, subjectId: string, now: Date): Promise<void> {
+  const body = record.body;
+  const [current] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).for("share");
+  const expiresAt = current && operatorApprovalExpiry(body, incidentId, subjectId, current, now);
+  if (!current || !expiresAt) throw new Error(`Stale or invalid operator approval request ${record.id}`);
+  await tx.insert(approvals).values({
+    id: operatorApprovalId(record.id),
+    incidentId,
+    // recovery_plan_id is a domain record ID, not necessarily present in recovery_plans (the runtime plan store is
+    // the committed decision record), so retain linkage through the request record ID and plan_rev pin instead.
+    recoveryPlanId: null,
+    scope: `${OPERATOR_PLAN_APPROVAL_SCOPE}${body.scope}`,
+    subjectId,
+    decision: "PENDING",
+    outcome: "PENDING",
+    requiredRole: "ENGINEER_OF_RECORD",
+    actionClass: "DRAFT",
+    requirementRev: current.requirementRev,
+    configRev: current.configRev,
+    offerRev: current.offerRev,
+    planRev: current.planRev,
+    scheduleRev: current.scheduleRev,
+    expiresAt,
+    evidenceRef: Array.isArray(body.evidence_refs) && typeof body.evidence_refs[0] === "string" ? body.evidence_refs[0] : null,
+    createdAt: now,
+    updatedAt: now,
+  }).onConflictDoNothing({ target: approvals.id });
+}
+
 /** The approval flags are derived the same way IncidentRepo.transitionIncident derives them. */
-function toIncident(row: IncidentRow, grants: (typeof approvals.$inferSelect)[], now: Date): SchedulerIncident {
+function toIncident(row: IncidentRow, grants: (typeof approvals.$inferSelect)[], now: Date, currentPlanApprovalId: string | null): SchedulerIncident {
   const live = grants.filter((g) => g.expiresAt && g.expiresAt > now);
   return {
     id: row.id as IncidentId,
@@ -306,11 +348,16 @@ function toIncident(row: IncidentRow, grants: (typeof approvals.$inferSelect)[],
     required_qty: Number(row.requiredQty),
     has_valid_waiver: live.some((g) => g.id === row.waiverApprovalId && g.scope === "accept_waiver" && g.grantedRole === "PROJECT_MANAGER"),
     has_schedule_disposition: row.scheduleDisposition !== null,
-    has_valid_approval: live.length > 0,
+    has_valid_approval: currentPlanApprovalId !== null && live.some((g) => g.id === currentPlanApprovalId),
     approval_expired: grants.length > 0 && live.length === 0,
     follow_ups: row.followUps,
     failures: row.reviewFailures,
   };
+}
+
+async function grantedOperatorApprovalId(db: Pick<DB, "select">, row: IncidentRow, now: Date): Promise<string | null> {
+  const approval = await currentOperatorApproval(db, row.id, row.poLineId ?? row.packageId, now);
+  return approval?.outcome === "GRANTED" ? approval.id : null;
 }
 
 export type SchedulerTaskStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "STALE" | "FAILED";

@@ -12,6 +12,8 @@ const RevisionSchema = z.object({
   promised_arrival_date: z.string(),
   observed_at: z.string(),
   source: z.string(),
+  source_event_id: z.string().nullable(),
+  source_version: z.number().nullable(),
   evidence_ref: z.string().nullable(),
   taint_status: z.string(),
 });
@@ -36,6 +38,7 @@ const LineSchema = z.object({
 
 const ViewSchema = z.object({
   source: z.enum(["RECORDED", "SANDBOX_FIXTURE"]),
+  replay_path: z.string().nullable(),
   generated_at: z.string(),
   stale_after_days: z.number(),
   lines: z.array(LineSchema),
@@ -107,7 +110,9 @@ function Tracker({ data }: { data: CommitmentsView }) {
       <div className="grid gap-3 text-[0.8125rem] text-ink-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {data.source === "SANDBOX_FIXTURE" ? (
-            <span className="rounded-[6px] px-2 py-1 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">Sandbox fixture data</span>
+            <span className="rounded-[6px] px-2 py-1 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">
+              Sandbox fixture data · replay path <span className="t-mono">{data.replay_path}</span>
+            </span>
           ) : (
             <span className="rounded-[6px] px-2 py-1 text-[0.75rem] text-ink-2 ring-1 ring-inset ring-line-strong">Recorded vendor commitments</span>
           )}
@@ -118,7 +123,10 @@ function Tracker({ data }: { data: CommitmentsView }) {
           </p>
         </div>
         {data.source === "SANDBOX_FIXTURE" && (
-          <p>Promises and receipts come from sandbox fixtures, not supplier records. Dates are as the fixture events state them.</p>
+          <p>
+            Promises and receipts come from the {data.replay_path} replay of the sandbox fixtures, not supplier records. Dates are as the
+            fixture events state them.
+          </p>
         )}
       </div>
 
@@ -208,7 +216,9 @@ function LineCard({ line }: { line: CommitmentLine }) {
                   </p>
                   <p className="text-ink-3">
                     Observed {formatInstant(revision.observed_at)} · <span className="t-mono">{revision.source}</span>
+                    {revision.source_version !== null && <> · version {revision.source_version}</>}
                   </p>
+                  {revision.evidence_ref && <EvidenceRef value={revision.evidence_ref} />}
                 </div>
               </li>
             ))}
@@ -216,6 +226,23 @@ function LineCard({ line }: { line: CommitmentLine }) {
         )}
       </div>
     </li>
+  );
+}
+
+/** The evidence a promise rests on: monospace, selectable in full, with a copy action. */
+function EvidenceRef({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => setCopied(false));
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[0.75rem]">
+      <span className="text-ink-3">Evidence</span>
+      <code className="t-mono min-w-0 break-all select-all rounded-[4px] bg-surface px-1.5 py-0.5 text-ink ring-1 ring-inset ring-line">{value}</code>
+      <button type="button" onClick={copy} className="rounded-[4px] px-1.5 py-0.5 text-ink-2 ring-1 ring-inset ring-line-strong hover:text-ink">
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
   );
 }
 

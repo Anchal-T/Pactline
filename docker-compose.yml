@@ -76,7 +76,7 @@ services:
     stop_grace_period: 25s
     environment:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required (key for the OpenAI-compatible LLM endpoint)}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       # Optional: unset means the code's own defaults apply.
       MODEL_EXTRACTION:

@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Vendors" };
 
 export default function VendorsPage() {
   return (
-    <Screen route={APP_ROUTES[6]!}>
+    <Screen route={APP_ROUTES.find((r) => r.href === "/vendors")!}>
       <CommitmentTracker />
     </Screen>
   );

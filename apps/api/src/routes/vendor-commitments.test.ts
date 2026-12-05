@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { buildCommitmentView, VENDOR_SILENCE_STALE_DAYS, type CommitmentLineInput } from "./vendor-commitments.js";
+import { buildCommitmentView, VENDOR_SILENCE_STALE_DAYS, type CommitmentLineInput, type CommitmentRevisionInput } from "./vendor-commitments.js";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-12-20T12:00:00Z");
 
-const revision = (promised: string, observed: string, taint = "verified") => ({
-  commitmentKind: "FORECAST", promisedArrivalDate: promised, observedAt: new Date(observed),
-  source: "test-source", evidenceRef: "test://ref", taintStatus: taint,
-});
+let seq = 0;
+const revision = (
+  promised: string,
+  observed: string,
+  overrides: Partial<CommitmentRevisionInput> = {},
+): CommitmentRevisionInput => {
+  seq += 1;
+  return {
+    id: `rev-${seq}`, commitmentKind: "FORECAST", promisedArrivalDate: promised, observedAt: new Date(observed),
+    recordedAt: new Date(observed), source: "test-source", sourceEventId: null, sourceVersion: null,
+    evidenceRef: "test://ref", taintStatus: "verified", ...overrides,
+  };
+};
 
 const line = (overrides: Partial<CommitmentLineInput> = {}): CommitmentLineInput => ({
   poLineId: "pol-1", poId: "po-1", vendor: { id: "v-1", name: "Vendor" }, packageId: "pkg-1", quantity: 2,
@@ -30,6 +39,21 @@ describe("buildCommitmentView", () => {
     })], NOW);
     expect(view!.revisions.map((r) => r.promised_arrival_date)).toEqual(["2027-01-04", "2027-01-07"]);
     expect(view!.latest_promised_date).toBe("2027-01-07");
+  });
+
+  it("lets a higher source_version win even when it was observed earlier", () => {
+    const base = { source: "sandbox-vendor-email", sourceEventId: "pump-forecast-001" };
+    const [view] = buildCommitmentView([line({
+      revisions: [
+        // v2 carries the vendor's later decision but a vendor clock that reads earlier than v1.
+        revision("2027-01-07", "2026-12-13T09:00:00Z", { ...base, sourceEventId: "pump-forecast-001-v2", sourceVersion: 2 }),
+        revision("2027-01-04", "2026-12-14T09:00:00Z", { ...base, sourceEventId: "pump-forecast-001-v1", sourceVersion: 1 }),
+      ],
+    })], NOW);
+    expect(view!.latest_promised_date).toBe("2027-01-07");
+    expect(view!.slip_days).toBe(10);
+    expect(view!.revisions.map((r) => r.source_version)).toEqual([1, 2]);
+    expect(view!.revisions.map((r) => r.source_event_id)).toEqual(["pump-forecast-001-v1", "pump-forecast-001-v2"]);
   });
 
   it("computes slip ratio as the share of consecutive revisions that moved the date later", () => {
@@ -65,7 +89,7 @@ describe("buildCommitmentView", () => {
   });
 
   it("passes untrusted taint status through unchanged", () => {
-    const [view] = buildCommitmentView([line({ revisions: [revision("2027-01-07", "2026-12-14T09:00:00Z", "untrusted")] })], NOW);
+    const [view] = buildCommitmentView([line({ revisions: [revision("2027-01-07", "2026-12-14T09:00:00Z", { taintStatus: "untrusted" })] })], NOW);
     expect(view!.revisions[0]!.taint_status).toBe("untrusted");
   });
 
