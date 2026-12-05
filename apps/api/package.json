@@ -25,6 +25,7 @@
     "zod": "^3.23.0"
   },
   "devDependencies": {
+    "@pactline/execution-gateway": "workspace:*",
     "@pactline/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",

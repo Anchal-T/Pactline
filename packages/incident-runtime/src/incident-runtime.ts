@@ -359,8 +359,11 @@ export class IncidentRuntime {
     }
 
     let outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
-    if (outcome === "APPROVAL_INVALID") {
-      plan = this.failure(incident, this.clock.now(), `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`);
+    if (outcome === "APPROVAL_INVALID" || outcome === "REQUEST_INVALID") {
+      const reason = outcome === "APPROVAL_INVALID"
+        ? `Approval behind ${incident.status} -> ${plan.next.status} no longer valid at commit`
+        : `Approval request for ${incident.status} -> ${plan.next.status} could not be made decidable`;
+      plan = this.failure(incident, this.clock.now(), reason);
       outcome = await s.incidents.commit(lease, this.clock.now(), plan.next, plan.actions, plan.tasks, plan.records);
     }
     if (outcome !== "COMMITTED") {

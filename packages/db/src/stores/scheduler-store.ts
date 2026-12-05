@@ -25,7 +25,7 @@ export interface SchedulerLease<T> {
   readonly version: number;
 }
 
-export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
+export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID" | "REQUEST_INVALID";
 
 export type SchedulerIncident = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
@@ -135,6 +135,23 @@ export class PostgresIncidentQueue {
     actions: readonly ActionProposalRecord[],
     tasks: readonly SchedulerTask[] = [],
     records: readonly DecisionRecordRow[] = [],
+  ): Promise<SchedulerCommitOutcome> {
+    try {
+      return await this.commitDecision(lease, now, next, actions, tasks, records);
+    } catch (error) {
+      // The whole transaction rolled back, so the lease is intact and the runtime can record a failed review.
+      if (error instanceof InvalidOperatorRequestError) return "REQUEST_INVALID";
+      throw error;
+    }
+  }
+
+  private async commitDecision(
+    lease: SchedulerLease<SchedulerIncident>,
+    now: Date,
+    next: SchedulerIncident,
+    actions: readonly ActionProposalRecord[],
+    tasks: readonly SchedulerTask[],
+    records: readonly DecisionRecordRow[],
   ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
       if (next.status !== lease.row.status) {
@@ -304,12 +321,18 @@ export class PostgresIncidentQueue {
   }
 }
 
+class InvalidOperatorRequestError extends Error {
+  constructor(recordId: string) {
+    super(`Stale or invalid operator approval request ${recordId}`);
+  }
+}
+
 /** Validate the persisted operator request against the just-committed current revisions before making it decidable. */
 async function materializePlanApproval(tx: Tx, record: DecisionRecordRow, incidentId: string, subjectId: string, now: Date): Promise<void> {
   const body = record.body;
   const [current] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).for("share");
   const expiresAt = current && operatorApprovalExpiry(body, incidentId, subjectId, current, now);
-  if (!current || !expiresAt) throw new Error(`Stale or invalid operator approval request ${record.id}`);
+  if (!current || !expiresAt) throw new InvalidOperatorRequestError(record.id);
   await tx.insert(approvals).values({
     id: operatorApprovalId(record.id),
     incidentId,
@@ -320,7 +343,7 @@ async function materializePlanApproval(tx: Tx, record: DecisionRecordRow, incide
     subjectId,
     decision: "PENDING",
     outcome: "PENDING",
-    requiredRole: "ENGINEER_OF_RECORD",
+    requiredRole: body.required_role as string,
     actionClass: "DRAFT",
     requirementRev: current.requirementRev,
     configRev: current.configRev,
