@@ -248,18 +248,25 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ### 4B — Incident Dashboard (Main View)
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/incidents`: severity, status, package, countdown to need date, **P(on-time)**, confidence tier
+  - Done (ANC-44/45): severity, status, package, need date and countdown come from the DB. P(on-time) and confidence come only from the latest COMPLETED S1 delivery-risk task (`specialist_tasks`, role `S1_DELIVERY_RISK`, read by `s1Assessment` in [`incident-views.ts`](../packages/db/src/stores/incident-views.ts)). With no such result both are `null` and the UI shows "Not modelled". If the result's pinned revisions no longer match the subject's current ones (same rule as the recovery route), both are withheld, `p_on_time_stale` is true and the UI shows "Outdated, re-run S1". A result that completed before the incident's latest reopen (audit transition from MITIGATED or CLOSED to INVESTIGATING) is stale too, because a reopen does not always bump a pin. Tiers map CERTAIN / PROBABLE / POSSIBLE / INSUFFICIENT_EVIDENCE to HIGH / MEDIUM / LOW / ABSTAINED. Without `DATABASE_URL` the route returns an empty list, not a fixture. The mapping has unit tests; the DB read has no automated test.
 - ✅ **[M]** Filter by status, severity, equipment category; sort by urgency / severity / updated
-- ✅ **[M]** Real-time via `WS /ws/incidents`
+  - Done (ANC-44/45): status and category chips are built from the loaded incidents (category = `equipment_packages.type`), alongside the severity chips.
+- 🟡 **[M]** Real-time via `WS /ws/incidents`
+  - Not real: nothing calls `wsManager.notify*`, so no update is pushed. The dashboard polls `GET /api/incidents` every 15s while the tab is visible (fallback). The hook stays subscribed, so a future broadcaster would also work. Updates lag by up to 15s.
 - ✅ **[S]** Containment counter ("1 of 3 packages at risk recovered") computed from state, not scripted
-- ✅ **[M]** **Unslop check**
+  - Computed in the client from the loaded incidents: CRITICAL incidents that are MITIGATED or CLOSED.
+- 🟡 **[M]** **Unslop check** *(ANC-44/45: not re-run after the status and category chips and the "Not modelled" states.)*
 
 ### 4C — Incident Detail & Timeline
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/incidents/{id}` timeline: events, delegations, findings, approvals, receipts
-- ✅ **[M]** Each entry: timestamp, type, summary, source link, confidence tier + reason
+  - Done (ANC-44/45): audit events, specialist delegations (`specialist_tasks`), findings from their completed envelopes, approvals (`approvals`) and action receipts (`action_receipts`). Each kind is capped at the 200 newest, then merged and sorted by time. APPROVAL_REQUEST decision records are shown through their `approvals` row, not twice.
+- 🟡 **[M]** Each entry: timestamp, type, summary, source link, confidence tier + reason
+  - Timestamp, type and summary are real. Confidence and reason come from the task envelope, on delegations and findings only; audit, approval and receipt entries have none. Source link is `null` for every entry, so no "View source" link is live yet.
 - ✅ **[M]** Plan steps with version diff on replan
+  - Done (ANC-44/45): `changes_from_previous` lists steps added, removed or changed (matched by step_id) against the previous PLAN decision record. A plan from the legacy `recovery_plans` table has no diff.
 - ⬜ **[S]** Disagreement card (two citations side by side)
 - ⬜ **[S]** "What did we believe on <date>?" time slider over bi-temporal facts
-- ✅ **[M]** **Unslop check**
+- 🟡 **[M]** **Unslop check** *(ANC-44/45: not re-run for these changes.)*
 
 ### 4D — Schedule Impact & Risk
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/schedule/impact/{incident_id}`: Gantt with affected (red), float consumed (amber), critical path

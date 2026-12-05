@@ -151,13 +151,15 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
               <p className="text-[0.8125rem]">P(on-time)</p>
             </div>
             <div className="flex flex-wrap items-baseline gap-2">
-              <p className={cn("t-numeral text-ink", incident.p_on_time === null ? "text-sm" : "text-[1.75rem]")}>{incident.p_on_time === null ? "Not estimated" : `${Math.round(incident.p_on_time * 100)}%`}</p>
-              <span className={cn(
-                "rounded-full px-1.5 py-0.5 text-xs",
-                incident.confidence === "HIGH" ? "bg-pass/10 text-pass" :
-                  incident.confidence === "MEDIUM" ? "bg-unknown/10 text-unknown" :
-                    incident.confidence === "ABSTAINED" ? "bg-surface-2 text-ink-3" : "bg-fail/10 text-fail"
-              )}>{incident.confidence.toLowerCase()}</span>
+              <p className={cn("t-numeral text-ink", incident.p_on_time === null ? "text-sm" : "text-[1.75rem]")}>{incident.p_on_time === null ? (incident.p_on_time_stale ? "Outdated, re-run S1" : "Not modelled") : `${Math.round(incident.p_on_time * 100)}%`}</p>
+              {incident.confidence !== null && (
+                <span className={cn(
+                  "rounded-full px-1.5 py-0.5 text-xs",
+                  incident.confidence === "HIGH" ? "bg-pass/10 text-pass" :
+                    incident.confidence === "MEDIUM" ? "bg-unknown/10 text-unknown" :
+                      incident.confidence === "ABSTAINED" ? "bg-surface-2 text-ink-3" : "bg-fail/10 text-fail"
+                )}>{incident.confidence.toLowerCase()}</span>
+              )}
             </div>
           </div>
 
@@ -194,6 +196,24 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
               </p>
               <span className="t-mono text-ink-3">{incident.current_plan.plan_id}</span>
             </div>
+            {incident.current_plan.changes_from_previous === null || incident.current_plan.changes_from_previous === undefined ? (
+              <p className="text-[0.8125rem] text-ink-3 mb-4">No earlier revision to compare</p>
+            ) : (
+              <div className="mb-4 grid gap-1 text-[0.8125rem] text-ink-2">
+                {incident.current_plan.changes_from_previous.added.map((d) => (
+                  <p key={`added-${d}`}>Added: {d}</p>
+                ))}
+                {incident.current_plan.changes_from_previous.removed.map((d) => (
+                  <p key={`removed-${d}`}>Removed: {d}</p>
+                ))}
+                {incident.current_plan.changes_from_previous.changed.map((d) => (
+                  <p key={`changed-${d}`}>Changed: {d}</p>
+                ))}
+                {[...incident.current_plan.changes_from_previous.added, ...incident.current_plan.changes_from_previous.removed, ...incident.current_plan.changes_from_previous.changed].length === 0 && (
+                  <p>No step changes from the previous revision</p>
+                )}
+              </div>
+            )}
             <div className="grid gap-2">
               {incident.current_plan.steps.map((step, index) => (
                 <div
