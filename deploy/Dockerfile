@@ -14,6 +14,7 @@ COPY packages ./packages
 COPY scripts/bundle-backend.mjs ./scripts/
 COPY data/fixtures/demo-events ./data/fixtures/demo-events
 COPY data/fixtures/equipment-packages.json ./data/fixtures/
+COPY data/fixtures/project-schedule.json ./data/fixtures/
 COPY data/market-reports ./data/market-reports
 COPY data/eval/lead-time ./data/eval/lead-time
 # The store is a BuildKit cache mount, so repeat builds do not re-download packages. Only what the backend and the

@@ -225,6 +225,9 @@ importers:
       '@pactline/incident-runtime':
         specifier: workspace:*
         version: link:../../packages/incident-runtime
+      '@pactline/schedule-engine':
+        specifier: workspace:*
+        version: link:../../packages/schedule-engine
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2

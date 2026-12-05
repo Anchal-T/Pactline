@@ -48,3 +48,5 @@ for (const directory of ["fixtures/demo-events", "market-reports", "eval/lead-ti
 }
 // The vendor commitment tracker's sandbox view reads the PO-line baseline from this file.
 copyFileSync(join(root, "data", "fixtures", "equipment-packages.json"), join(out, "data", "fixtures", "equipment-packages.json"));
+// The schedule impact view reads the baseline schedule from this file.
+copyFileSync(join(root, "data", "fixtures", "project-schedule.json"), join(out, "data", "fixtures", "project-schedule.json"));
