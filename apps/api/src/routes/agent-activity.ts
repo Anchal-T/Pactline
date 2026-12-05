@@ -7,7 +7,7 @@
 // WS /ws/agent-activity: there is no live agent-activity stream yet (ws/incidents.ts is an empty stub), so nothing is
 // emitted from here and no mock entries exist.
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNotNull, like, not, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, like, not, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { ModelUsageSchema, type ModelUsage } from "@pactline/domain";
 import {
@@ -21,7 +21,13 @@ import {
   type DB,
 } from "@pactline/db";
 
+import { rateLimit, TokenBucketLimiter } from "../rate-limit.js";
+
 export const agentActivityRoute = new Hono();
+
+/** 30 requests a minute per actor across both activity endpoints. Each call runs six sub-queries over the tables. */
+const activityLimiter = new TokenBucketLimiter(30, 30 / 60);
+const activityRateLimit = rateLimit(activityLimiter, (c) => c.get("principal")?.actor ?? "anonymous");
 
 export const ACTIVITY_KINDS = [
   "EVENT_RECEIVED",
@@ -62,7 +68,7 @@ export interface EventRow {
   type: string;
   subjectId: string;
   source: string;
-  receivedAt: Date;
+  receivedAt: Date | string;
   triggerPending: boolean;
   incidentId: string | null;
 }
@@ -72,15 +78,15 @@ export interface TaskRow {
   role: string;
   objective: string;
   status: string;
-  createdAt: Date;
-  completedAt: Date | null;
+  createdAt: Date | string;
+  completedAt: Date | string | null;
   resultEnvelope: unknown;
 }
 export interface DecisionRow {
   recordId: string;
   incidentId: string;
   kind: string;
-  recordedAt: Date;
+  recordedAt: Date | string;
 }
 export interface ReceiptRow {
   receiptId: string;
@@ -90,7 +96,7 @@ export interface ReceiptRow {
   incidentId: string | null;
   recipient: string | null;
   subjectId: string | null;
-  createdAt: Date;
+  createdAt: Date | string;
 }
 export interface ApprovalRow {
   id: string;
@@ -98,7 +104,9 @@ export interface ApprovalRow {
   scope: string;
   outcome: string;
   decidedBy: string | null;
-  decidedAt: Date;
+  grantedBy: string | null;
+  decidedAt: Date | string | null;
+  grantedAt: Date | string | null;
 }
 export interface AuditRow {
   id: string;
@@ -107,7 +115,7 @@ export interface AuditRow {
   toStatus: string | null;
   actor: string;
   reason: string | null;
-  occurredAt: Date;
+  occurredAt: Date | string;
 }
 
 const TASK_VERB: Record<string, string> = {
@@ -119,7 +127,24 @@ const TASK_VERB: Record<string, string> = {
   CANCELLED: "cancelled",
 };
 
-const iso = (d: Date): string => d.toISOString();
+/**
+ * Pure: a timestamp from the driver as a Date. node-postgres hands raw SQL timestamps back as text such as
+ * "2026-12-05 10:00:00.123+00", which is not ISO and is not parsed by Date for every offset form, so it is normalised here.
+ */
+export function decodeDbDate(value: Date | string): Date {
+  if (value instanceof Date) return value;
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|([+-])(\d{2})(?::?(\d{2}))?)?$/i.exec(value.trim());
+  if (!m) throw new Error(`Unrecognised database timestamp: ${value}`);
+  const [, day, time, fraction = "0", zone = "Z", sign, hours, minutes = "00"] = m;
+  const offset = zone.toUpperCase() === "Z" ? "Z" : `${sign}${hours}:${minutes}`;
+  const date = new Date(`${day}T${time}.${fraction.padEnd(3, "0").slice(0, 3)}${offset}`);
+  if (Number.isNaN(date.getTime())) throw new Error(`Unrecognised database timestamp: ${value}`);
+  return date;
+}
+
+const decodeNullableDbDate = (value: Date | string | null): Date | null => (value === null ? null : decodeDbDate(value));
+
+const iso = (d: Date | string): string => decodeDbDate(d).toISOString();
 
 export function mapEventRow(row: EventRow): ActivityEntry {
   return {
@@ -216,15 +241,28 @@ export function mapReceiptRow(row: ReceiptRow): ActivityEntry {
   };
 }
 
+/** Pure: the time an approval was decided, or granted when no decision time was written (a repository grant). */
+export function approvalTime(row: Pick<ApprovalRow, "decidedAt" | "grantedAt">): Date | string | null {
+  return row.decidedAt ?? row.grantedAt;
+}
+
+/** Pure: the decider, falling back to the granting actor. */
+export function approvalActor(row: Pick<ApprovalRow, "decidedBy" | "grantedBy">): string | null {
+  return row.decidedBy ?? row.grantedBy;
+}
+
 export function mapApprovalRow(row: ApprovalRow): ActivityEntry {
+  const time = approvalTime(row);
+  if (time === null) throw new Error(`approval ${row.id} has neither a decision nor a grant time`);
+  const actor = approvalActor(row);
   return {
     id: `appr-${row.id}`,
-    at: iso(row.decidedAt),
+    at: iso(time),
     kind: "APPROVAL",
     role: null,
     action: row.scope,
     incident_id: row.incidentId,
-    summary: `Approval ${row.outcome.toLowerCase()} for ${row.scope}${row.decidedBy ? ` by ${row.decidedBy}` : ""}`,
+    summary: `Approval ${row.outcome.toLowerCase()} for ${row.scope}${actor ? ` by ${actor}` : ""}`,
     status: row.outcome,
     model: null,
     cost_usd: null,
@@ -371,6 +409,40 @@ export function eventRelatesToIncident(
     || (event.subjectType === "POLine" && incident.poLineId !== null && event.subjectId === incident.poLineId);
 }
 
+/** An incident as the event resolver sees it. */
+export interface IncidentLink {
+  id: string;
+  triggerEventId: string | null;
+  poLineId: string | null;
+  createdAt: Date | string;
+}
+
+/**
+ * Pure: the incident an event is shown under. With a requested incident, that incident (or null when the event does not
+ * relate to it). Otherwise the exact trigger incident wins; failing that, the most recently created incident on the
+ * same PO line. The SQL in eventEntries applies this order.
+ */
+export function resolveEventIncident(
+  event: { eventId: string; subjectType: string; subjectId: string },
+  incidents: IncidentLink[],
+  requestedId?: string,
+): string | null {
+  if (requestedId !== undefined) {
+    const requested = incidents.find((i) => i.id === requestedId);
+    return requested && eventRelatesToIncident(event, requested) ? requestedId : null;
+  }
+  const trigger = incidents.find((i) => i.triggerEventId === event.eventId);
+  if (trigger) return trigger.id;
+  const sameLine = incidents
+    .filter((i) => event.subjectType === "POLine" && i.poLineId !== null && i.poLineId === event.subjectId)
+    .sort((a, b) => {
+      const byCreated = decodeDbDate(b.createdAt).getTime() - decodeDbDate(a.createdAt).getTime();
+      if (byCreated !== 0) return byCreated;
+      return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+    });
+  return sameLine[0]?.id ?? null;
+}
+
 export interface ActivityStats {
   total_entries: number;
   window: { limit: number; truncated: boolean };
@@ -414,7 +486,10 @@ export function buildActivityStats(entries: ActivityEntry[], truncated: boolean)
 // Each source orders by (at, id). `at` is truncated to milliseconds, matching the ISO strings the mappers emit, and
 // `id` is the entry id (source prefix plus key) compared bytewise (COLLATE "C"), matching compareEntries.
 
-const atMs = (col: AnyPgColumn | SQL) => sql<Date>`date_trunc('milliseconds', ${col})`;
+const atMs = (col: AnyPgColumn | SQL) =>
+  sql`date_trunc('milliseconds', ${col})`.mapWith(decodeDbDate) as SQL<Date>;
+const nullableAtMs = (col: AnyPgColumn | SQL) =>
+  sql`date_trunc('milliseconds', ${col})`.mapWith(decodeNullableDbDate) as SQL<Date | null>;
 const entryId = (prefix: string, col: AnyPgColumn) => sql<string>`((${prefix}::text || ${col}::text) COLLATE "C")`;
 
 /** Keyset condition for a page after the cursor: (at, id) strictly older than the cursor. */
@@ -428,9 +503,16 @@ async function eventEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
   if (f.role || !sourceAdmits(f, SOURCE_KINDS.events)) return [];
   const at = atMs(domainEvents.receivedAt);
   const id = entryId("evt-", domainEvents.eventId);
-  // Display: the trigger incident, or the incident on the same PO line for POLine events.
-  const incidentId = sql<string | null>`(select min(i.id) from incidents i where i.trigger_event_id = ${domainEvents.eventId} or (${domainEvents.subjectType} = 'POLine' and i.po_line_id = ${domainEvents.subjectId}))`;
-  // Filter: the same relation as eventRelatesToIncident, evaluated for every incident that matches the filter.
+  // Display: the requested incident when filtering (the WHERE admits only events related to it); otherwise the exact
+  // trigger incident, else the most recently created incident on the same PO line. Mirrors resolveEventIncident.
+  const incidentId = f.incident_id
+    ? sql<string | null>`${f.incident_id}::text`
+    : sql<string | null>`coalesce(
+        (select i.id from incidents i where i.trigger_event_id = ${domainEvents.eventId}
+           order by i.created_at desc, i.id collate "C" desc limit 1),
+        (select i.id from incidents i where ${domainEvents.subjectType} = 'POLine' and i.po_line_id = ${domainEvents.subjectId}
+           order by i.created_at desc, i.id collate "C" desc limit 1))`;
+  // Filter: the same relation as eventRelatesToIncident, for the requested incident.
   const incidentFilter = f.incident_id
     ? sql`(${domainEvents.eventId} in (select i.trigger_event_id from incidents i where i.id = ${f.incident_id}) or (${domainEvents.subjectType} = 'POLine' and ${domainEvents.subjectId} in (select i.po_line_id from incidents i where i.id = ${f.incident_id})))`
     : undefined;
@@ -468,7 +550,7 @@ async function taskEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
       objective: specialistTasks.objective,
       status: specialistTasks.status,
       createdAt: atMs(specialistTasks.createdAt),
-      completedAt: sql<Date | null>`date_trunc('milliseconds', ${specialistTasks.completedAt})`,
+      completedAt: nullableAtMs(specialistTasks.completedAt),
       resultEnvelope: specialistTasks.resultEnvelope,
     })
     .from(specialistTasks)
@@ -533,7 +615,8 @@ async function receiptEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> 
 
 async function approvalEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
   if (f.role || !sourceAdmits(f, SOURCE_KINDS.approvals)) return [];
-  const at = atMs(approvals.decidedAt);
+  // A repository grant sets granted_at/granted_by and leaves decided_* empty, so the time and actor fall back to the grant.
+  const at = atMs(sql`coalesce(${approvals.decidedAt}, ${approvals.grantedAt})`);
   const id = entryId("appr-", approvals.id);
   const rows = await db
     .select({
@@ -542,12 +625,14 @@ async function approvalEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]>
       scope: approvals.scope,
       outcome: approvals.outcome,
       decidedBy: approvals.decidedBy,
-      decidedAt: at,
+      grantedBy: approvals.grantedBy,
+      decidedAt: nullableAtMs(approvals.decidedAt),
+      grantedAt: nullableAtMs(approvals.grantedAt),
     })
     .from(approvals)
     .where(and(
       inArray(approvals.outcome, ["GRANTED", "REJECTED"]),
-      isNotNull(approvals.decidedAt),
+      or(isNotNull(approvals.decidedAt), isNotNull(approvals.grantedAt)),
       afterCursor(at, id, f.before),
       f.action ? eq(approvals.scope, f.action) : undefined,
       f.incident_id ? eq(approvals.incidentId, f.incident_id) : undefined,
@@ -603,7 +688,7 @@ export async function loadFeed(db: DB, f: FeedFilters): Promise<{ entries: Activ
 const UNAVAILABLE_MESSAGE =
   "The agent activity log reads recorded runs and needs the database. DATABASE_URL is not set, so no activity is shown.";
 
-agentActivityRoute.get("/activity", async (c) => {
+agentActivityRoute.get("/activity", activityRateLimit, async (c) => {
   const parsed = parseFeedQuery(c.req.query());
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
@@ -632,7 +717,7 @@ agentActivityRoute.get("/activity", async (c) => {
   });
 });
 
-agentActivityRoute.get("/activity/stats", async (c) => {
+agentActivityRoute.get("/activity/stats", activityRateLimit, async (c) => {
   const parsed = parseFeedQuery({ ...c.req.query(), limit: String(STATS_WINDOW), before: undefined });
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 

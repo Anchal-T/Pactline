@@ -3,8 +3,10 @@ import {
   buildActivityStats,
   compareEntries,
   decodeCursor,
+  decodeDbDate,
   encodeCursor,
   eventRelatesToIncident,
+  resolveEventIncident,
   isOlderThanCursor,
   mergePage,
   SOURCE_KINDS,
@@ -91,7 +93,7 @@ describe("row mappers", () => {
   });
 
   it("maps granted and rejected approvals at their decision time", () => {
-    const e = mapApprovalRow({ id: "ap-1", incidentId: "inc-1", scope: "SUBSTITUTION", outcome: "REJECTED", decidedBy: "reviewer", decidedAt: T });
+    const e = mapApprovalRow({ id: "ap-1", incidentId: "inc-1", scope: "SUBSTITUTION", outcome: "REJECTED", decidedBy: "reviewer", grantedBy: null, decidedAt: T, grantedAt: null });
     expect(e).toMatchObject({ kind: "APPROVAL", status: "REJECTED", at: "2026-12-05T10:00:00.000Z", incident_id: "inc-1" });
     expect(e.summary).toBe("Approval rejected for SUBSTITUTION by reviewer");
   });
@@ -262,5 +264,85 @@ describe("incident filter (ANC-50 review: later events)", () => {
     expect(eventRelatesToIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-8" }, incident)).toBe(false);
     expect(eventRelatesToIncident({ eventId: "evt-y", subjectType: "Package", subjectId: "pol-7" }, incident)).toBe(false);
     expect(eventRelatesToIncident({ eventId: "evt-z", subjectType: "POLine", subjectId: "pol-7" }, { triggerEventId: "evt-open", poLineId: null })).toBe(false);
+  });
+});
+
+describe("driver timestamps (ANC-50 review: raw SQL returns text)", () => {
+  it("decodes the node-postgres text form with a short offset", () => {
+    expect(decodeDbDate("2026-12-05 10:00:00.123+00").toISOString()).toBe("2026-12-05T10:00:00.123Z");
+  });
+
+  it("decodes other offsets, missing fractions, and passes Date objects through", () => {
+    expect(decodeDbDate("2026-12-05 15:30:00+05:30").toISOString()).toBe("2026-12-05T10:00:00.000Z");
+    expect(decodeDbDate("2026-12-05 10:00:00-0500").toISOString()).toBe("2026-12-05T15:00:00.000Z");
+    expect(decodeDbDate("2026-12-05 10:00:00.5+00").toISOString()).toBe("2026-12-05T10:00:00.500Z");
+    expect(decodeDbDate(T)).toBe(T);
+  });
+
+  it("throws on text that is not a timestamp", () => {
+    expect(() => decodeDbDate("yesterday")).toThrow(/Unrecognised database timestamp/);
+  });
+
+  it("maps a row whose times arrive as text", () => {
+    const e = mapEventRow({
+      id: "row", eventId: "evt-text", type: "T", subjectId: "pol-1", source: "s",
+      receivedAt: "2026-12-05 10:00:00.123+00", triggerPending: false, incidentId: null,
+    });
+    expect(e.at).toBe("2026-12-05T10:00:00.123Z");
+  });
+});
+
+describe("resolveEventIncident (ANC-50 review: wrong incident)", () => {
+  const event = { eventId: "evt-open", subjectType: "POLine", subjectId: "pol-7" };
+  const older = { id: "inc-old", triggerEventId: "evt-older", poLineId: "pol-7", createdAt: "2026-12-01T00:00:00Z" };
+  const newer = { id: "inc-new", triggerEventId: "evt-open", poLineId: "pol-7", createdAt: "2026-12-05T00:00:00Z" };
+
+  it("prefers the exact trigger match over an older incident on the same PO line", () => {
+    expect(resolveEventIncident(event, [older, newer])).toBe("inc-new");
+  });
+
+  it("falls back to the most recently created incident on the same PO line", () => {
+    const later = { id: "inc-later", triggerEventId: "evt-else", poLineId: "pol-7", createdAt: "2026-12-09T00:00:00Z" };
+    const laterEvent = { eventId: "evt-vendor-update", subjectType: "POLine", subjectId: "pol-7" };
+    expect(resolveEventIncident(laterEvent, [older, newer, later])).toBe("inc-later");
+  });
+
+  it("returns null for an unrelated event", () => {
+    expect(resolveEventIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-9" }, [older, newer])).toBeNull();
+  });
+
+  it("keeps the requested incident when filtering, even when a different incident is the trigger", () => {
+    expect(resolveEventIncident(event, [older, newer], "inc-old")).toBe("inc-old");
+  });
+
+  it("returns null when the filter names an incident the event does not relate to", () => {
+    expect(resolveEventIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-9" }, [older, newer], "inc-old")).toBeNull();
+  });
+});
+
+describe("approvals written by a repository grant (ANC-50 review: grants disappear)", () => {
+  const grantedAt = new Date("2026-12-05T09:00:00Z");
+  it("uses the grant time and granting actor when no decision was written", () => {
+    const e = mapApprovalRow({
+      id: "ap-grant", incidentId: "inc-1", scope: "SUBSTITUTION", outcome: "GRANTED",
+      decidedBy: null, grantedBy: "approver", decidedAt: null, grantedAt,
+    });
+    expect(e).toMatchObject({ kind: "APPROVAL", at: "2026-12-05T09:00:00.000Z", status: "GRANTED", incident_id: "inc-1" });
+    expect(e.summary).toBe("Approval granted for SUBSTITUTION by approver");
+  });
+
+  it("prefers the decision time and actor when both are present", () => {
+    const e = mapApprovalRow({
+      id: "ap-both", incidentId: null, scope: "WAIVER", outcome: "GRANTED",
+      decidedBy: "reviewer", grantedBy: "approver", decidedAt: new Date("2026-12-06T09:00:00Z"), grantedAt,
+    });
+    expect(e.at).toBe("2026-12-06T09:00:00.000Z");
+    expect(e.summary).toBe("Approval granted for WAIVER by reviewer");
+  });
+
+  it("throws rather than inventing a time when neither was written", () => {
+    expect(() => mapApprovalRow({
+      id: "ap-none", incidentId: null, scope: "X", outcome: "GRANTED", decidedBy: null, grantedBy: null, decidedAt: null, grantedAt: null,
+    })).toThrow(/neither a decision nor a grant time/);
   });
 });
