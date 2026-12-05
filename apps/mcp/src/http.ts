@@ -140,3 +140,18 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
 function sendJsonRpcError(res: ServerResponse, status: number, code: number, message: string): void {
   sendJson(res, status, { jsonrpc: "2.0", error: { code, message }, id: null });
 }
+
+const LOOPBACK_BIND_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+/**
+ * The interface the HTTP server listens on. Loopback unless MCP_BIND_HOST says otherwise, and a non-loopback bind
+ * requires a bearer token: the Host/Origin checks only stop browsers, so any other client on the network could
+ * otherwise call every tool.
+ */
+export function resolveBindHost(bindHost: string | undefined, authToken: string | undefined): string {
+  const host = bindHost?.trim() || "127.0.0.1";
+  if (!LOOPBACK_BIND_HOSTS.has(host.toLowerCase()) && !authToken) {
+    throw new Error(`MCP_BIND_HOST=${host} exposes /mcp beyond this machine; set MCP_AUTH_TOKEN as well.`);
+  }
+  return host;
+}

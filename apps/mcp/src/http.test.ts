@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMcpHttpServer, bearerMatches, hostWithoutPort } from "./http.js";
+import { createMcpHttpServer, bearerMatches, hostWithoutPort, resolveBindHost } from "./http.js";
 import { createServer } from "./server.js";
 
 const servers: { close: () => void }[] = [];
@@ -157,6 +157,16 @@ describe("DNS rebinding protection on /mcp", () => {
     expect(listed.status).toBe(200);
     const noOrigin = await rawPost(port, { Host: `localhost:${port}` }, initialize);
     expect(noOrigin.status).toBe(200);
+  });
+
+  it("binds loopback by default and refuses a wider bind without a token", () => {
+    expect(resolveBindHost(undefined, undefined)).toBe("127.0.0.1");
+    expect(resolveBindHost("", undefined)).toBe("127.0.0.1");
+    expect(resolveBindHost("::1", undefined)).toBe("::1");
+    expect(resolveBindHost("localhost", undefined)).toBe("localhost");
+    expect(() => resolveBindHost("0.0.0.0", undefined)).toThrow(/MCP_AUTH_TOKEN/);
+    expect(() => resolveBindHost("10.0.0.5", undefined)).toThrow(/MCP_AUTH_TOKEN/);
+    expect(resolveBindHost("0.0.0.0", "secret")).toBe("0.0.0.0");
   });
 
   it("normalises Host headers by dropping the port and lower-casing", () => {

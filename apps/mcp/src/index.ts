@@ -3,7 +3,7 @@
 // All tools return structured JSON with confidence scores + source citations
 // Never makes things up — UNKNOWN when evidence is missing
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createMcpHttpServer } from "./http.js";
+import { createMcpHttpServer, resolveBindHost } from "./http.js";
 import { countRegisteredTools, createServer } from "./server.js";
 
 const DEFAULT_HTTP_PORT = 3100;
@@ -37,8 +37,10 @@ if (httpRequested()) {
     allowedHosts: envList("MCP_ALLOWED_HOSTS"),
     allowedOrigins: envList("MCP_ALLOWED_ORIGINS"),
   });
-  httpServer.listen(port, () => {
-    console.error(`Pactline MCP server listening on http://localhost:${port}/mcp${authToken ? " (bearer auth on)" : ""}`);
+  const bindHost = resolveBindHost(process.env.MCP_BIND_HOST, authToken);
+  httpServer.listen(port, bindHost, () => {
+    const shown = bindHost.includes(":") ? `[${bindHost}]` : bindHost;
+    console.error(`Pactline MCP server listening on http://${shown}:${port}/mcp${authToken ? " (bearer auth on)" : " (no auth; loopback only)"}`);
   });
 } else {
   await createServer().connect(new StdioServerTransport());
