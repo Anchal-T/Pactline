@@ -301,7 +301,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
   - Still to do: reliability diagram (no evaluation writes predicted-P(on-time)/outcome pairs to the scorecard) and a selective-accuracy *curve* (S2/S3 reports have no per-prediction confidence, so only one operating point exists). `eval/out/` is git-ignored, so a deployed UI shows the empty state until a frozen scorecard is shipped or `PACTLINE_SCORECARD_PATH` is set. Unslop: see the 4F note (one run covered 4F, 4G and 4J).
 
 ### 4K — Receiving Check (new)
-- ⬜ 👤 ___________ **[X]** Upload nameplate photo → S9 result card (mobile-friendly)
+- ✅ 👤 ___________ **[X]** Upload nameplate photo → S9 result card (mobile-friendly). Read-only `POST /api/receiving/verify` ([route](apps/api/src/routes/receiving.ts), [tests](apps/api/src/routes/receiving.test.ts)); `/receiving` page ([page](apps/frontend/src/app/(app)/receiving/page.tsx), [form](apps/frontend/src/components/receiving/receiving-check.tsx), [result card](apps/frontend/src/components/receiving/receiving-result.tsx)). Photo-only uploads stay HOLD until an OCR transcript is supplied (S9 rule).
 
 ---
 
