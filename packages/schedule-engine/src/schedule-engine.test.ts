@@ -204,6 +204,28 @@ describe("milestones and negative lags", () => {
   });
 });
 
+describe("analyzeDelay projectedConstraints", () => {
+  it("applies the constraint to the projected schedule only, leaving the baseline as planned", () => {
+    const network: ScheduleNetwork = {
+      startDate: "2026-11-30",
+      calendar: CALENDAR,
+      activities: [
+        { id: id("a"), durationWorkdays: 1 },
+        { id: id("b"), durationWorkdays: 1 },
+      ],
+      dependencies: [{ predecessorId: id("a"), successorId: id("b") }],
+    };
+    const baselineStart = computeSchedule(network).activities.get(id("b"))!.earlyStart;
+
+    const impact = analyzeDelay(network, { activityId: id("a"), forecastFinishDate: "2026-11-30" }, {
+      projectedConstraints: [{ type: "START_NO_EARLIER_THAN", activityId: id("b"), date: "2026-12-04" }],
+    });
+
+    expect(impact.projectedSchedule.activities.get(id("b"))!.earlyStart).toBe("2026-12-04");
+    expect(computeSchedule(network).activities.get(id("b"))!.earlyStart).toBe(baselineStart);
+  });
+});
+
 describe("analyzeDelay", () => {
   it("absorbs a delay on an activity with float (scenario 1: no false critical)", () => {
     const analysis = analyzeDelay(PUMP_SCHEDULE, { activityId: id("site-prep"), forecastFinishDate: "2026-12-14" });

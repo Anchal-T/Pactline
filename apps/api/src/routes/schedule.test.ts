@@ -2,8 +2,75 @@ import { describe, expect, it } from "vitest";
 import { asId, type ActivityId } from "@pactline/domain";
 import { buildScheduleImpactView, scheduleRoute, type ScheduleImpactInputs } from "./schedule.js";
 import { loadSandboxScheduleImpact } from "../schedule-fixture.js";
+import { networkFromRows, selectDeliveryActivity, type NetworkRows } from "../schedule-network.js";
 
 const NOW = new Date("2026-12-01T03:30:00Z");
+
+const BASE_ROWS: NetworkRows = {
+  startDate: "2026-11-30",
+  calendar: { workingWeekdays: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"], holidays: [] },
+  constraints: [],
+  activities: [{ activityId: "a", durationWorkdays: 1 }, { activityId: "b", durationWorkdays: 1 }],
+  dependencies: [{ predecessorId: "a", successorId: "b", type: "FS", lagWorkdays: 0 }],
+};
+
+describe("selectDeliveryActivity", () => {
+  it("picks the DELIVERY activity upstream of the need, not another package's delivery listed first", () => {
+    const result = selectDeliveryActivity(
+      [
+        { activityId: "other-delivery", type: "DELIVERY" },
+        { activityId: "pump-delivery", type: "DELIVERY" },
+        { activityId: "pump-install", type: "INSTALLATION" },
+      ],
+      [
+        { predecessorId: "pump-delivery", successorId: "pump-install" },
+        { predecessorId: "other-chain", successorId: "other-delivery" },
+      ],
+      "pump-install",
+    );
+    expect(result).toEqual({ ok: true, activityId: "pump-delivery" });
+  });
+
+  it("finds a delivery that feeds the need through intermediate activities", () => {
+    const result = selectDeliveryActivity(
+      [{ activityId: "delivery", type: "DELIVERY" }, { activityId: "inspect", type: "INSPECTION" }, { activityId: "install", type: "INSTALLATION" }],
+      [{ predecessorId: "delivery", successorId: "inspect" }, { predecessorId: "inspect", successorId: "install" }],
+      "install",
+    );
+    expect(result).toEqual({ ok: true, activityId: "delivery" });
+  });
+
+  it("rejects a need with no upstream DELIVERY activity", () => {
+    const result = selectDeliveryActivity([{ activityId: "install", type: "INSTALLATION" }], [], "install");
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects an ambiguous match rather than guessing", () => {
+    const result = selectDeliveryActivity(
+      [{ activityId: "d1", type: "DELIVERY" }, { activityId: "d2", type: "DELIVERY" }],
+      [{ predecessorId: "d1", successorId: "install" }, { predecessorId: "d2", successorId: "install" }],
+      "install",
+    );
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe("networkFromRows", () => {
+  it("converts finish-to-start rows", () => {
+    const network = networkFromRows(BASE_ROWS);
+    expect(network).toMatchObject({ startDate: "2026-11-30", dependencies: [{ predecessorId: "a", successorId: "b", lagWorkdays: 0 }] });
+  });
+
+  it.each(["SS", "FF", "SF"])("rejects a %s link instead of treating it as finish-to-start", (type) => {
+    const network = networkFromRows({ ...BASE_ROWS, dependencies: [{ predecessorId: "a", successorId: "b", type, lagWorkdays: 0 }] });
+    expect(network).toEqual({ error: expect.stringContaining(type) });
+  });
+
+  it("rejects an unsupported constraint", () => {
+    const network = networkFromRows({ ...BASE_ROWS, constraints: [{ type: "FINISH_NO_LATER_THAN", activityId: "a", date: "2026-12-01" }] });
+    expect(network).toHaveProperty("error");
+  });
+});
 const act = (id: string) => asId<ActivityId>(id);
 
 async function sandbox(): Promise<ScheduleImpactInputs> {
@@ -73,6 +140,33 @@ describe("buildScheduleImpactView", () => {
       task_id: "task-1", generated_at: "2026-12-02T00:00:00.000Z", runs: 5000,
       p50_completion: "2027-01-20", p80_completion: "2027-01-28",
     });
+  });
+});
+
+describe("readiness buffer in the forecast", () => {
+  it("delays the need activity to arrival plus buffer even when the arrival itself causes no slip", async () => {
+    const inputs = await sandbox();
+    // Delivery finishes on its baseline date (no delay), but a 4-workday buffer lands after the installation's planned
+    // start (2026-12-30): the forecast must move installation to the usable date, while the baseline stays as planned.
+    const view = buildScheduleImpactView({
+      ...inputs,
+      s1: null,
+      need: { ...inputs.need, readinessBufferDays: 4 },
+      delivery: { activityId: act("act-pump-delivery"), forecastArrival: "2026-12-28" },
+    }, NOW);
+
+    expect(view.need.forecast_usable_date).toBe("2027-01-04");
+    const install = view.affected_activities.find((a) => a.activity_id === "act-pump-installation");
+    expect(install).toMatchObject({ baseline_start: "2026-12-30", forecast_start: "2027-01-04", slip_workdays: 2 });
+    expect(view.completion.slip_workdays).toBeGreaterThan(0);
+  });
+});
+
+describe("loadSandboxScheduleImpact", () => {
+  it("computes once and shares the result across calls", async () => {
+    const [first, second] = await Promise.all([loadSandboxScheduleImpact(), loadSandboxScheduleImpact()]);
+    expect(second).toBe(first);
+    expect(await loadSandboxScheduleImpact()).toBe(first);
   });
 });
 

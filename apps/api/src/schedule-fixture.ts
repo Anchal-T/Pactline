@@ -9,6 +9,7 @@ import { asId, type ActivityId, type MaterialNeedId, type POLineId } from "@pact
 import type { ScheduleNetwork, Weekday } from "@pactline/schedule-engine";
 import { SANDBOX_AS_OF, SANDBOX_INCIDENT_ID } from "./recovery-fixture.js";
 import type { ScheduleImpactInputs, S1Probability } from "./routes/schedule.js";
+import { selectDeliveryActivity } from "./schedule-network.js";
 
 const FIXTURE_DIR = fileURLToPath(
   existsSync(new URL("../data/fixtures/project-schedule.json", import.meta.url))
@@ -39,8 +40,22 @@ interface FixtureEvent {
   payload: { revised_arrival_date?: string };
 }
 
+let cached: Promise<ScheduleImpactInputs> | null = null;
+
+/**
+ * The sandbox impact inputs, computed once per process. Concurrent callers share the first calculation, so the seeded
+ * S1 simulation is not repeated on every request. A failed computation is not cached.
+ */
+export function loadSandboxScheduleImpact(): Promise<ScheduleImpactInputs> {
+  cached ??= computeSandboxScheduleImpact().catch((error: unknown) => {
+    cached = null;
+    throw error;
+  });
+  return cached;
+}
+
 /** Builds the sandbox impact inputs and the S1 probability from the fixture files (deterministic, seeded). */
-export async function loadSandboxScheduleImpact(): Promise<ScheduleImpactInputs> {
+async function computeSandboxScheduleImpact(): Promise<ScheduleImpactInputs> {
   const schedule = JSON.parse(await readFile(`${FIXTURE_DIR}project-schedule.json`, "utf8")) as FixtureSchedule;
   const packages = JSON.parse(await readFile(`${FIXTURE_DIR}equipment-packages.json`, "utf8")) as FixturePackages;
   const event = JSON.parse(await readFile(`${FIXTURE_DIR}demo-events/01-vendor-delay.json`, "utf8")) as FixtureEvent;
@@ -52,8 +67,12 @@ export async function loadSandboxScheduleImpact(): Promise<ScheduleImpactInputs>
   const need = packages.material_needs.find((n) => n.id === allocation?.material_need_id && n.package_id === SANDBOX_PACKAGE_ID);
   if (!need) throw new Error("The sandbox PO line has no active material need");
 
-  const delivery = schedule.activities.find((a) => a.type === "DELIVERY");
-  if (!delivery) throw new Error("The sandbox schedule has no DELIVERY activity");
+  const delivery = selectDeliveryActivity(
+    schedule.activities.map((a) => ({ activityId: a.id, type: a.type })),
+    schedule.dependencies.map((d) => ({ predecessorId: d.predecessor_id, successorId: d.successor_id })),
+    need.activity_id,
+  );
+  if (!delivery.ok) throw new Error(`The sandbox schedule: ${delivery.reason}`);
 
   const network: ScheduleNetwork = {
     startDate: schedule.start_date,
@@ -77,7 +96,7 @@ export async function loadSandboxScheduleImpact(): Promise<ScheduleImpactInputs>
     scheduleRevisionId: SANDBOX_SCHEDULE_REVISION,
     network,
     names,
-    delivery: { activityId: asId<ActivityId>(delivery.id), forecastArrival },
+    delivery: { activityId: asId<ActivityId>(delivery.activityId), forecastArrival },
     need: needInput,
     s1: runSandboxS1(network, needInput, forecastArrival),
   };

@@ -1,5 +1,5 @@
 import type { ActivityId, IncidentSeverity } from "@pactline/domain";
-import { type ScheduleNetwork, type ScheduleResult, finishDate, solve } from "./cpm.js";
+import { type ScheduleNetwork, type ScheduleResult, type StartNoEarlierThan, finishDate, solve } from "./cpm.js";
 import { ScheduleError } from "./errors.js";
 
 export interface DelayForecast {
@@ -13,6 +13,11 @@ export interface ImpactOptions {
   readonly deadline?: string;
   /** Remaining float at or below this many workdays is a WARNING. Default 2. */
   readonly warningFloatWorkdays?: number;
+  /**
+   * Start-no-earlier-than dates applied to the projected schedule only (e.g. a need activity cannot start before its
+   * arrival plus readiness buffer). The baseline is computed without them.
+   */
+  readonly projectedConstraints?: readonly StartNoEarlierThan[];
 }
 
 export interface ActivitySlip {
@@ -62,7 +67,10 @@ export function analyzeDelay(
     throw new ScheduleError("warningFloatWorkdays must be a non-negative integer");
   }
   const baseline = solve(network, { deadline: options.deadline });
-  const projected = solve(network, {
+  const projectedNetwork: ScheduleNetwork = options.projectedConstraints?.length
+    ? { ...network, constraints: [...(network.constraints ?? []), ...options.projectedConstraints] }
+    : network;
+  const projected = solve(projectedNetwork, {
     deadline: options.deadline,
     forecastFinishes: [{ activityId: delay.activityId, date: delay.forecastFinishDate }],
   });

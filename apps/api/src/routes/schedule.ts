@@ -12,6 +12,7 @@ import {
 } from "@pactline/schedule-engine";
 import { SANDBOX_AS_OF, SANDBOX_INCIDENT_ID } from "../recovery-fixture.js";
 import { loadSandboxScheduleImpact } from "../schedule-fixture.js";
+import { networkFromRows, selectDeliveryActivity, type NetworkRows } from "../schedule-network.js";
 
 export const scheduleRoute = new Hono();
 
@@ -86,10 +87,16 @@ export interface ScheduleImpactView {
  */
 export function buildScheduleImpactView(input: ScheduleImpactInputs, now: Date = new Date()): ScheduleImpactView {
   const { network } = input;
-  const baseline = computeSchedule(network);
-  const analysis = analyzeDelay(network, { activityId: input.delivery.activityId, forecastFinishDate: input.delivery.forecastArrival });
-  const projected = analysis.projectedSchedule;
   const calendar = new WorkCalendar(network.calendar, network.startDate);
+  // The need cannot start before its arrival plus readiness buffer. That applies to the forecast only; the baseline stays as planned.
+  const usableDate = calendar.dateOf(calendar.indexOnOrAfter(input.delivery.forecastArrival) + input.need.readinessBufferDays);
+  const baseline = computeSchedule(network);
+  const analysis = analyzeDelay(
+    network,
+    { activityId: input.delivery.activityId, forecastFinishDate: input.delivery.forecastArrival },
+    { projectedConstraints: [{ type: "START_NO_EARLIER_THAN", activityId: input.need.activityId, date: usableDate }] },
+  );
+  const projected = analysis.projectedSchedule;
   const name = (id: string) => input.names.get(id) ?? id;
 
   const affected: AffectedActivityView[] = analysis.delayedActivities.map((slip) => {
@@ -109,7 +116,6 @@ export function buildScheduleImpactView(input: ScheduleImpactInputs, now: Date =
     };
   });
 
-  const usableDate = calendar.dateOf(calendar.indexOnOrAfter(input.delivery.forecastArrival) + input.need.readinessBufferDays);
   const deliveryBefore = baseline.activities.get(input.delivery.activityId)!;
   const s1 = input.s1;
 
@@ -200,31 +206,18 @@ async function recordedInputs(incidentId: string): Promise<Loaded> {
   const activityRows = await repo.listActivities(asId<ScheduleRevisionId>(revision.id));
   const dependencyRows = await repo.listDependencies(asId<ScheduleRevisionId>(revision.id));
 
-  const delivery = activityRows.find((a) => a.type === "DELIVERY");
-  if (!delivery) return { error: "The baseline schedule has no DELIVERY activity to carry the vendor arrival", status: 422 };
-
-  const calendar = revision.calendar as { working_weekdays?: unknown; workingWeekdays?: unknown; holidays?: unknown };
-  const weekdays = calendar.workingWeekdays ?? calendar.working_weekdays;
-  if (!Array.isArray(weekdays) || !Array.isArray(calendar.holidays)) return { error: "The baseline calendar is not in a supported shape", status: 422 };
-
-  const constraints: Array<{ type: "START_NO_EARLIER_THAN"; activityId: ActivityId; date: string }> = [];
-  for (const value of revision.constraints as unknown[]) {
-    const c = value as { type?: unknown; activityId?: unknown; activity_id?: unknown; date?: unknown };
-    const activityId = c.activityId ?? c.activity_id;
-    if (c.type !== "START_NO_EARLIER_THAN" || typeof activityId !== "string" || typeof c.date !== "string") {
-      return { error: "The baseline schedule has a constraint the schedule engine does not support", status: 422 };
-    }
-    constraints.push({ type: "START_NO_EARLIER_THAN", activityId: asId<ActivityId>(activityId), date: c.date });
-  }
-  const network: ScheduleNetwork = {
+  const built = networkFromRows({
     startDate: revision.startDate,
-    calendar: { workingWeekdays: weekdays as ScheduleNetwork["calendar"]["workingWeekdays"], holidays: calendar.holidays as string[] },
-    activities: activityRows.map((a) => ({ id: asId<ActivityId>(a.activityId), durationWorkdays: a.durationWorkdays })),
-    dependencies: dependencyRows.map((d) => ({
-      predecessorId: asId<ActivityId>(d.predecessorId), successorId: asId<ActivityId>(d.successorId), lagWorkdays: d.lagWorkdays,
-    })),
-    constraints,
-  };
+    calendar: revision.calendar as NetworkRows["calendar"],
+    constraints: revision.constraints as unknown[],
+    activities: activityRows.map((a) => ({ activityId: a.activityId, durationWorkdays: a.durationWorkdays })),
+    dependencies: dependencyRows.map((d) => ({ predecessorId: d.predecessorId, successorId: d.successorId, type: d.type, lagWorkdays: d.lagWorkdays })),
+  });
+  if ("error" in built) return { error: built.error, status: 422 };
+  const network = built;
+
+  const delivery = selectDeliveryActivity(activityRows.map((a) => ({ activityId: a.activityId, type: a.type })), dependencyRows, row.needActivityId);
+  if (!delivery.ok) return { error: delivery.reason, status: 422 };
 
   // The forecast is the PO line's current arrival; the contractual date stands in only while no revision is recorded.
   const forecastArrival = row.forecastArrival ?? row.contractualArrival;
