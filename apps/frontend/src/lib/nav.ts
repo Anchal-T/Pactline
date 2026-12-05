@@ -1,4 +1,4 @@
-import { CalendarDots, Gauge, ListChecks, Ruler, SealCheck, SquaresFour } from "@phosphor-icons/react/dist/ssr";
+import { CalendarDots, Gauge, ListChecks, Ruler, SealCheck, SquaresFour, Truck } from "@phosphor-icons/react/dist/ssr";
 import type { Icon } from "@phosphor-icons/react";
 
 export interface AppRoute {
@@ -17,6 +17,7 @@ export const APP_ROUTES: AppRoute[] = [
   { href: "/approvals", label: "Approvals", icon: SealCheck, endpoint: "GET /api/approvals", summary: "Plans waiting for a named person to approve an exact revision, and the approvals a later revision or expiry has voided." },
   { href: "/agent-log", label: "Agent log", icon: ListChecks, endpoint: "GET /api/agents/activity", summary: "Every action the operator took and every specialist it called." },
   { href: "/eval", label: "Evaluation", icon: Gauge, endpoint: "eval/out/scorecard.json", summary: "What the last evaluation run proved: the 12 kernel invariants, specialist accuracy on held-out data beside a do-nothing baseline, and how well the lead-time intervals are calibrated." },
+  { href: "/vendors", label: "Vendors", icon: Truck, endpoint: "GET /api/vendor-commitments", summary: "What each vendor promised for every PO line, how far those promises slipped, and how long it has been since the vendor last wrote." },
 ];
 
 export function crumbsFor(pathname: string): Array<{ label: string; href?: string }> {
