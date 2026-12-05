@@ -237,11 +237,12 @@ function buildEvidence(commitments: readonly CommitmentRecord[], analysis: Inves
     .sort()
     .map((id): SourceRef => {
       const c = byId.get(id);
+      const sourceUri = /^(?:https?|sandbox|repo|pactline):\/\/\S+$/i.test(id) ? id : null;
       return {
         ref_id: id,
         kind: "derived",
-        uri: c ? `pactline://vendor_commitments/${encodeURIComponent(id)}` : `pactline://evidence/${encodeURIComponent(id)}`,
-        title: c ? `${c.commitment_kind} commitment from ${c.source}: arrival ${c.promised_arrival_date}` : `World-store record ${id}`,
+        uri: c ? `pactline://vendor_commitments/${encodeURIComponent(id)}` : sourceUri ?? `pactline://evidence/${encodeURIComponent(id)}`,
+        title: c ? `${c.commitment_kind} commitment from ${c.source}: arrival ${c.promised_arrival_date}` : `${sourceUri ? "Recorded source" : "World-store record"} ${id}`,
         retrieved_at: asOf,
         locator: c ? { json_path: `$.vendor_commitments[?(@.id=='${id}')]` } : {},
         excerpt: "",

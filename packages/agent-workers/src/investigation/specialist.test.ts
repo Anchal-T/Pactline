@@ -87,6 +87,17 @@ describe("investigate (S2 pactline_investigate)", () => {
     expect(env.assertions).toEqual([]);
   });
 
+  it.each([
+    ["sandbox://po/PO-4500-1123", "sandbox://po/PO-4500-1123"],
+    ["https://supplier.example/po.pdf#page=2", "https://supplier.example/po.pdf#page=2"],
+    ["doc:historical-po", "pactline://evidence/doc%3Ahistorical-po"],
+  ])("retains the citation location for %s", async (evidence_ref, uri) => {
+    const env = await investigate({ po_line_id: "pol-pump-001" }, deps([{ ...contractual, evidence_ref }, delayAck]));
+
+    expect(env.result.confirmed_facts[0]?.refs).toContain(evidence_ref);
+    expect(env.evidence.find((ref) => ref.ref_id === evidence_ref)?.uri).toBe(uri);
+  });
+
   it("needs a human when sources give overlapping, different dates", async () => {
     const rival: CommitmentRecord = { ...delayAck, id: "vc-3", source: "sandbox-vendor-portal", source_event_id: "portal-77", source_version: 1, promised_arrival_date: "2027-01-02", observed_at: "2026-12-14T10:00:00Z", recorded_at: "2026-12-14T10:01:00Z" };
     const env = await investigate({ po_line_id: "pol-pump-001" }, deps([contractual, delayAck, rival]));
