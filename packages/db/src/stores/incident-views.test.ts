@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvalEntriesNewest,
   approvalTimelineEntries,
+  type ApprovalTimelineInput,
   diffPlanRevisions,
   keepNewest,
   pinDriftReason,
+  reopenDrift,
   s1Assessment,
   uiConfidenceFromTier,
   type PlanStepRecord,
@@ -171,5 +174,66 @@ describe("keepNewest", () => {
     const at = (n: number) => ({ timestamp: new Date(2026, 0, n), label: n });
     const kept = keepNewest([at(3), at(9), at(1), at(7), at(5)], 3);
     expect(kept.map((e) => e.label)).toEqual([5, 7, 9]);
+  });
+});
+
+describe("reopen coverage", () => {
+  const reopened = new Date("2026-12-04T12:00:00Z");
+
+  it("treats an S1 result that completed before the latest reopen as outdated", () => {
+    const drift = reopenDrift(new Date("2026-12-02T12:00:00Z"), reopened);
+    expect(drift).toBe("Completed before the incident was reopened");
+    expect(s1Assessment(s1Envelope(), drift)).toEqual({
+      p_on_time: null,
+      confidence: null,
+      confidence_reason: null,
+      stale: true,
+    });
+  });
+
+  it("keeps an S1 result that completed after the reopen", () => {
+    expect(reopenDrift(new Date("2026-12-05T12:00:00Z"), reopened)).toBeNull();
+    expect(s1Assessment(s1Envelope(), reopenDrift(new Date("2026-12-05T12:00:00Z"), reopened))?.stale).toBe(false);
+  });
+
+  it("does nothing for incidents that were never reopened, and flags a missing completion time", () => {
+    expect(reopenDrift(new Date("2026-12-02T12:00:00Z"), null)).toBeNull();
+    expect(reopenDrift(null, reopened)).not.toBeNull();
+  });
+
+  it("flags a legacy S1 pin that omits plan_rev once a reopen generation exists", () => {
+    const current = { requirement_rev: "r1", plan_rev: "reopen:inc-1:v7" };
+    expect(pinDriftReason({ requirement_rev: "r1" }, "pol-1", current)).toMatch(/Predates reopen generation/);
+    expect(pinDriftReason({ requirement_rev: "r1", plan_rev: "reopen:inc-1:v7" }, "pol-1", current)).toBeNull();
+  });
+});
+
+describe("approvalEntriesNewest", () => {
+  const row = (id: string, created: string, extra: Partial<ApprovalTimelineInput> = {}): ApprovalTimelineInput => ({
+    id,
+    scope: "PLAN",
+    outcome: "PENDING",
+    decision: "PENDING",
+    required_role: null,
+    action_class: null,
+    created_at: new Date(created),
+    decided_at: null,
+    granted_at: null,
+    expires_at: null,
+    invalidated_at: null,
+    invalidation_reason: null,
+    ...extra,
+  });
+
+  it("keeps a recent decision on an older request, not just the newest creations", () => {
+    const rows = [
+      row("new-request", "2026-12-04T10:00:00Z"),
+      row("old-request-late-decision", "2026-12-01T10:00:00Z", {
+        outcome: "GRANTED", decision: "APPROVED", granted_at: new Date("2026-12-05T10:00:00Z"),
+      }),
+      row("old", "2026-11-01T10:00:00Z"),
+    ];
+    const kept = approvalEntriesNewest(rows, 2);
+    expect(kept.map((e) => e.id)).toEqual(["approval:new-request", "approval:old-request-late-decision"]);
   });
 });

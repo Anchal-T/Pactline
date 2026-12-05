@@ -3,10 +3,11 @@ import { parseSpecialistEnvelope } from "@pactline/domain";
 import type { DB } from "../client.js";
 import * as t from "../schema/index.js";
 import {
-  approvalTimelineEntries,
+  approvalEntriesNewest,
   diffPlanRevisions,
   keepNewest,
   pinDriftReason,
+  reopenDrift,
   s1Assessment,
   uiConfidenceFromTier,
   type IncidentTimelineRow,
@@ -167,7 +168,9 @@ export class IncidentStore {
         })
         .from(t.approvals)
         .where(eq(t.approvals.incidentId, incidentId))
-        .orderBy(desc(t.approvals.createdAt))
+        // Newest by the latest event each approval produces (request, decision, grant, invalidation), so a recent
+        // decision on an older request is not cut off. greatest() ignores NULLs.
+        .orderBy(sql`greatest(${t.approvals.createdAt}, ${t.approvals.decidedAt}, ${t.approvals.grantedAt}, ${t.approvals.invalidatedAt}) DESC`)
         .limit(TIMELINE_KIND_LIMIT),
       this.db
         .select({
@@ -219,7 +222,7 @@ export class IncidentStore {
       })),
       ...tasks.delegations,
       ...tasks.findings,
-      ...approvalRows.flatMap(approvalTimelineEntries),
+      ...approvalEntriesNewest(approvalRows, TIMELINE_KIND_LIMIT),
       ...receiptRows.map(receiptEntry),
     ].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
@@ -310,12 +313,28 @@ interface IncidentColumnRow {
 async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Promise<Map<string, S1Assessment>> {
   const assessments = new Map<string, S1Assessment>();
   if (incidentIds.length === 0) return assessments;
+  // A reopen (MITIGATED or CLOSED back to INVESTIGATING) is recorded as a status transition in the audit log.
+  const reopens = await db
+    .select({
+      incident_id: t.incidentAuditEvents.incidentId,
+      reopened_at: sql<Date>`max(${t.incidentAuditEvents.occurredAt})`.mapWith((v) => new Date(v as string | Date)),
+    })
+    .from(t.incidentAuditEvents)
+    .where(and(
+      inArray(t.incidentAuditEvents.incidentId, [...incidentIds]),
+      inArray(t.incidentAuditEvents.fromStatus, ["MITIGATED", "CLOSED"]),
+      eq(t.incidentAuditEvents.toStatus, "INVESTIGATING"),
+    ))
+    .groupBy(t.incidentAuditEvents.incidentId);
+  const reopenedAt = new Map(reopens.map((r) => [r.incident_id, r.reopened_at]));
+
   const rows = await db
     .selectDistinctOn([t.specialistTasks.incidentId], {
       incident_id: t.specialistTasks.incidentId,
       envelope: t.specialistTasks.resultEnvelope,
       pin: t.specialistTasks.statePin,
       pin_subject_id: t.specialistTasks.pinSubjectId,
+      completed_at: t.specialistTasks.completedAt,
     })
     .from(t.specialistTasks)
     .where(and(
@@ -345,7 +364,8 @@ async function latestS1Assessments(db: DB, incidentIds: readonly string[]): Prom
   for (const row of rows) {
     if (!row.incident_id) continue;
     const current = row.pin_subject_id ? currentBySubject.get(row.pin_subject_id) ?? null : null;
-    const drift = pinDriftReason(row.pin, row.pin_subject_id, current);
+    const drift = pinDriftReason(row.pin, row.pin_subject_id, current)
+      ?? reopenDrift(row.completed_at, reopenedAt.get(row.incident_id) ?? null);
     const assessment = s1Assessment(row.envelope, drift);
     if (assessment) assessments.set(row.incident_id, assessment);
   }

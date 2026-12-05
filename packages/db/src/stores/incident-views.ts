@@ -41,12 +41,27 @@ export function pinDriftReason(
 ): string | null {
   if (!subjectId) return "The run's pin names no subject to verify against";
   if (!current) return `No current revisions for ${subjectId}`;
+  // A reopen generation invalidates results that did not pin it, legacy ones included (same rule as pinStillCurrent).
+  if (current.plan_rev?.startsWith("reopen:") && pin.plan_rev !== current.plan_rev) {
+    return `Predates reopen generation ${current.plan_rev}`;
+  }
   for (const [key, value] of Object.entries(pin)) {
     if (value === undefined) continue;
     if (!(PIN_KEYS as readonly string[]).includes(key)) return `Pinned ${key} is not a tracked revision`;
     const held = current[key as (typeof PIN_KEYS)[number]];
     if (held !== String(value)) return `Planned against ${key} ${String(value)}; current is ${held ?? "none"}`;
   }
+  return null;
+}
+
+/**
+ * Why a result that completed at `completedAt` predates the incident's latest reopen, or null.
+ * A reopen re-enters INVESTIGATING from MITIGATED or CLOSED; it does not always bump a pin (no PO line means no
+ * subject revisions), so the reopen time is the check of last resort.
+ */
+export function reopenDrift(completedAt: Date | null, reopenedAt: Date | null): string | null {
+  if (!reopenedAt) return null;
+  if (!completedAt || completedAt.getTime() <= reopenedAt.getTime()) return "Completed before the incident was reopened";
   return null;
 }
 
@@ -117,7 +132,7 @@ export function diffPlanRevisions(previous: readonly PlanStepRecord[], current: 
 }
 
 /** Timeline entries for one approval: the grant or request, plus a separate entry when it was invalidated later. */
-export function approvalTimelineEntries(row: {
+export interface ApprovalTimelineInput {
   readonly id: string;
   readonly scope: string;
   readonly outcome: string;
@@ -130,7 +145,9 @@ export function approvalTimelineEntries(row: {
   readonly expires_at: Date | null;
   readonly invalidated_at: Date | null;
   readonly invalidation_reason: string | null;
-}): IncidentTimelineRow[] {
+}
+
+export function approvalTimelineEntries(row: ApprovalTimelineInput): IncidentTimelineRow[] {
   // REQUEST_INFO keeps outcome PENDING, so the decision is what tells a reviewer's question from an untouched request.
   const verdict = row.decision === "REQUEST_INFO" ? "info requested" : row.outcome.toLowerCase();
   const metadata = {
@@ -162,6 +179,11 @@ export function approvalTimelineEntries(row: {
     });
   }
   return entries;
+}
+
+/** Expands approval rows to their timeline entries, then keeps the newest `limit` entries by timestamp. */
+export function approvalEntriesNewest(rows: readonly ApprovalTimelineInput[], limit: number): IncidentTimelineRow[] {
+  return keepNewest(rows.flatMap(approvalTimelineEntries), limit);
 }
 
 /** The newest `limit` entries by timestamp, returned oldest first. */
