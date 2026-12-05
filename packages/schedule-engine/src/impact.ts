@@ -1,5 +1,5 @@
 import type { ActivityId, IncidentSeverity } from "@pactline/domain";
-import { type ScheduleNetwork, type ScheduleResult, finishDate, solve } from "./cpm.js";
+import { type ScheduleNetwork, type ScheduleResult, type StartNoEarlierThan, finishDate, solve } from "./cpm.js";
 import { ScheduleError } from "./errors.js";
 
 export interface DelayForecast {
@@ -13,6 +13,11 @@ export interface ImpactOptions {
   readonly deadline?: string;
   /** Remaining float at or below this many workdays is a WARNING. Default 2. */
   readonly warningFloatWorkdays?: number;
+  /**
+   * Start-no-earlier-than dates applied to the projected schedule only (e.g. a need activity cannot start before its
+   * arrival plus readiness buffer). The baseline is computed without them.
+   */
+  readonly projectedConstraints?: readonly StartNoEarlierThan[];
 }
 
 export interface ActivitySlip {
@@ -62,7 +67,10 @@ export function analyzeDelay(
     throw new ScheduleError("warningFloatWorkdays must be a non-negative integer");
   }
   const baseline = solve(network, { deadline: options.deadline });
-  const projected = solve(network, {
+  const projectedNetwork: ScheduleNetwork = options.projectedConstraints?.length
+    ? { ...network, constraints: [...(network.constraints ?? []), ...options.projectedConstraints] }
+    : network;
+  const projected = solve(projectedNetwork, {
     deadline: options.deadline,
     forecastFinishes: [{ activityId: delay.activityId, date: delay.forecastFinishDate }],
   });
@@ -74,6 +82,20 @@ export function analyzeDelay(
 
   const slip = next.efx - base.efx;
   const remainingFloat = base.lfx - next.efx;
+
+  // Activities held by projected constraints can slip with the delivery untouched; each is classified against its own
+  // late finish and the worst result wins, so a moved need or completion is never reported as no impact.
+  let impact = classify(slip, remainingFloat, warningFloat);
+  let constrainedCriticalMoved = false;
+  for (const constraint of options.projectedConstraints ?? []) {
+    const constrainedBase = baseline.timings.get(constraint.activityId);
+    const constrainedNext = projected.timings.get(constraint.activityId);
+    if (!constrainedBase || !constrainedNext) throw new ScheduleError(`Unknown activity "${constraint.activityId}"`);
+    const constrainedSlip = constrainedNext.efx - constrainedBase.efx;
+    if (constrainedSlip <= 0) continue;
+    impact = worse(impact, classify(constrainedSlip, constrainedBase.lfx - constrainedNext.efx, warningFloat));
+    if (constrainedNext.critical) constrainedCriticalMoved = true;
+  }
 
   const delayedActivities: ActivitySlip[] = [];
   const newlyCriticalActivityIds: ActivityId[] = [];
@@ -95,7 +117,7 @@ export function analyzeDelay(
   const projectSlip = projected.projectFinishDay - baseline.projectFinishDay;
 
   return {
-    impact: classify(slip, remainingFloat, warningFloat),
+    impact,
     activityId: delay.activityId,
     baselineFinish: finishDate(calendar, base.es, base.efx),
     projectedFinish: finishDate(calendar, next.es, next.efx),
@@ -105,7 +127,7 @@ export function analyzeDelay(
     floatConsumedWorkdays: Math.max(0, Math.min(slip, base.float)),
     remainingFloatWorkdays: remainingFloat,
     delayedActivities,
-    criticalPathAffected: slip > 0 && (next.critical || projectSlip > 0),
+    criticalPathAffected: (slip > 0 && (next.critical || projectSlip > 0)) || constrainedCriticalMoved,
     newlyCriticalActivityIds,
     projectFinish: {
       baseline: baseline.result.projectFinish,
@@ -121,4 +143,10 @@ function classify(slip: number, remainingFloat: number, warningFloat: number): I
   if (remainingFloat < 0) return "CRITICAL";
   if (remainingFloat <= warningFloat) return "WARNING";
   return "FLOAT_ABSORBED";
+}
+
+const SEVERITY_RANK: Record<IncidentSeverity, number> = { NONE: 0, FLOAT_ABSORBED: 1, WARNING: 2, CRITICAL: 3 };
+
+function worse(a: IncidentSeverity, b: IncidentSeverity): IncidentSeverity {
+  return SEVERITY_RANK[b] > SEVERITY_RANK[a] ? b : a;
 }

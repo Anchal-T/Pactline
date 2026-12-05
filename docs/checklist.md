@@ -270,6 +270,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 
 ### 4D — Schedule Impact & Risk
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/schedule/impact/{incident_id}`: Gantt with affected (red), float consumed (amber), critical path
+  - Done (ANC-46): the route no longer returns mock numbers. With `DATABASE_URL` it runs the schedule engine over the project's BASELINE revision, with the PO line's forecast arrival and the incident's need; without it, over [`project-schedule.json`](../data/fixtures/project-schedule.json) and the vendor-delay event (`SANDBOX_FIXTURE`, `inc-demo-001` only). Real: impact class, affected activities, float, critical path, completion dates, need usable date. P(on-time) and P50/P80 come only from a COMPLETED S1 delivery-risk result (the sandbox runs S1 deterministically); otherwise they are null and the screen says "not modelled". Pure view in [`routes/schedule.ts`](../apps/api/src/routes/schedule.ts), tested in `schedule.test.ts`. Not re-run for this change: the per-option P(on-time) item and the Unslop review of the reworked screen.
 - ✅ **[M]** Before/after comparison
 - ⬜ **[S]** Probability fan chart / P(on-time) per recovery option
 - ✅ **[M]** **Unslop check**

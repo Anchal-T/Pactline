@@ -19,6 +19,7 @@
     "@pactline/domain": "workspace:*",
     "@pactline/equipment-module": "workspace:*",
     "@pactline/incident-runtime": "workspace:*",
+    "@pactline/schedule-engine": "workspace:*",
     "@types/ws": "^8.18.2",
     "drizzle-orm": "^0.36.0",
     "hono": "^4.6.0",

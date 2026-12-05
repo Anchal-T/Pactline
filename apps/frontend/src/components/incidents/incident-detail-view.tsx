@@ -124,6 +124,9 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
               {incident.package_name}
             </h1>
             <p className="t-mono mt-2 text-ink-3">{incident.id}</p>
+            <Link href={`/schedule?incident=${encodeURIComponent(incident.id)}`} className="mt-2 inline-block text-[0.8125rem] text-ink-2 underline-offset-4 hover:underline">
+              Schedule impact
+            </Link>
             {incident.synthetic === true && (
               <span className="mt-3 inline-flex rounded-full border border-line px-2.5 py-1 text-xs text-ink-3">Synthetic data</span>
             )}
