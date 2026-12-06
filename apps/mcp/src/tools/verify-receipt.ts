@@ -6,6 +6,7 @@ import {
   chatNameplateReader,
   verifyReceipt,
   type ReceivingDeps,
+  llmApiKey,
 } from "@pactline/agent-workers";
 import { specialistEnvelopeShape } from "@pactline/domain";
 
@@ -35,5 +36,5 @@ export function registerVerifyReceiptTool(server: McpServer, deps: () => Receivi
 
 /** The vision reader when an API key is configured; otherwise photos are reported unread, never guessed. */
 export function optionalNameplateReader(): ReceivingDeps["reader"] {
-  return process.env.OPENAI_API_KEY ? chatNameplateReader() : undefined;
+  return llmApiKey() ? chatNameplateReader() : undefined;
 }

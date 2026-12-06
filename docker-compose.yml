@@ -60,6 +60,10 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       MODEL_VISION:
+      # Standard names; when set they take precedence over OPENAI_* and MODEL_*.
+      LLM_API_KEY:
+      LLM_BASE_URL:
+      LLM_MODEL_VISION:
       NODE_OPTIONS: --max-old-space-size=96
     # Loopback by default. Publish on 0.0.0.0 only after ANC-81 (API authentication) lands.
     ports:
@@ -88,6 +92,12 @@ services:
       MODEL_VISION:
       MODEL_OPERATOR:
       MODEL_PRICES_JSON:
+      # Standard names; when set they take precedence over OPENAI_* and MODEL_*.
+      LLM_API_KEY:
+      LLM_BASE_URL:
+      LLM_MODEL_EXTRACTION:
+      LLM_MODEL_VISION:
+      LLM_MODEL_OPERATOR:
       TICK_INCIDENTS_MS:
       TICK_TASKS_MS:
       TICK_OUTBOX_MS:

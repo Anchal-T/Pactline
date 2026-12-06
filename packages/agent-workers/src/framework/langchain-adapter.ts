@@ -37,36 +37,54 @@ export interface ModelTierConfig {
   readonly operator: LangChainConfig;
 }
 
+/** First non-blank value among `names`, in order. */
+function firstEnv(...names: string[]): string | undefined {
+  for (const name of names) {
+    const value = process.env[name]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
 /**
- * Load model tier configuration from environment variables.
+ * The gateway API key. `LLM_API_KEY` is the standard name; `OPENAI_API_KEY` is still read as a fallback.
+ * Undefined means no model is configured: callers fall back to deterministic paths instead of guessing.
+ */
+export function llmApiKey(): string | undefined {
+  return firstEnv("LLM_API_KEY", "OPENAI_API_KEY");
+}
+
+/**
+ * Load model tier configuration from environment variables. `LLM_BASE_URL` and `LLM_MODEL_<ROLE>` are the
+ * standard names; `OPENAI_BASE_URL` and `MODEL_<ROLE>` are still read as fallbacks.
  */
 export function loadModelConfig(): ModelTierConfig {
-  const baseURL = process.env.OPENAI_BASE_URL;
-  const apiKey = process.env.OPENAI_API_KEY;
+  const baseURL = firstEnv("LLM_BASE_URL", "OPENAI_BASE_URL");
+  const apiKey = llmApiKey();
 
   if (!apiKey) {
-    throw new Error("OPENAI_API_KEY environment variable is required");
+    throw new Error("LLM_API_KEY (or OPENAI_API_KEY) environment variable is required");
   }
 
   return {
     extraction: {
       baseURL,
       apiKey,
-      model: process.env.MODEL_EXTRACTION || "gpt-4o-mini",
+      model: firstEnv("LLM_MODEL_EXTRACTION", "MODEL_EXTRACTION") ?? "gpt-4o-mini",
       temperature: 0,
       maxTokens: 4096,
     },
     vision: {
       baseURL,
       apiKey,
-      model: process.env.MODEL_VISION || "gpt-4o",
+      model: firstEnv("LLM_MODEL_VISION", "MODEL_VISION") ?? "gpt-4o",
       temperature: 0,
       maxTokens: 4096,
     },
     operator: {
       baseURL,
       apiKey,
-      model: process.env.MODEL_OPERATOR || "gpt-4o",
+      model: firstEnv("LLM_MODEL_OPERATOR", "MODEL_OPERATOR") ?? "gpt-4o",
       temperature: 0.3,
       maxTokens: 8192,
     },

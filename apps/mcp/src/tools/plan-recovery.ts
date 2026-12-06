@@ -1,12 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { chatRecoveryExplanationModel, PlanRecoveryInputSchema, planRecovery, RecoveryPlanSchema, worldStoreRecoverySource, type RecoveryPlannerDeps } from "@pactline/agent-workers";
+import { chatRecoveryExplanationModel, llmApiKey, PlanRecoveryInputSchema, planRecovery, RecoveryPlanSchema, worldStoreRecoverySource, type RecoveryPlannerDeps } from "@pactline/agent-workers";
 import { getDb, WorldStore } from "@pactline/db";
 import { specialistEnvelopeShape } from "@pactline/domain";
 
 export function registerPlanRecoveryTool(server: McpServer, deps: () => RecoveryPlannerDeps = () => ({
   source: worldStoreRecoverySource(new WorldStore(getDb())),
   now: () => new Date(),
-  model: process.env.OPENAI_API_KEY ? chatRecoveryExplanationModel() : undefined,
+  model: llmApiKey() ? chatRecoveryExplanationModel() : undefined,
 })): void {
   server.registerTool("pactline_plan_recovery", {
     title: "Compare recovery plans for a procurement incident",

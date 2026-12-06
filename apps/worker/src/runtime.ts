@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadLeadTimeData, loadModelConfig } from "@pactline/agent-workers";
+import { llmApiKey, loadLeadTimeData, loadModelConfig } from "@pactline/agent-workers";
 import type { DB } from "@pactline/db";
 import { SandboxExternalAdapter } from "@pactline/execution-gateway";
 import { RealClock } from "@pactline/incident-runtime";
@@ -11,7 +11,7 @@ import { createPostgresIncidentRuntime } from "@pactline/incident-runtime/postgr
 const bundledData = new URL("../data/", import.meta.url);
 
 export function createRuntime(db: DB) {
-  const modelConfig = process.env.OPENAI_API_KEY
+  const modelConfig = llmApiKey()
     ? { ...loadModelConfig().operator, timeout: 20_000, maxRetries: 1 }
     : undefined;
   const { runtime } = createPostgresIncidentRuntime({
