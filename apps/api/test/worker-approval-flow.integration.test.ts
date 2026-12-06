@@ -179,7 +179,8 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
 
   it("records later partial receipts while the incident is already verifying", async () => {
     const incidentId = "inc-multiple-receipts";
-    await openIncident(incidentId, "pol-pump-001", "need-pump-anchor-001", "pkg-pump-anchor-001", "MITIGATED");
+    const poLineId = "pol-pump-anchor-001";
+    await openIncident(incidentId, poLineId, "need-pump-anchor-001", "pkg-pump-anchor-001", "MITIGATED");
 
     const shipment = (eventId: string, receiptId: string) => {
       const occurredAt = clock.now().toISOString();
@@ -188,7 +189,7 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
         type: "ShipmentReceived",
         project_id: PROJECT,
         subject_type: "POLine",
-        subject_id: "pol-pump-001",
+        subject_id: poLineId,
         occurred_at: occurredAt,
         received_at: occurredAt,
         source: "sandbox-goods-receipt",
@@ -197,7 +198,7 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
         correlation_id: incidentId,
         payload: {
           receipt_id: receiptId,
-          po_line_id: "pol-pump-001",
+          po_line_id: poLineId,
           quantity: 1,
           shipped_qty: 1,
           received_qty: 1,
