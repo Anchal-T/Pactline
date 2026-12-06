@@ -351,6 +351,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 ### 5D — Packaging & Deployment
 - 🟡 👤 ___Abhishek________ **[M]** `docker compose up`: API and Postgres-backed worker with optional UI profile are documented in [`docs/deploy.md`](deploy.md). The local profile connects to a separately provisioned PostgreSQL 18 database. Production rollout and reboot verification, MCP packaging, and the document-parser sidecar are pending.
 - ✅ **[M]** `.env.example` (gateway URL, API key, model IDs per role)
+- ✅ **[M]** Postgres pool timeouts (ANC-99): connect, client-side query, and (direct hosts only) statement and idle-in-transaction timeouts, plus TCP keepalive, overridable through `PG_*_TIMEOUT_MS` ([`client.ts`](../packages/db/src/client.ts), [deploy notes](deploy.md#postgres-timeouts)). A client whose query timed out is closed rather than reused; migrations run without the limits. A timed-out worker tick logs one line naming the loop and retries on its next tick. Unit-tested against a stand-in server that stalls; not yet observed against Neon.
 - ⬜ **[M]** `pactline check <spec> <submittal>` CLI for unseen inputs
 - ⬜ **[X]** `--profile offline`: Ollama with Qwen3-class text + Qwen-VL-class vision, cached public-data snapshots; cloud-vs-local accuracy/latency table
 

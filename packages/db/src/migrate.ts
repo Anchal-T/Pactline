@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
+import { createPool, NO_QUERY_TIMEOUT_MS } from "./client.js";
 
 /*
  * Applies migrations/NNNN_*.sql in order, inside one transaction per file, recording each in
@@ -32,9 +33,17 @@ function readMigration(file: string) {
 
 export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[]> {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
-  const client = await pool.connect();
+  const connection = await pool.connect();
+  // DDL and the advisory-lock wait may outlast the app's query timeouts, so this session runs without them.
+  // node-postgres reads a per-query query_timeout that its type definitions omit.
+  const client = {
+    query: <R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<pg.QueryResult<R>> =>
+      connection.query<R>({ text, values, query_timeout: NO_QUERY_TIMEOUT_MS } as pg.QueryConfig),
+  };
   const applied: string[] = [];
   try {
+    await client.query("SET statement_timeout = 0");
+    await client.query("SET idle_in_transaction_session_timeout = 0");
     await client.query(`CREATE SCHEMA IF NOT EXISTS ${ident(schema)}`);
     await client.query(`SET search_path TO ${ident(schema)}`);
     await client.query(`CREATE TABLE IF NOT EXISTS __pl_migrations (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
@@ -99,12 +108,12 @@ export async function migrate(pool: pg.Pool, schema = "public"): Promise<string[
     }
   } finally {
     await client.query("SELECT pg_advisory_unlock(hashtext($1))", [`pl_migrate:${schema}`]).catch(() => undefined);
-    client.release();
+    const reset = await client.query("RESET statement_timeout; RESET idle_in_transaction_session_timeout").then(() => true, () => false);
+    // A connection that cannot restore its timeouts is closed rather than returned to the pool without them.
+    connection.release(reset ? undefined : new Error("could not restore session timeouts after migrating"));
   }
   return applied;
 }
-
-import { createPool } from "./client.js";
 
 /**
  * Applies migrations using either an existing pg.Pool or a connection string

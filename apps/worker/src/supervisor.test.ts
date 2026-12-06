@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startLoops, type LoopName, type TickTargets } from "./supervisor.js";
+import { failureLog, startLoops, type LoopName, type TickTargets } from "./supervisor.js";
 
 const intervalMs: Record<LoopName, number> = { tickIncidents: 1_000, tickTasks: 1_000, tickOutbox: 1_000 };
 
@@ -123,5 +123,46 @@ describe("startLoops", () => {
     const calls = [t.tickIncidents, t.tickTasks, t.tickOutbox].map((f) => f.mock.calls.length);
     await vi.advanceTimersByTimeAsync(10_000);
     expect([t.tickIncidents, t.tickTasks, t.tickOutbox].map((f) => f.mock.calls.length)).toEqual(calls);
+  });
+});
+
+describe("a database timeout in a tick", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const timeout = new Error("Query read timeout");
+  const isTimeout = (error: unknown) => error === timeout;
+
+  it("is logged with the loop name and retried on the next tick, without stopping the worker", async () => {
+    const tickIncidents = vi.fn().mockRejectedValueOnce(timeout).mockResolvedValue(0);
+    const t = targets({ tickIncidents });
+    const logged: unknown[][] = [];
+    const loops = startLoops(t, {
+      intervalMs,
+      maxBackoffMs: 8_000,
+      onSettled: (loop, error, nextDelayMs) => {
+        if (error !== null) logged.push(failureLog(loop, error, nextDelayMs, isTimeout));
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logged).toEqual([["[worker] tickIncidents timed out waiting for Postgres (Query read timeout); retrying in 2000ms"]]);
+    expect(tickIncidents).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(tickIncidents).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(tickIncidents).toHaveBeenCalledTimes(3);
+    expect(logged).toHaveLength(1);
+    expect(t.tickTasks.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+    await loops.stop();
+  });
+});
+
+describe("failureLog", () => {
+  it("keeps the error object for a failure other than a timeout", () => {
+    const error = new Error("duplicate key");
+    expect(failureLog("tickOutbox", error, 4_000, () => false)).toEqual(["[worker] tickOutbox failed, retrying in 4000ms:", error]);
   });
 });
