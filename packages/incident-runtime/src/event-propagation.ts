@@ -9,9 +9,14 @@ import {
   ApprovalGrantedPayloadSchema,
   ShipmentReceivedPayloadSchema,
   VendorCommitmentChangedPayloadSchema,
+  asId,
+  type ApprovalId,
   type ActivityId,
   type IncidentId,
   type NormalizedEvent,
+  type POLineId,
+  type ProjectId,
+  type ReceiptId,
 } from "@pactline/domain";
 import { analyzeDelay, type ImpactAnalysis, type ScheduleNetwork } from "@pactline/schedule-engine";
 import type { Clock } from "./clock.js";
@@ -86,9 +91,9 @@ export interface IncidentWriter {
  */
 export interface IncidentEventLifecycle {
   applyApprovalGrant(input: {
-    approval_id: string;
+    approval_id: ApprovalId;
     incident_id: IncidentId;
-    project_id: string;
+    project_id: ProjectId;
     event_id: string;
     now: Date;
     owner: string;
@@ -97,9 +102,9 @@ export interface IncidentEventLifecycle {
   }): Promise<{ applied: boolean; refusal_reason?: string }>;
   recordShipmentReceived(input: {
     incident_id: IncidentId;
-    project_id: string;
-    po_line_id: string;
-    receipt_id: string;
+    project_id: ProjectId;
+    po_line_id: POLineId;
+    receipt_id: ReceiptId;
     shipped_qty: number;
     received_qty: number;
     received_at: Date;
@@ -346,9 +351,9 @@ export async function propagateApprovalGranted(
   const lifecycle = requireLifecycle(deps, event.type);
   const now = deps.clock.now();
   const result = await lifecycle.applyApprovalGrant({
-    approval_id: payload.approval_id,
+    approval_id: asId<ApprovalId>(payload.approval_id),
     incident_id: incidentId,
-    project_id: event.project_id,
+    project_id: asId<ProjectId>(event.project_id),
     event_id: event.event_id,
     now,
     owner: deps.defaultOwner ?? "PROCUREMENT_MANAGER",
@@ -382,9 +387,9 @@ export async function propagateShipmentReceived(
   const now = deps.clock.now();
   await lifecycle.recordShipmentReceived({
     incident_id: incidentId,
-    project_id: event.project_id,
-    po_line_id: payload.po_line_id,
-    receipt_id: payload.receipt_id ?? event.event_id,
+    project_id: asId<ProjectId>(event.project_id),
+    po_line_id: asId<POLineId>(payload.po_line_id),
+    receipt_id: asId<ReceiptId>(payload.receipt_id ?? event.event_id),
     // `quantity` is the legacy whole-shipment quantity. Prefer the separate values when supplied.
     shipped_qty: payload.shipped_qty ?? payload.quantity,
     received_qty: payload.received_qty ?? payload.quantity,
@@ -405,7 +410,7 @@ function referencedIncidentId(payloadIncidentId: string | undefined, event: Norm
   }
   const incidentId = payloadIncidentId ?? event.correlation_id;
   if (!incidentId) throw new Error(`${event.type} requires an incident_id or correlation_id`);
-  return incidentId as IncidentId;
+  return asId<IncidentId>(incidentId);
 }
 
 function requireLifecycle(deps: EventPropagationDeps, type: string): IncidentEventLifecycle {

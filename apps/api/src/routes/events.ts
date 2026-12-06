@@ -5,7 +5,6 @@ import { Hono, type Context } from "hono";
 import { and, eq, ne } from "drizzle-orm";
 import {
   EventNormalizer,
-  type ApprovalId,
   type ActivityId,
   type IncidentId,
   type MaterialNeedId,
@@ -14,7 +13,6 @@ import {
   type PackageId,
   type ProjectId,
   type PurchaseOrderId,
-  type ReceiptId,
   type ScheduleRevisionId,
 } from "@pactline/domain";
 import {
@@ -326,9 +324,9 @@ function buildPropagationDeps(
   const lifecycle: IncidentEventLifecycle = {
     async applyApprovalGrant(input) {
       return world.incidents.applyApprovalGrantEvent({
-        approvalId: input.approval_id as ApprovalId,
+        approvalId: input.approval_id,
         incidentId: input.incident_id,
-        projectId: input.project_id as ProjectId,
+        projectId: input.project_id,
         eventId: input.event_id,
         now: input.now,
         owner: input.owner,
@@ -351,8 +349,8 @@ function buildPropagationDeps(
       }
 
       await world.procurement.recordReceipt({
-        id: input.receipt_id as ReceiptId,
-        poLineId: input.po_line_id as POLineId,
+        id: input.receipt_id,
+        poLineId: input.po_line_id,
         shippedQty: input.shipped_qty,
         receivedQty: input.received_qty,
         receivedAt: input.received_at,
