@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { IncidentId, MaterialNeedId, POLineId, PackageId, ProjectId } from "@pactline/domain";
+import { asId, type IncidentId, type MaterialNeedId, type POLineId, type PackageId, type ProjectId, type ReceiptId } from "@pactline/domain";
 import { closeDefaultPool, connect, migrate, seed, WorldStore, type DB, type PgPool } from "@pactline/db";
 import { SandboxExternalAdapter } from "@pactline/execution-gateway";
 import { VirtualClock } from "@pactline/incident-runtime";
@@ -59,7 +59,7 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
     (await pool.query("SELECT * FROM approvals WHERE incident_id = $1 ORDER BY created_at", [incidentId])).rows;
   const onlyIncident = async () => Object.keys(await statuses())[0]!;
 
-  async function openIncident(id: string, poLine: string, need: string, pkg: string, status: "DETECTED" | "AWAITING_APPROVAL" = "DETECTED") {
+  async function openIncident(id: string, poLine: string, need: string, pkg: string, status: "DETECTED" | "AWAITING_APPROVAL" | "MITIGATED" = "DETECTED") {
     await new WorldStore(db, () => clock.now()).incidents.createIncident({
       id: id as IncidentId, projectId: PROJECT as ProjectId, packageId: pkg as PackageId, materialNeedId: need as MaterialNeedId,
       poLineId: poLine as POLineId, severity: "CRITICAL", status, owner: "PROCUREMENT_MANAGER",
@@ -175,6 +175,54 @@ describe.runIf(TEST_URL)("worker approval requests through the API on Postgres",
     for (const task of fresh) expect(task.state_pin.plan_rev).toBe(revisions.plan_rev);
 
     await drive(reach("PLANNING", [a]));
+  }, 60_000);
+
+  it("records later partial receipts while the incident is already verifying", async () => {
+    const incidentId = "inc-multiple-receipts";
+    await openIncident(incidentId, "pol-pump-001", "need-pump-anchor-001", "pkg-pump-anchor-001", "MITIGATED");
+
+    const shipment = (eventId: string, receiptId: string) => {
+      const occurredAt = clock.now().toISOString();
+      return {
+        event_id: eventId,
+        type: "ShipmentReceived",
+        project_id: PROJECT,
+        subject_type: "POLine",
+        subject_id: "pol-pump-001",
+        occurred_at: occurredAt,
+        received_at: occurredAt,
+        source: "sandbox-goods-receipt",
+        source_event_id: `${receiptId}-v1`,
+        evidence_ref: `sandbox://receipts/${receiptId}`,
+        correlation_id: incidentId,
+        payload: {
+          receipt_id: receiptId,
+          po_line_id: "pol-pump-001",
+          quantity: 1,
+          shipped_qty: 1,
+          received_qty: 1,
+          accepted_qty: 0,
+        },
+      };
+    };
+
+    expect((await post("/api/events/ingest", shipment("550e8400-e29b-41d4-a716-446655440011", "receipt-part-1"), "ENGINEER_OF_RECORD")).status).toBe(202);
+    expect((await new WorldStore(db).incidents.getIncident(asId<IncidentId>(incidentId)))?.status).toBe("VERIFYING");
+
+    expect((await post("/api/events/ingest", shipment("550e8400-e29b-41d4-a716-446655440012", "receipt-part-2"), "ENGINEER_OF_RECORD")).status).toBe(202);
+
+    const world = new WorldStore(db);
+    const receipts = await Promise.all([
+      world.procurement.getReceipt(asId<ReceiptId>("receipt-part-1")),
+      world.procurement.getReceipt(asId<ReceiptId>("receipt-part-2")),
+    ]);
+    expect(receipts.every(Boolean)).toBe(true);
+    expect((await world.incidents.getIncident(asId<IncidentId>(incidentId)))?.status).toBe("VERIFYING");
+    const { rows } = await pool.query(
+      "SELECT id FROM incident_audit_events WHERE incident_id = $1 AND to_status = 'VERIFYING'",
+      [incidentId],
+    );
+    expect(rows).toHaveLength(1);
   }, 60_000);
 
   describe("with an operator that chooses its own approval scope and role", () => {

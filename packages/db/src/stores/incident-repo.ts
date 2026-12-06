@@ -17,6 +17,7 @@ import {
   type RevisionSubjectId,
   type TransitionRequest,
   type TransitionResult,
+  revisionPinMismatch,
 } from "@pactline/domain";
 import type { DB } from "../client.js";
 import {
@@ -78,6 +79,17 @@ export interface BumpRevisionInput {
   pins: RevisionPins;
   reason: string;
   now?: Date;
+}
+
+export interface ApplyApprovalGrantEventInput {
+  approvalId: ApprovalId;
+  incidentId: IncidentId;
+  projectId: ProjectId;
+  eventId: string;
+  now: Date;
+  owner: string;
+  nextAction: string;
+  nextReviewAt: Date;
 }
 
 export class OptimisticLockError extends Error {
@@ -448,6 +460,162 @@ export class IncidentRepo {
       });
 
       return result;
+    });
+  }
+
+  /**
+   * Applies an approval event only while its stored grant still pins the subject's current revisions.
+   * The revision row is locked before the approval row, matching revision writers' lock order, so a
+   * concurrent revision change cannot slip between pin validation and the incident transition.
+   */
+  async applyApprovalGrantEvent(
+    input: ApplyApprovalGrantEventInput,
+  ): Promise<{ applied: boolean; refusal_reason?: string }> {
+    const { now } = input;
+    return this.db.transaction(async (tx) => {
+      const [approvalRef] = await tx
+        .select({ subjectId: approvals.subjectId })
+        .from(approvals)
+        .where(eq(approvals.id, input.approvalId))
+        .limit(1);
+      if (!approvalRef) throw new Error(`Approval ${input.approvalId} not found`);
+
+      const [currentRevisions] = await tx
+        .select()
+        .from(subjectRevisions)
+        .where(eq(subjectRevisions.subjectId, approvalRef.subjectId))
+        .for("share");
+      const [approval] = await tx
+        .select()
+        .from(approvals)
+        .where(eq(approvals.id, input.approvalId))
+        .for("share");
+      const [incident] = await tx
+        .select()
+        .from(incidents)
+        .where(eq(incidents.id, input.incidentId))
+        .for("update");
+
+      if (!incident) throw new Error(`Incident ${input.incidentId} not found`);
+      if (incident.projectId !== input.projectId) {
+        throw new Error(`Incident ${input.incidentId} does not belong to project ${input.projectId}`);
+      }
+      if (!approval) throw new Error(`Approval ${input.approvalId} not found`);
+      if (approval.incidentId !== input.incidentId) {
+        throw new Error(`Approval ${input.approvalId} does not belong to incident ${input.incidentId}`);
+      }
+      if (approval.subjectId !== incident.poLineId) {
+        throw new Error(`Approval ${input.approvalId} subject ${approval.subjectId} does not match incident PO line ${incident.poLineId ?? "none"}`);
+      }
+      if (incident.status !== "AWAITING_APPROVAL") {
+        throw new Error(`Incident ${input.incidentId} is ${incident.status}, not AWAITING_APPROVAL`);
+      }
+
+      const approvalPins = {
+        requirement_rev: approval.requirementRev,
+        config_rev: approval.configRev,
+        offer_rev: approval.offerRev,
+        plan_rev: approval.planRev,
+        schedule_rev: approval.scheduleRev,
+      };
+      const currentPins = currentRevisions
+        ? {
+            requirement_rev: currentRevisions.requirementRev,
+            config_rev: currentRevisions.configRev,
+            offer_rev: currentRevisions.offerRev,
+            plan_rev: currentRevisions.planRev,
+            schedule_rev: currentRevisions.scheduleRev,
+          }
+        : null;
+
+      let refusalReason: string | undefined;
+      if (approval.outcome !== "GRANTED" || approval.invalidatedAt !== null) {
+        refusalReason = "Approval is not an active grant";
+      } else if (!approval.grantedBy || !approval.grantedRole || !approval.grantedAt || !approval.expiresAt) {
+        refusalReason = "Approval grant is missing required grant metadata";
+      } else if (approval.grantedAt.getTime() > now.getTime() || approval.expiresAt.getTime() <= now.getTime() || approval.expiresAt.getTime() <= approval.grantedAt.getTime()) {
+        refusalReason = "Approval is expired or has invalid grant times";
+      } else if (!currentPins) {
+        refusalReason = `No current revisions for ${approval.subjectId}`;
+      } else {
+        const mismatch = revisionPinMismatch(approvalPins, currentPins);
+        if (mismatch) {
+          refusalReason = `Approval pins ${mismatch.key}=${mismatch.approved ?? "none"}, current is ${mismatch.current ?? "none"}`;
+        }
+      }
+
+      if (refusalReason) {
+        await tx.insert(incidentAuditEvents).values({
+          incidentId: input.incidentId,
+          eventType: "APPROVAL_REFUSED",
+          actor: "system:event-propagation",
+          reason: refusalReason,
+          metadata: { approval_id: input.approvalId, event_id: input.eventId },
+          occurredAt: now,
+        });
+        return { applied: false, refusal_reason: refusalReason };
+      }
+
+      const request: TransitionRequest = {
+        to: "EXECUTING",
+        actor: "system:event-propagation",
+        reason: `Approval ${input.approvalId} granted`,
+        owner: incident.owner ?? input.owner,
+        next_action: input.nextAction,
+        next_review_at: input.nextReviewAt,
+        metadata: {
+          approval_id: input.approvalId,
+          granted_by: approval.grantedBy,
+          event_id: input.eventId,
+        },
+      };
+      const state: IncidentState = {
+        id: incident.id,
+        status: "AWAITING_APPROVAL",
+        version: incident.version,
+        owner: incident.owner,
+        next_action: incident.nextAction,
+        blocker: incident.blocker,
+        next_review_at: incident.nextReviewAt,
+        accepted_qty: Number(incident.acceptedQty),
+        required_qty: Number(incident.requiredQty),
+        has_valid_waiver: false,
+        has_schedule_disposition: incident.scheduleDisposition !== null,
+        has_valid_approval: true,
+        approval_expired: false,
+      };
+      const result = IncidentStateMachine.transition(state, request, now);
+      if (!result.success || !result.to_status) {
+        throw new Error(result.error ?? "Approval transition was rejected");
+      }
+
+      const updated = await tx
+        .update(incidents)
+        .set({
+          status: result.to_status,
+          version: sql`${incidents.version} + 1`,
+          owner: request.owner ?? incident.owner,
+          nextAction: request.next_action ?? incident.nextAction,
+          blocker: request.blocker ?? incident.blocker,
+          nextReviewAt: request.next_review_at ?? incident.nextReviewAt,
+          updatedAt: now,
+          closedAt: null,
+        })
+        .where(and(eq(incidents.id, input.incidentId), eq(incidents.version, incident.version)))
+        .returning({ id: incidents.id });
+      if (updated.length === 0) throw new OptimisticLockError(input.incidentId, incident.version);
+
+      await tx.insert(incidentAuditEvents).values({
+        incidentId: input.incidentId,
+        eventType: "STATUS_TRANSITION",
+        fromStatus: result.from_status,
+        toStatus: result.to_status,
+        actor: request.actor,
+        reason: request.reason,
+        metadata: request.metadata ?? null,
+        occurredAt: now,
+      });
+      return { applied: true };
     });
   }
 
