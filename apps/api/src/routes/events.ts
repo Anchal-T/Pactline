@@ -357,27 +357,35 @@ function buildPropagationDeps(
         evidenceRef: input.evidence_ref,
       });
 
-      const transitioned = await world.incidents.transitionIncident(
-        input.incident_id,
-        {
-          to: "VERIFYING",
-          actor: "system:event-propagation",
-          reason: `Receipt ${input.receipt_id} recorded`,
-          owner: incident.owner ?? input.owner,
-          next_action: input.next_action,
-          next_review_at: input.next_review_at,
-          metadata: {
-            receipt_id: input.receipt_id,
-            po_line_id: input.po_line_id,
-            shipped_qty: input.shipped_qty,
-            received_qty: input.received_qty,
-            accepted_qty: Number(incident.acceptedQty),
-            event_id: input.event_id,
+      if (incident.status !== "VERIFYING") {
+        const transitioned = await world.incidents.transitionIncident(
+          input.incident_id,
+          {
+            to: "VERIFYING",
+            actor: "system:event-propagation",
+            reason: `Receipt ${input.receipt_id} recorded`,
+            owner: incident.owner ?? input.owner,
+            next_action: input.next_action,
+            next_review_at: input.next_review_at,
+            metadata: {
+              receipt_id: input.receipt_id,
+              po_line_id: input.po_line_id,
+              shipped_qty: input.shipped_qty,
+              received_qty: input.received_qty,
+              accepted_qty: Number(incident.acceptedQty),
+              event_id: input.event_id,
+            },
           },
-        },
-        input.received_at,
-      );
-      if (!transitioned.success) throw new Error(transitioned.error ?? `Could not move incident ${input.incident_id} to VERIFYING`);
+          input.received_at,
+        );
+        if (!transitioned.success) {
+          // Another receipt may have moved this incident into VERIFYING after the read above.
+          const current = await world.incidents.getIncident(input.incident_id);
+          if (current?.status !== "VERIFYING") {
+            throw new Error(transitioned.error ?? `Could not move incident ${input.incident_id} to VERIFYING`);
+          }
+        }
+      }
     },
   };
 
