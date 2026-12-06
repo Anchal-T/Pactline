@@ -204,6 +204,30 @@ export const StatePinSchema = z
   .catchall(z.union([z.string(), z.number()]));
 export type StatePin = z.infer<typeof StatePinSchema>;
 
+/**
+ * What the operator asked a specialist task to do, stored with the task (specialist_tasks.objective and
+ * evidence_refs) and handed to the specialist unchanged. Null means nothing was stored; an empty evidence list means
+ * the operator named no evidence. Evidence refs are world-store ids from runtime state, never vendor text.
+ */
+export const TaskBriefSchema = z
+  .object({
+    objective: z.string().trim().min(1).max(4096).nullable(),
+    evidence_refs: z.array(z.string().trim().min(1).max(1024)).max(64).nullable(),
+  })
+  .strict();
+export type TaskBrief = z.infer<typeof TaskBriefSchema>;
+
+/** How read models show a task with no stored objective, instead of inventing one. */
+export const NO_TASK_OBJECTIVE = "no objective recorded";
+
+/** Assumptions a result carries when its task had no stored objective or evidence list, so the gap stays visible. */
+export function taskBriefGaps(brief: TaskBrief): string[] {
+  return [
+    ...(brief.objective === null ? ["Task had no stored objective; the specialist ran on its input alone"] : []),
+    ...(brief.evidence_refs === null ? ["Task had no stored evidence list; the specialist read only the evidence its input resolves"] : []),
+  ];
+}
+
 /** A typed claim the Conflict Detector joins on `claim_key`. */
 export const AssertionSchema = z
   .object({

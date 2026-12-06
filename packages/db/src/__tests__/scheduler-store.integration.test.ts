@@ -338,6 +338,8 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
       input: { po_line_id: ids.pol },
       pin: { schedule_rev: "s1" },
       subject_id: ids.pol,
+      objective: "Investigate the slipped commitment",
+      evidence_refs: ["evidence:vendor-email-1"],
       status: "QUEUED" as const,
       attempts: 0,
       available_at: at(1),
@@ -353,9 +355,11 @@ describeIfDb("Postgres scheduler store (incident-runtime ports)", () => {
     const task = dispatched("inc-d1:v3:task:0:S2_INVESTIGATION");
     expect(await incidents.commit(lease!, at(LEASE_MS + 2), reviewed(lease!.row, 0), [], [task, task])).toBe("COMMITTED");
     const queued = await tasks.forIncident(asId<IncidentId>("inc-d1"));
-    expect(queued).toEqual([expect.objectContaining({ id: taskUuid(task.id), specialist: "S2_INVESTIGATION", status: "QUEUED", pin: { schedule_rev: "s1" }, subject_id: ids.pol })]);
+    expect(queued).toEqual([expect.objectContaining({ id: taskUuid(task.id), specialist: "S2_INVESTIGATION", status: "QUEUED", pin: { schedule_rev: "s1" }, subject_id: ids.pol, objective: "Investigate the slipped commitment", evidence_refs: ["evidence:vendor-email-1"] })]);
 
     const [claimed] = await tasks.claim("w2", at(LEASE_MS + 3), LEASE_MS, 1);
+    // ANC-90: the claimed task carries the stored brief to the specialist unchanged.
+    expect([claimed!.row.objective, claimed!.row.evidence_refs]).toEqual(["Investigate the slipped commitment", ["evidence:vendor-email-1"]]);
     const result = { status: "OK", input_versions: { schedule_rev: "s1" } } as never;
     expect(await tasks.complete(claimed!, at(LEASE_MS + 4), { kind: "RESULT", result })).toBe("COMPLETED");
     expect((await tasks.forIncident(asId<IncidentId>("inc-d1")))[0]).toMatchObject({ status: "COMPLETED", result });

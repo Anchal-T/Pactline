@@ -1,4 +1,5 @@
 // Task executor with database integration and stale-pin detection
+import { TaskBriefSchema, taskBriefGaps } from "@pactline/domain";
 import type { AgentTask, AgentWorker, TaskRecord, TaskStatus, Clock, StatePin } from "./agent-runner.js";
 
 /**
@@ -29,6 +30,8 @@ export interface TaskStore {
       output?: unknown;
       model_usage?: unknown;
       error?: string;
+      /** Inputs the task ran without (no stored objective or evidence list), so the gap stays visible. */
+      gaps?: readonly string[];
     },
   ): Promise<void>;
 
@@ -94,15 +97,20 @@ export class TaskExecutor {
         throw new Error(`No worker registered for role: ${role}`);
       }
 
-      // Convert task record to agent task
+      // The objective and evidence stored with the task reach the worker unchanged; missing ones stay null.
+      const brief = TaskBriefSchema.parse({
+        objective: taskRecord.objective ?? null,
+        evidence_refs: taskRecord.evidence_refs ?? null,
+      });
+      const gaps = taskBriefGaps(brief);
       const agentTask: AgentTask = {
         task_id: taskRecord.task_id,
         incident_id: taskRecord.incident_id,
         role: taskRecord.role,
-        objective: `Execute ${role} specialist`, // TODO: load from task metadata
+        objective: brief.objective,
         state_pin: taskRecord.state_pin,
         input: taskRecord.input,
-        evidence_refs: [], // TODO: load from task metadata
+        evidence_refs: brief.evidence_refs,
       };
 
       // Execute worker
@@ -118,6 +126,7 @@ export class TaskExecutor {
           output: result.output,
           model_usage: result.model_usage,
           error: "State pin drifted during task execution; result may be based on a stale snapshot",
+          ...(gaps.length > 0 ? { gaps } : {}),
         });
         return;
       }
@@ -127,6 +136,7 @@ export class TaskExecutor {
         completed_at: this.clock.now().toISOString(),
         output: result.output,
         model_usage: result.model_usage,
+        ...(gaps.length > 0 ? { gaps } : {}),
       });
     } catch (error) {
       // Store error

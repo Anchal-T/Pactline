@@ -513,6 +513,8 @@ export class IncidentRuntime {
       input: structuredClone(r.input),
       pin: { ...r.pin },
       subject_id: r.subject_id ?? null,
+      objective: r.objective ?? null,
+      evidence_refs: r.evidence_refs ? [...r.evidence_refs] : null,
       status: "QUEUED",
       attempts: 0,
       available_at: now,

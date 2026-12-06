@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { parseSpecialistEnvelope } from "@pactline/domain";
+import { NO_TASK_OBJECTIVE, parseSpecialistEnvelope } from "@pactline/domain";
 import type { DB } from "../client.js";
 import * as t from "../schema/index.js";
 import {
@@ -416,7 +416,7 @@ interface TaskRow {
   readonly task_id: string;
   readonly role: string;
   readonly status: string;
-  readonly objective: string;
+  readonly objective: string | null;
   readonly envelope: Record<string, unknown> | null;
   readonly created_at: Date;
   readonly completed_at: Date | null;
@@ -438,7 +438,7 @@ function taskTimelineEntries(rows: readonly TaskRow[]): {
       id: `task:${task.task_id}`,
       timestamp,
       type: "delegation",
-      summary: `${task.role} ${task.status.toLowerCase()}: ${task.objective}`,
+      summary: `${task.role} ${task.status.toLowerCase()}: ${task.objective ?? NO_TASK_OBJECTIVE}`,
       source_link: null,
       confidence,
       confidence_reason: confidenceReason,
