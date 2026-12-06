@@ -1,6 +1,7 @@
-import { and, asc, eq, lte, sql } from "drizzle-orm";
-import type { NormalizedEvent } from "@pactline/domain";
+import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { eventIncidentRefs, resolveEventIncidentLink, type IncidentLinkLookup, type NormalizedEvent } from "@pactline/domain";
 import type { DB } from "../client.js";
+import { incidents } from "../schema/incidents.js";
 import { domainEvents, eventSeriesVersions } from "../schema/runtime.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
@@ -112,6 +113,57 @@ export class PostgresEventStore {
 
       return inserted.length === 0 ? "duplicate" : "stored";
     });
+  }
+
+  /**
+   * Resolve the incident a stored event belongs to and record it on the event (ANC-98). Runs after propagation, so
+   * a delay that just opened an incident links to it. Only an unlinked row is written, and a row the resolver cannot
+   * place stays unlinked. Returns the recorded incident id, or null.
+   */
+  async linkIncident(event: NormalizedEvent): Promise<string | null> {
+    const incidentId = await resolveEventIncidentLink(eventIncidentRefs(event), this.linkLookup(event.project_id));
+    if (incidentId === null) return null;
+    await this.db
+      .update(domainEvents)
+      .set({ incidentId })
+      .where(and(eq(domainEvents.eventId, event.event_id), isNull(domainEvents.incidentId)));
+    return incidentId;
+  }
+
+  private linkLookup(projectId: string): IncidentLinkLookup {
+    const db = this.db;
+    return {
+      async incident(id) {
+        const [row] = await db
+          .select({ id: incidents.id, poLineId: incidents.poLineId })
+          .from(incidents)
+          .where(and(eq(incidents.id, id), eq(incidents.projectId, projectId)));
+        return row ?? null;
+      },
+      async offerPoLines(offerId) {
+        const line = sql<string | null>`case when jsonb_typeof(${domainEvents.payload}->'for_po_line_id') = 'string' then ${domainEvents.payload}->>'for_po_line_id' end`;
+        const rows = await db
+          .selectDistinct({ line })
+          .from(domainEvents)
+          .where(and(
+            eq(domainEvents.projectId, projectId),
+            eq(domainEvents.type, "OfferReceived"),
+            or(
+              and(eq(domainEvents.subjectType, "SupplierOffer"), eq(domainEvents.subjectId, offerId)),
+              sql`${domainEvents.payload}->>'offer_id' = ${offerId}`,
+            ),
+          ));
+        return rows.map((r) => r.line);
+      },
+      async openIncidentsOnLine(poLineId) {
+        const rows = await db
+          .select({ id: incidents.id })
+          .from(incidents)
+          .where(and(eq(incidents.projectId, projectId), eq(incidents.poLineId, poLineId), ne(incidents.status, "CLOSED")))
+          .limit(2);
+        return rows.map((r) => r.id);
+      },
+    };
   }
 
   /** Pending incident triggers due at `now`, earliest due first (TriggerLog). */

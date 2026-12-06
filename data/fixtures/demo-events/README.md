@@ -31,6 +31,8 @@ Each path migrates and seeds its own temporary schema, advances the clock to eac
 
 Offer A passes the head check. Selected motor and site evidence remain open, so overall compliance is incomplete. Offer B fails the mandatory head check. Offer C lacks selected motor evidence. The expired quote is separate from the current A quote. The scripted human decisions in `recovery` leave execution blocked until independent technical evidence is verified. The [recovery seed](verified-recovery.json) initializes `acceptance` and `reopen` in `MITIGATED` with zero accepted units. Prior authorization and confirmed execution are synthetic starting assumptions for these two paths. Sandbox action counts cover activity during the replay.
 
+Ingest opens incidents under its own IDs, not `inc-demo-pump-001`. Each stored event is linked to an incident at ingest. An event addressed to the fixture incident ID links through the PO line it names (`po_line_id` on the follow-ups, `for_po_line_id` on the offers) or, for the approvals, through the PO line of the offer it names. It links to that line's only open incident. An event whose references are missing, contradictory or ambiguous stays unlinked.
+
 The [document manifest](../document-fixtures-manifest.json) lists the email samples, submittal, nameplates, quotes, and inert visibility and taint cases. The [Candidate A evidence review](../../specs/pump-verification.md) records which fields need a selected submittal or site data.
 
 ## Loading the fixtures into a persistent database
