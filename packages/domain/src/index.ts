@@ -4,6 +4,7 @@ export * from "./ids.js";
 export * from "./events.js";
 export * from "./entities.js";
 export * from "./contracts.js";
+export * from "./revision-pins.js";
 export * from "./validator.js";
 export * from "./canonical.js";
 export * from "./grounding.js";

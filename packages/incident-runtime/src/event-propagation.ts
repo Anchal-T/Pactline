@@ -5,7 +5,14 @@
  * VendorCommitmentChanged → PO forecast update → impact analysis → incident creation/update
  */
 
-import { VendorCommitmentChangedPayloadSchema, type ActivityId, type IncidentId, type NormalizedEvent } from "@pactline/domain";
+import {
+  ApprovalGrantedPayloadSchema,
+  ShipmentReceivedPayloadSchema,
+  VendorCommitmentChangedPayloadSchema,
+  type ActivityId,
+  type IncidentId,
+  type NormalizedEvent,
+} from "@pactline/domain";
 import { analyzeDelay, type ImpactAnalysis, type ScheduleNetwork } from "@pactline/schedule-engine";
 import type { Clock } from "./clock.js";
 
@@ -73,6 +80,37 @@ export interface IncidentWriter {
   reopenIncident(incidentId: IncidentId, reason: string, severity: string, now: Date): Promise<void>;
 }
 
+/**
+ * Persistence operations for lifecycle events. Implementations must validate and commit each operation
+ * atomically with the event ingestion transaction.
+ */
+export interface IncidentEventLifecycle {
+  applyApprovalGrant(input: {
+    approval_id: string;
+    incident_id: IncidentId;
+    project_id: string;
+    event_id: string;
+    now: Date;
+    owner: string;
+    next_action: string;
+    next_review_at: Date;
+  }): Promise<{ applied: boolean; refusal_reason?: string }>;
+  recordShipmentReceived(input: {
+    incident_id: IncidentId;
+    project_id: string;
+    po_line_id: string;
+    receipt_id: string;
+    shipped_qty: number;
+    received_qty: number;
+    received_at: Date;
+    evidence_ref: string | null;
+    event_id: string;
+    owner: string;
+    next_action: string;
+    next_review_at: Date;
+  }): Promise<void>;
+}
+
 export interface EventPropagationDeps {
   clock: Clock;
   worldState: WorldStateReader;
@@ -82,6 +120,7 @@ export interface EventPropagationDeps {
    * line's incident). Propagation then only records world facts, so one delay can never open two incidents.
    */
   incidents?: IncidentWriter;
+  lifecycle?: IncidentEventLifecycle;
   defaultOwner?: string;
   defaultReviewHours?: number;
 }
@@ -297,11 +336,33 @@ export async function propagateVendorCommitmentChanged(
 export async function propagateApprovalGranted(
   event: NormalizedEvent,
   deps: EventPropagationDeps,
-): Promise<void> {
-  // TODO: Implement approval → state transition
-  // 1. Load incident referenced in approval
-  // 2. Validate approval pins match current incident revisions
-  // 3. Transition AWAITING_APPROVAL → EXECUTING
+): Promise<{ action: "approval_applied" | "approval_refused"; incident_id: IncidentId; error?: string }> {
+  const payload = ApprovalGrantedPayloadSchema.parse(event.payload);
+  if (event.subject_type !== "Approval" || event.subject_id !== payload.approval_id) {
+    throw new Error(`Approval event subject ${event.subject_type}:${event.subject_id} does not match approval ${payload.approval_id}`);
+  }
+
+  const incidentId = referencedIncidentId(payload.incident_id, event);
+  const lifecycle = requireLifecycle(deps, event.type);
+  const now = deps.clock.now();
+  const result = await lifecycle.applyApprovalGrant({
+    approval_id: payload.approval_id,
+    incident_id: incidentId,
+    project_id: event.project_id,
+    event_id: event.event_id,
+    now,
+    owner: deps.defaultOwner ?? "PROCUREMENT_MANAGER",
+    next_action: "Execute the approved recovery actions",
+    next_review_at: new Date(now.getTime() + (deps.defaultReviewHours ?? 4) * 3_600_000),
+  });
+
+  if (!result.applied) {
+    const reason = result.refusal_reason ?? "Approval is stale or invalid";
+    console.warn(`[EventPropagation] Approval ${payload.approval_id} refused for incident ${incidentId}: ${reason}`);
+    return { action: "approval_refused", incident_id: incidentId, error: reason };
+  }
+
+  return { action: "approval_applied", incident_id: incidentId };
 }
 
 /**
@@ -310,8 +371,46 @@ export async function propagateApprovalGranted(
 export async function propagateShipmentReceived(
   event: NormalizedEvent,
   deps: EventPropagationDeps,
-): Promise<void> {
-  // TODO: Implement shipment → VERIFYING transition
+): Promise<{ action: "shipment_recorded"; incident_id: IncidentId }> {
+  const payload = ShipmentReceivedPayloadSchema.parse(event.payload);
+  if (event.subject_type !== "POLine" || event.subject_id !== payload.po_line_id) {
+    throw new Error(`Shipment PO line ${payload.po_line_id} does not match event subject ${event.subject_type}:${event.subject_id}`);
+  }
+
+  const incidentId = referencedIncidentId(payload.incident_id, event);
+  const lifecycle = requireLifecycle(deps, event.type);
+  const now = deps.clock.now();
+  await lifecycle.recordShipmentReceived({
+    incident_id: incidentId,
+    project_id: event.project_id,
+    po_line_id: payload.po_line_id,
+    receipt_id: payload.receipt_id ?? event.event_id,
+    // `quantity` is the legacy whole-shipment quantity. Prefer the separate values when supplied.
+    shipped_qty: payload.shipped_qty ?? payload.quantity,
+    received_qty: payload.received_qty ?? payload.quantity,
+    received_at: event.occurred_at,
+    evidence_ref: event.evidence_ref,
+    event_id: event.event_id,
+    owner: deps.defaultOwner ?? "PROCUREMENT_MANAGER",
+    next_action: "Verify the received equipment and record accepted quantity",
+    next_review_at: new Date(now.getTime() + (deps.defaultReviewHours ?? 4) * 3_600_000),
+  });
+
+  return { action: "shipment_recorded", incident_id: incidentId };
+}
+
+function referencedIncidentId(payloadIncidentId: string | undefined, event: NormalizedEvent): IncidentId {
+  if (payloadIncidentId && event.correlation_id && payloadIncidentId !== event.correlation_id) {
+    throw new Error(`Incident reference ${payloadIncidentId} does not match event correlation ${event.correlation_id}`);
+  }
+  const incidentId = payloadIncidentId ?? event.correlation_id;
+  if (!incidentId) throw new Error(`${event.type} requires an incident_id or correlation_id`);
+  return incidentId as IncidentId;
+}
+
+function requireLifecycle(deps: EventPropagationDeps, type: string): IncidentEventLifecycle {
+  if (!deps.lifecycle) throw new Error(`${type} propagation requires incident lifecycle storage`);
+  return deps.lifecycle;
 }
 
 /**
@@ -327,12 +426,14 @@ export async function propagateEvent(
         const result = await propagateVendorCommitmentChanged(event, deps);
         return { success: true, ...result };
       }
-      case "ApprovalGranted":
-        await propagateApprovalGranted(event, deps);
-        return { success: true, action: "approval_processed" };
-      case "ShipmentReceived":
-        await propagateShipmentReceived(event, deps);
-        return { success: true, action: "shipment_processed" };
+      case "ApprovalGranted": {
+        const result = await propagateApprovalGranted(event, deps);
+        return { success: true, ...result };
+      }
+      case "ShipmentReceived": {
+        const result = await propagateShipmentReceived(event, deps);
+        return { success: true, ...result };
+      }
       default:
         // Event type not yet handled, log and continue
         console.info(`[EventPropagation] Event type ${event.type} not yet implemented`);

@@ -8,7 +8,7 @@ import { propagateEvent, type EventPropagationDeps } from "./event-propagation.j
 import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type DecisionRecord, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
-export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter } from "./event-propagation.js";
+export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter, type IncidentEventLifecycle } from "./event-propagation.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
 
@@ -115,6 +115,8 @@ export class MemoryEventStore implements EventStore, TriggerLog {
 export interface IngestionResult {
   success: boolean;
   event_id: string;
+  action?: string;
+  warning?: string;
   duplicate?: boolean;
   out_of_order?: boolean;
   error?: string;
@@ -214,6 +216,8 @@ export class IncidentRuntime {
 
       // Propagation (forecast and vendor commitment writes) runs for a newly stored event before the incident
       // triggers, so a failed trigger can never skip it, and the trigger assesses against the updated forecast.
+      let propagationAction: string | undefined;
+      let propagationWarning: string | undefined;
       if (outcome === "stored" && this.propagationDeps) {
         const propagationResult = await propagateEvent(event, this.propagationDeps);
         if (!propagationResult.success) {
@@ -224,6 +228,8 @@ export class IncidentRuntime {
             error: propagationResult.error ?? "Event propagation failed",
           };
         }
+        propagationAction = propagationResult.action;
+        if (propagationResult.action === "approval_refused") propagationWarning = propagationResult.error;
       }
 
       const failed = await this.runPendingTriggers(event.event_id);
@@ -233,6 +239,8 @@ export class IncidentRuntime {
       return {
         success: true,
         event_id: event.event_id,
+        ...(propagationAction ? { action: propagationAction } : {}),
+        ...(propagationWarning ? { warning: propagationWarning } : {}),
       };
     } catch (err) {
       return {
