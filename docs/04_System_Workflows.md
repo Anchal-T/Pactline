@@ -338,6 +338,8 @@ flowchart TB
   G -- no --> OK["Verdict recommendation"]
 ```
 
+**Where findings are stored (ANC-97).** S3 only reads. Its checks become `compliance_findings` rows in runtime code. When an `S3_COMPLIANCE` task completes, the rows are written in the same transaction (`PostgresTaskQueue.complete`). Each row is pinned to the requirement-set and configuration revision numbers S3 read, and cites the spec and submittal refs. A STALE result, a revision that is no longer current, or a requirement outside the set records nothing. An uncited PASS is stored as UNKNOWN. On the demo path no event dispatches S3, so `pnpm db:seed` runs `recordPackageCompliance`: S3 over each pump configuration in the catalog, recorded once per revision pair and evaluator version. The compliance matrix reads these rows.
+
 ---
 
 ## 11. Data model (core entities)

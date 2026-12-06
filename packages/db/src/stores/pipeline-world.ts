@@ -27,7 +27,12 @@ interface IncidentView {
   subject_id: string; pins: Record<string, string>; approval_id?: string;
   approval_decision?: "REJECTED";
   recent_events: { event_id: string; type: string; occurred_at: string; summary: string; tainted_fields: string[] }[];
-  refs?: { lead_time: { product_class: "hvac_centrifugal_pump"; order_date?: string; need_by_date: string } };
+  refs?: {
+    lead_time: { product_class: "hvac_centrifugal_pump"; order_date?: string; need_by_date: string };
+    /** S3: the package's approved requirement set and the configuration on the incident's PO line, when both are recorded. */
+    requirement_set_id?: string;
+    product_config_id?: string;
+  };
 }
 
 /** Read-only Postgres projection consumed by OperatorDecider. Missing revisions stay absent. */
@@ -41,6 +46,8 @@ export class PostgresPipelineWorld {
       packageId: incidents.packageId,
       poLineId: incidents.poLineId,
       equipmentType: equipmentPackages.type,
+      requirementSetId: equipmentPackages.activeRequirementSetId,
+      productConfigId: poLines.productConfigId,
       orderDate: purchaseOrders.releasedOn,
       arrivalNeededBy: sql<string>`(${materialNeeds.requiredUsableDate} - ${materialNeeds.readinessBufferDays})::text`,
     }).from(incidents)
@@ -76,7 +83,9 @@ export class PostgresPipelineWorld {
         product_class: "hvac_centrifugal_pump",
         ...(row.orderDate ? { order_date: row.orderDate } : {}),
         need_by_date: row.arrivalNeededBy,
-      } } } : {}),
+      }, ...(row.requirementSetId && row.productConfigId
+        ? { requirement_set_id: row.requirementSetId, product_config_id: row.productConfigId }
+        : {}) } } : {}),
       ...(approval?.outcome === "GRANTED" ? { approval_id: approval.id } : {}),
       ...(approval?.decision === "REJECTED" && approval.outcome === "REJECTED" ? { approval_decision: "REJECTED" as const } : {}),
       recent_events: events.reverse().map((e) => ({
