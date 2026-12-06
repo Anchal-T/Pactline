@@ -247,6 +247,9 @@ importers:
         specifier: ^3.23.0
         version: 3.25.76
     devDependencies:
+      '@pactline/execution-gateway':
+        specifier: workspace:*
+        version: link:../../packages/execution-gateway
       '@pactline/typescript-config':
         specifier: workspace:*
         version: link:../../packages/typescript-config
