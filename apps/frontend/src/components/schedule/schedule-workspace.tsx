@@ -56,15 +56,13 @@ export function ScheduleWorkspace({ requestedIncidentId }: { requestedIncidentId
   }, [requestedIncidentId]);
 
   if (resolved.kind === "loading") {
-    return <p className="text-ink-3">Loading schedule...</p>;
+    return <p className="text-ink-3">Loading schedule…</p>;
   }
   if (resolved.kind === "empty") {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid gap-2 p-6">
-          <p className="text-[0.9375rem] text-ink">No incident to show</p>
-          <p className="t-body text-[0.9375rem]">Schedule impact appears once an incident exists for a PO line.</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid gap-2 p-6">
+        <p className="text-[0.9375rem] text-ink">No incident to show</p>
+        <p className="t-body text-[0.9375rem]">Schedule impact appears once an incident exists for a PO line.</p>
       </div>
     );
   }

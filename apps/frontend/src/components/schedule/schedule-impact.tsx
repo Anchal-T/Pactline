@@ -54,22 +54,18 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
 
   if (loading) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <p className="text-ink-3">Loading schedule impact...</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <p className="text-ink-3">Loading schedule impact…</p>
       </div>
     );
   }
 
   if (error || !impact) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-fail">Failed to load schedule impact</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-fail">Failed to load schedule impact</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
         </div>
       </div>
     );
@@ -96,7 +92,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="glass rounded-[var(--radius-lg)] p-5">
+        <div className="panel rounded-[var(--radius-lg)] p-5">
           <div className="flex items-center gap-2 mb-2 text-ink-3">
             <Calendar size={16} weight="light" />
             <span className="text-[0.8125rem] font-medium">Completion slip</span>
@@ -107,7 +103,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
           <p className="text-[0.8125rem] text-ink-3 mt-1">{IMPACT_LABEL[impact.impact]}</p>
         </div>
 
-        <div className="glass rounded-[var(--radius-lg)] p-5">
+        <div className="panel rounded-[var(--radius-lg)] p-5">
           <div className="flex items-center gap-2 mb-2 text-ink-3">
             <TrendDown size={16} weight="light" />
             <span className="text-[0.8125rem] font-medium">P(on-time)</span>
@@ -122,10 +118,10 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
           </p>
         </div>
 
-        <div className="glass rounded-[var(--radius-lg)] p-5">
+        <div className="panel rounded-[var(--radius-lg)] p-5">
           <div className="flex items-center gap-2 mb-2 text-ink-3">
             <Warning size={16} weight="light" />
-            <span className="text-[0.8125rem] font-medium">Affected Activities</span>
+            <span className="text-[0.8125rem] font-medium">Affected activities</span>
           </div>
           <p className="t-numeral text-[2rem] text-ink">{impact.affected_activities.length}</p>
           <p className="text-[0.8125rem] text-ink-3 mt-1">{critical} on critical path</p>
@@ -133,7 +129,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
       </div>
 
       {/* Need and completion */}
-      <div className="glass rounded-[var(--radius-lg)] p-6">
+      <div className="panel rounded-[var(--radius-lg)] p-6">
         <h3 className="text-[1.1rem] font-medium text-ink mb-4">Need date and completion</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -163,7 +159,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
       </div>
 
       {/* Monte Carlo Results */}
-      <div className="glass rounded-[var(--radius-lg)] p-6">
+      <div className="panel rounded-[var(--radius-lg)] p-6">
         <h3 className="text-[1.1rem] font-medium text-ink mb-4">
           Monte Carlo simulation{impact.monte_carlo ? ` (${impact.monte_carlo.runs.toLocaleString("en-US")} runs)` : ""}
         </h3>
@@ -192,18 +188,18 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
       </div>
 
       {/* Affected Activities */}
-      <div className="glass rounded-[var(--radius-lg)] p-6">
-        <h3 className="text-[1.1rem] font-medium text-ink mb-4">Affected Activities</h3>
+      <div className="panel rounded-[var(--radius-lg)] p-6">
+        <h3 className="text-[1.1rem] font-medium text-ink mb-4">Affected activities</h3>
         {impact.affected_activities.length === 0 ? (
-          <p className="text-[0.875rem] text-ink-3">No activity finish moves under this forecast.</p>
+          <p className="text-[0.875rem] text-ink-3">No activity finish moves under this forecast</p>
         ) : (
           <div className="grid gap-3">
             {impact.affected_activities.map((activity) => (
               <div
                 key={activity.activity_id}
                 className={cn(
-                  "bezel-core p-4 transition-colors",
-                  activity.is_critical && "ring-2 ring-inset ring-fail/30"
+                  "rounded-[var(--radius-md)] bg-surface-2/50 p-4 ring-1 ring-inset ring-line",
+                  activity.is_critical && "ring-fail/30"
                 )}
               >
                 <div className="flex items-start justify-between gap-4 mb-3">
@@ -213,7 +209,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
                   </div>
                   {activity.is_critical && (
                     <span className="rounded-full px-2.5 py-1 text-[0.75rem] font-medium bg-fail/10 text-fail ring-1 ring-inset ring-fail/30">
-                      Critical Path
+                      Critical path
                     </span>
                   )}
                 </div>
@@ -246,7 +242,7 @@ export function ScheduleImpactView({ incidentId }: { incidentId: string }) {
       </div>
 
       {/* Critical Path */}
-      <div className="glass rounded-[var(--radius-lg)] p-6">
+      <div className="panel rounded-[var(--radius-lg)] p-6">
         <h3 className="text-[1.1rem] font-medium text-ink mb-4">Critical path after the delay</h3>
         <div className="flex flex-wrap items-center gap-2">
           {impact.critical_path.map((actId, i) => (

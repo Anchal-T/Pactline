@@ -50,7 +50,7 @@ export function RecoveryChart({ data }: { data: RecoveryOptions }) {
         <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-4 rounded-[3px] bg-brand" />Recommended</span>
         <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-4 rounded-[3px] bg-ink-3/45" />Other options</span>
         <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-4 rounded-[3px] border border-dashed border-ink-3" />Current path</span>
-        {required && <span className="flex items-center gap-2"><span className="inline-block h-3 w-0 border-l-2 border-dashed border-gold" />Required usable date</span>}
+        {required && <span className="flex items-center gap-2"><span className="inline-block h-3 w-0 border-l-2 border-dashed border-ink-2" />Required usable date</span>}
       </div>
       <div className="overflow-x-auto">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[720px] max-w-[1040px]" role="img"
@@ -68,7 +68,7 @@ export function RecoveryChart({ data }: { data: RecoveryOptions }) {
 
           {first && required && (
             <g>
-              <line x1={xd(required)} x2={xd(required)} y1={TOP - 4} y2={H - AXIS + 2} stroke="var(--gold)" strokeWidth={2} strokeDasharray="4 3" />
+              <line x1={xd(required)} x2={xd(required)} y1={TOP - 4} y2={H - AXIS + 2} stroke="var(--ink-2)" strokeWidth={2} strokeDasharray="4 3" />
               <text x={xd(required)} y={H - 8} textAnchor="middle" className="fill-ink-2 font-mono text-[11px]">{formatDate(required, false)}</text>
             </g>
           )}

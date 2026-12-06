@@ -83,11 +83,11 @@ function apiMessage(err: unknown): string {
 
 function validate(poLineId: string, units: UnitDraft[], photoBytes: number): string[] {
   const issues: string[] = [];
-  if (!poLineId.trim()) issues.push("Enter the PO line ID.");
+  if (!poLineId.trim()) issues.push("Enter the PO line ID");
   const ids = units.map((unit) => unit.unitId.trim());
-  if (ids.some((id) => !id)) issues.push("Every unit needs an ID.");
-  else if (new Set(ids).size !== ids.length) issues.push("Unit IDs must be different.");
-  if (units.some((unit) => unit.photos.length === 0)) issues.push("Each unit needs at least one nameplate photo.");
+  if (ids.some((id) => !id)) issues.push("Every unit needs an ID");
+  else if (new Set(ids).size !== ids.length) issues.push("Unit IDs must be different");
+  if (units.some((unit) => unit.photos.length === 0)) issues.push("Each unit needs at least one nameplate photo");
   if (photoBytes > PHOTO_BUDGET_BYTES) {
     issues.push(
       `The photos total ${megabytes(photoBytes)}, but one check accepts up to ${megabytes(PHOTO_BUDGET_BYTES)}. Remove about ${megabytes(photoBytes - PHOTO_BUDGET_BYTES)} of photos.`,
@@ -169,7 +169,7 @@ export function ReceivingCheck() {
         return { ...candidate, photos: [...candidate.photos, ...photos.slice(0, left)] };
       }));
     } catch (err) {
-      setNotices([err instanceof Error ? err.message : "The photo could not be added."]);
+      setNotices([err instanceof Error ? err.message : "The photo could not be added"]);
     } finally {
       setLoadingPhotos((count) => count - 1);
     }
@@ -280,7 +280,7 @@ export function ReceivingCheck() {
                 <span className="t-label">Nameplate photos ({unit.photos.length} of {MAX_PHOTOS_PER_UNIT})</span>
                 <label
                   htmlFor={`photo-input-${unit.key}`}
-                  className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-transparent px-5 text-[0.9375rem] font-medium text-ink ring-1 ring-line-strong ring-inset transition-colors hover:bg-gold-soft hover:ring-gold-line focus-within:ring-2 focus-within:ring-ring has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50"
+                  className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-transparent px-5 text-[0.9375rem] font-medium text-ink ring-1 ring-line-strong ring-inset transition-colors hover:bg-surface-2 focus-within:ring-2 focus-within:ring-ring has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50"
                 >
                   <Camera size={18} aria-hidden />
                   Take or choose photo
@@ -341,12 +341,12 @@ export function ReceivingCheck() {
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button type="submit" size="lg" disabled={busy} className="w-full sm:w-auto">
-            {checking ? "Checking nameplates" : "Check received pumps"}
+            {checking ? "Checking nameplates…" : "Check received pumps"}
           </Button>
           <p className="t-label" aria-live="polite">
             {loadingPhotos > 0
-              ? "Reading the photo."
-              : `Photos total ${megabytes(photoBytes)} of ${megabytes(PHOTO_BUDGET_BYTES)} allowed for one check.`}
+              ? "Reading the photo…"
+              : `Photos total ${megabytes(photoBytes)} of ${megabytes(PHOTO_BUDGET_BYTES)} allowed for one check`}
           </p>
         </div>
         {checking && <p className="t-label" role="status">Reading the photos. This can take up to two minutes.</p>}
