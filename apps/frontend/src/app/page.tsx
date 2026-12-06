@@ -9,10 +9,11 @@ import { WorldModel } from "@/components/landing/world-model";
 import { Incident } from "@/components/landing/incident";
 import { Safeguards } from "@/components/landing/safeguards";
 import { Closing } from "@/components/landing/closing";
+import { LandingIntro } from "@/components/landing/intro";
 
 export default function HomePage() {
   return (
-    <>
+    <LandingIntro>
       <Nav />
       <main>
         <Hero />
@@ -26,6 +27,6 @@ export default function HomePage() {
         <Closing />
       </main>
       <Footer />
-    </>
+    </LandingIntro>
   );
 }

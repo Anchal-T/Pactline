@@ -199,6 +199,10 @@
 }
 
 @layer base {
+  html.landing-intro-lock {
+    overflow: hidden;
+  }
+
   * {
     @apply border-border outline-ring/40;
   }
@@ -432,6 +436,10 @@
     pointer-events: none;
   }
 
+  .intro-wordmark {
+    transform-origin: center;
+  }
+
   .press {
     transition:
       scale 160ms var(--ease-out),
@@ -585,6 +593,12 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-landing-intro] {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
