@@ -31,6 +31,13 @@ async function main() {
     console.log("\nSeeding database...");
     const summary = await seed(dbHandle.db, ROOT, { sampleIncidents: true });
     
+    // ANC-97: record S3's deterministic verdicts for the seeded pump configurations, so the compliance screen has
+    // candidate columns. Recorded once per revision; a repeated seed adds nothing.
+    const { EngineeringRepo } = await import("@pactline/db");
+    const { recordPackageCompliance } = await import("../packages/incident-runtime/src/compliance-sweep.js");
+    const compliance = await recordPackageCompliance(new EngineeringRepo(dbHandle.db), summary.requirementPackage, () => new Date());
+    const recorded = compliance.configurations.reduce((sum, c) => sum + c.recorded, 0);
+
     console.log("\n✅ Seed completed successfully!");
     console.log("────────────────────────────────");
     console.log(`Project:         ${summary.project}`);
@@ -39,6 +46,7 @@ async function main() {
     console.log(`Configurations:  ${summary.productConfigurations}`);
     console.log(`Requirements:    ${summary.requirementSet}`);
     console.log(`Documents:       ${summary.documents}`);
+    console.log(`Compliance:      ${recorded} finding(s) recorded for ${compliance.configurations.length} configuration(s)`);
     console.log(`Incidents:       ${summary.incidents}`);
     console.log("────────────────────────────────");
   } finally {

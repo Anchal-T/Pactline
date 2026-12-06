@@ -4,6 +4,7 @@ import { IncidentStateMachine, type IncidentId, type IncidentState, type Inciden
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
 import { actionReceipts, incidentActionProposals, incidentDecisionRecords, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
+import { COMPLIANCE_ROLE, complianceFindingRecords, insertComplianceFindings } from "./compliance-results.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
 import { currentOperatorApproval, operatorApprovalExpiry, operatorApprovalId, OPERATOR_PLAN_APPROVAL_SCOPE } from "./operator-approval.js";
 
@@ -476,7 +477,8 @@ export class PostgresTaskQueue {
 
   /**
    * CAS on the lease. A RESULT is checked against the pin subject's current revisions, read FOR SHARE in the
-   * same transaction so a concurrent revision bump either lands first (STALE) or waits for this commit.
+   * same transaction so a concurrent revision bump either lands first (STALE) or waits for this commit. A COMPLETED
+   * S3 result also records its compliance findings in this transaction.
    */
   async complete(lease: SchedulerLease<SchedulerTask>, now: Date, outcome: SchedulerTaskOutcome): Promise<SchedulerTaskStatus | "LEASE_LOST"> {
     return this.db.transaction(async (tx) => {
@@ -519,7 +521,12 @@ export class PostgresTaskQueue {
           ),
         )
         .returning({ id: specialistTasks.taskId });
-      return updated.length === 0 ? "LEASE_LOST" : next.status;
+      if (updated.length === 0) return "LEASE_LOST";
+      // ANC-97: a current S3 result becomes compliance_findings in this transaction. A STALE one stays audit-only.
+      if (next.status === "COMPLETED" && lease.row.specialist === COMPLIANCE_ROLE) {
+        await insertComplianceFindings(tx, complianceFindingRecords(next.result));
+      }
+      return next.status;
     });
   }
 
