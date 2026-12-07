@@ -129,22 +129,18 @@ export function ActivityLog() {
 
   if (loading && activities.length === 0) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <p className="text-ink-3">Loading activity log...</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <p className="text-ink-3">Loading activity log…</p>
       </div>
     );
   }
 
   if (error && activities.length === 0) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-fail">Failed to load activity</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-fail">Failed to load activity</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
         </div>
       </div>
     );
@@ -158,15 +154,15 @@ export function ActivityLog() {
       {/* Stats Cards */}
       {stats && (
         <div className="grid gap-4 sm:grid-cols-4">
-          <div className="glass rounded-[var(--radius-lg)] p-5">
-            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded Entries</p>
+          <div className="panel rounded-[var(--radius-lg)] p-5">
+            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded entries</p>
             <p className="t-numeral text-[2rem] text-ink">{stats.total_entries}</p>
             {stats.window.truncated && (
               <p className="text-[0.75rem] text-ink-3 mt-1">Newest {stats.window.limit} only</p>
             )}
           </div>
-          <div className="glass rounded-[var(--radius-lg)] p-5">
-            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded Cost</p>
+          <div className="panel rounded-[var(--radius-lg)] p-5">
+            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded cost</p>
             {stats.cost.total_usd === null ? (
               <p className="text-[1.25rem] text-ink-3 mt-2">{NOT_RECORDED}</p>
             ) : (
@@ -174,8 +170,8 @@ export function ActivityLog() {
             )}
             <p className="text-[0.75rem] text-ink-3 mt-1">{stats.cost.entries_with_cost} entries with cost</p>
           </div>
-          <div className="glass rounded-[var(--radius-lg)] p-5">
-            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded Tokens</p>
+          <div className="panel rounded-[var(--radius-lg)] p-5">
+            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Recorded tokens</p>
             {stats.tokens.total === null ? (
               <p className="text-[1.25rem] text-ink-3 mt-2">{NOT_RECORDED}</p>
             ) : (
@@ -183,8 +179,8 @@ export function ActivityLog() {
             )}
             <p className="text-[0.75rem] text-ink-3 mt-1">{stats.tokens.entries_with_tokens} entries with tokens</p>
           </div>
-          <div className="glass rounded-[var(--radius-lg)] p-5">
-            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Avg Latency</p>
+          <div className="panel rounded-[var(--radius-lg)] p-5">
+            <p className="text-[0.8125rem] font-medium text-ink-3 mb-1">Average latency</p>
             {stats.latency.avg_ms === null ? (
               <p className="text-[1.25rem] text-ink-3 mt-2">{NOT_RECORDED}</p>
             ) : (
@@ -196,9 +192,9 @@ export function ActivityLog() {
       )}
 
       {/* Filters */}
-      <div className="glass rounded-[var(--radius-lg)] p-4">
+      <div className="panel rounded-[var(--radius-lg)] p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[0.8125rem] font-medium text-ink-3">Filter by:</span>
+          <span className="text-[0.8125rem] font-medium text-ink-3">Filter by</span>
 
           {/* Role filter */}
           <select
@@ -206,7 +202,7 @@ export function ActivityLog() {
             onChange={(e) => setFilters({ ...filters, role: e.target.value || undefined })}
             className="rounded-lg px-3 py-1.5 text-[0.8125rem] bg-surface-2/70 text-ink border border-line focus:outline-none focus:ring-2 focus:ring-brand"
           >
-            <option value="">All Roles</option>
+            <option value="">All roles</option>
             <option value="OPERATOR">Operator</option>
             <option value="INVESTIGATION">Investigation</option>
             <option value="COMPLIANCE_EXTRACTION">Compliance</option>
@@ -219,7 +215,7 @@ export function ActivityLog() {
             onChange={(e) => setFilters({ ...filters, type: (e.target.value || undefined) as ActivityKind | undefined })}
             className="rounded-lg px-3 py-1.5 text-[0.8125rem] bg-surface-2/70 text-ink border border-line focus:outline-none focus:ring-2 focus:ring-brand"
           >
-            <option value="">All Kinds</option>
+            <option value="">All kinds</option>
             {(Object.keys(KIND_LABELS) as ActivityKind[]).map((kind) => (
               <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>
             ))}
@@ -244,13 +240,13 @@ export function ActivityLog() {
 
       {/* Activity Timeline */}
       {unavailable || activities.length === 0 ? (
-        <div className="glass rounded-[var(--radius-lg)] p-8 text-center">
+        <div className="panel rounded-[var(--radius-lg)] p-8 text-center">
           <p className="text-ink-2">
             {unavailable
               ? message
               : filtered
-                ? "No recorded activity matches these filters."
-                : "No agent activity has been recorded yet."}
+                ? "No recorded activity matches these filters"
+                : "No agent activity has been recorded yet"}
           </p>
         </div>
       ) : (
@@ -260,7 +256,7 @@ export function ActivityLog() {
             const showMetrics = activity.kind === "SPECIALIST_CALL" || activity.kind === "OPERATOR_DECISION";
 
             return (
-              <div key={activity.id} className="glass rounded-[var(--radius-lg)] p-5">
+              <div key={activity.id} className="panel rounded-[var(--radius-lg)] p-5">
                 <div className="flex items-start gap-4">
                   <div className="shrink-0 mt-1">
                     <div className="size-10 rounded-full bg-surface-2/70 grid place-items-center">

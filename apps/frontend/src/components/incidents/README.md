@@ -1,7 +1,7 @@
 # Incident Dashboard Components
 
 > **Built for**: Checklist 4B (Incident Dashboard) & 4C (Incident Detail & Timeline)  
-> **Design System**: Apple Design principles + Pactline aesthetics (glass materials, gold accents, forest palette)
+> **Design System**: Apple Design principles + Pactline aesthetics (plain raised panels with a hairline, forest palette; gold only on what a named person signed or verified)
 
 ## Component Architecture
 
@@ -110,7 +110,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
 | Warning badge | `bg-unknown/5 text-unknown ring-unknown/20` | `--unknown` |
 | Pass badge | `bg-pass/10 text-pass` | `--pass` |
 | Brand hover | `hover:text-brand` | `--brand` |
-| Glass card | `glass gold-edge` | `--glass-tint`, `--glass-shadow`, `--gold-line` |
+| Card | `panel rounded-[var(--radius-lg)]` | `--surface`, `--line` |
 | Display heading | `font-display text-[2.4rem] tracking-[-0.02em]` | Cormorant Garamond |
 | Body text | `t-body` | Instrument Sans, 1rem, 1.65 leading |
 | Mono ID | `t-mono` | IBM Plex Mono, tabular-nums |
@@ -119,7 +119,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
 
 | Interaction | Duration | Easing | Property |
 |-------------|----------|--------|----------|
-| Card hover | 300ms | `ease-out-strong` | `shadow`, `transform` (arrow) |
+| Card hover | 200ms | default | border colour, arrow colour |
 | Button press | 200ms | `ease-out-strong` | `scale(0.97)` |
 | Filter expand | 200ms | default | `fade-in`, `slide-in-from-top-2` |
 | Timeline entry | - | - | Stagger on scroll (future GSAP integration) |
@@ -161,10 +161,10 @@ useEffect(() => {
 
 | State | UI |
 |-------|-----|
-| Loading (first) | Bezel with pulse text "Loading incidents..." |
-| Error | Bezel with fail text, error message, endpoint shown |
-| Empty | Bezel with honest message: "No incidents to show" |
-| No filters match | Bezel with "No incidents match the current filters" |
+| Loading (first) | Panel with muted text "Loading incidents…" (no pulse) |
+| Error | Panel with fail text, error message, endpoint shown |
+| Empty | Panel with honest message: "No incidents to show" |
+| No filters match | Panel with "No incidents match the current filters" |
 
 No spinner overlays (non-blocking).
 
@@ -178,7 +178,7 @@ No spinner overlays (non-blocking).
 ## Testing Checklist
 
 - [ ] Light theme readable (all severities, all statuses)
-- [ ] Dark theme readable (glass tint adjusts, gold accents visible)
+- [ ] Dark theme readable (panels step up from the page, hairlines visible)
 - [ ] Mobile 390px (1-column, no overflow)
 - [ ] Tablet 768px (2-column, filters expand)
 - [ ] Desktop 1280px (3-column, full filters bar)

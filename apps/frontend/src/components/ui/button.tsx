@@ -8,9 +8,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-brand text-brand-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_10px_24px_-14px_var(--brand)] hover:bg-brand-hover",
-        secondary: "bg-transparent text-ink ring-1 ring-line-strong ring-inset hover:bg-gold-soft hover:ring-gold-line",
-        gold: "bg-[linear-gradient(135deg,var(--gold-btn-a),var(--gold-btn-b))] text-[#1a1306] shadow-[inset_0_1px_0_rgb(255_255_255/0.4),0_10px_24px_-14px_var(--gold-btn-b)] hover:brightness-105",
+        primary: "bg-brand text-brand-ink hover:bg-brand-hover",
+        secondary: "bg-transparent text-ink ring-1 ring-line-strong ring-inset hover:bg-surface-2",
+        gold: "bg-[var(--gold-btn)] text-[#1a1306] hover:bg-[var(--gold-btn-hover)]",
         ghost: "bg-transparent text-ink-2 hover:bg-brand-soft hover:text-ink",
         link: "h-auto rounded-sm px-0 text-ink underline-offset-4 hover:underline",
       },

@@ -72,21 +72,21 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 const UNKNOWN_REASON: Record<string, string> = {
-  NOT_READ: "No photo could be read for this field.",
-  RUNS_DISAGREE: "Independent readings of the same photo disagreed.",
-  UNSUPPORTED_EXCERPT: "The reading had no printed text to support it.",
-  PHOTOS_CONFLICT: "Photos of this unit show different values.",
-  UNIT_NOT_CONVERTIBLE: "The printed unit cannot be converted to the compared unit.",
-  PARTIALLY_LEGIBLE: "Part of the plate is unreadable.",
+  NOT_READ: "No photo could be read for this field",
+  RUNS_DISAGREE: "Independent readings of the same photo disagreed",
+  UNSUPPORTED_EXCERPT: "The reading had no printed text to support it",
+  PHOTOS_CONFLICT: "Photos of this unit show different values",
+  UNIT_NOT_CONVERTIBLE: "The printed unit cannot be converted to the compared unit",
+  PARTIALLY_LEGIBLE: "Part of the plate is unreadable",
   IDENTIFIER_FORMAT_DIFFERS: "Same characters as the approved value, different spacing. A person checks it.",
-  APPROVED_VALUE_MISSING: "No approved value exists to compare against.",
-  DUPLICATE_SERIAL: "This serial number appears on another unit.",
-  INJECTION_SUSPECTED: "Text on the plate looked like an instruction and was ignored.",
+  APPROVED_VALUE_MISSING: "No approved value exists to compare against",
+  DUPLICATE_SERIAL: "This serial number appears on another unit",
+  INJECTION_SUSPECTED: "Text on the plate looked like an instruction and was ignored",
 };
 
 const DISPOSITION: Record<Disposition, { label: string; className: string }> = {
   ACCEPT: { label: "Accept", className: "bg-brand-soft text-brand ring-brand/30" },
-  HOLD: { label: "Hold", className: "bg-gold-soft text-gold ring-gold-line" },
+  HOLD: { label: "Hold", className: "bg-unknown/10 text-unknown ring-unknown/30" },
   REJECT: { label: "Reject", className: "bg-fail/10 text-fail ring-fail/30" },
 };
 
@@ -165,7 +165,7 @@ function FieldRow({ match, sources }: { match: FieldMatch; sources: Map<string, 
       </div>
       <div className="grid gap-1 sm:justify-items-end">
         <VerdictChip verdict={match.verdict} />
-        {unknown && <p className="t-label max-w-[18rem] sm:text-right">{UNKNOWN_REASON[match.unknown_reason ?? ""] ?? "Not verified."}</p>}
+        {unknown && <p className="t-label max-w-[18rem] sm:text-right">{UNKNOWN_REASON[match.unknown_reason ?? ""] ?? "Not verified"}</p>}
       </div>
     </li>
   );
@@ -189,10 +189,10 @@ function UnitCard({ unit, sources }: { unit: UnitResult; sources: Map<string, st
       </header>
 
       {notes.length > 0 && (
-        <ul className="grid gap-2 rounded-[var(--radius-md)] bg-gold-soft p-3.5 text-[0.9375rem] text-ink-2">
+        <ul className="grid gap-2 rounded-[var(--radius-md)] bg-unknown/10 p-3.5 text-[0.9375rem] text-ink-2">
           {notes.map((note) => (
             <li key={note} className="flex gap-2">
-              <WarningCircle size={18} className="mt-0.5 shrink-0 text-gold" aria-hidden />
+              <WarningCircle size={18} className="mt-0.5 shrink-0 text-unknown" aria-hidden />
               <span>{note}</span>
             </li>
           ))}
@@ -247,7 +247,7 @@ export function ReceivingResult({ envelope }: { envelope: ReceivingEnvelope }) {
       ))}
 
       {handoff && (
-        <section aria-labelledby="handoff-heading" className="grid gap-3 rounded-[var(--radius-xl)] bg-gold-soft p-5 ring-1 ring-gold-line sm:p-6">
+        <section aria-labelledby="handoff-heading" className="grid gap-3 rounded-[var(--radius-xl)] bg-surface p-5 ring-1 ring-line-strong sm:p-6">
           <h2 id="handoff-heading" className="text-[1rem] font-medium text-ink">
             Question for a person
           </h2>

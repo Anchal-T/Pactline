@@ -256,7 +256,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
   - Not real: nothing calls `wsManager.notify*`, so no update is pushed. The dashboard polls `GET /api/incidents` every 15s while the tab is visible (fallback). The hook stays subscribed, so a future broadcaster would also work. Updates lag by up to 15s.
 - ✅ **[S]** Containment counter ("1 of 3 packages at risk recovered") computed from state, not scripted
   - Computed in the client from the loaded incidents: CRITICAL incidents that are MITIGATED or CLOSED.
-- 🟡 **[M]** **Unslop check** *(ANC-44/45: not re-run after the status and category chips and the "Not modelled" states.)*
+- ✅ **[M]** **Unslop check** *(Unslop (ANC-93, plugin run 2026-12-07, polish mode): data surfaces are a plain `.panel` (surface step + hairline) instead of `glass`; loading, empty and error boxes dropped the gold `bezel` wash; gold is kept off data cards (receiving Hold and notes use the amber `unknown` tone, chart reference lines are ink); the gold button is solid and the headline `gold-word` is solid with no drift animation; no `transition-all`, hover shadow lift or `animate-pulse`; one ellipsis (…), sentence-case labels, no trailing periods on short labels, no italic. Checked in headless Chrome at 1440px in light and dark against the API without `DATABASE_URL` (empty, error and fixture states; no populated incident list or incident detail).)*
 
 ### 4C — Incident Detail & Timeline
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/incidents/{id}` timeline: events, delegations, findings, approvals, receipts
@@ -267,7 +267,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
   - Done (ANC-44/45): `changes_from_previous` lists steps added, removed or changed (matched by step_id) against the previous PLAN decision record. A plan from the legacy `recovery_plans` table has no diff.
 - ⬜ **[S]** Disagreement card (two citations side by side)
 - ⬜ **[S]** "What did we believe on <date>?" time slider over bi-temporal facts
-- 🟡 **[M]** **Unslop check** *(ANC-44/45: not re-run for these changes.)*
+- ✅ **[M]** **Unslop check** *(ANC-93: see the 4B note. The detail view was checked in its loading and error states only, since no incident exists without the database.)*
 
 ### 4D — Schedule Impact & Risk
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/schedule/impact/{incident_id}`: Gantt with affected (red), float consumed (amber), critical path
@@ -288,7 +288,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 ### 4F — Recovery Plan Comparison
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/recovery/{incident_id}/options`: card per option (usable date p50, P(on-time), ₹ delta, approvals, blockers) *(ANC-48: the route used to return hand-written mock options. It now returns the latest recorded S6 result for the incident from `specialist_tasks` (COMPLETED or STALE; STALE is flagged as audit-only), or, without `DATABASE_URL`, the real planner run over a labelled sandbox fixture for `inc-demo-001` ([`recovery-fixture.ts`](../apps/api/src/recovery-fixture.ts)); 404 otherwise. Shown as a "Recovery options" section on `/incidents/[id]` ([`recovery-comparison.tsx`](../apps/frontend/src/components/recovery/recovery-comparison.tsx)).)*
 - ✅ **[M]** Frontier chart (P(on-time) vs cost); recommended option with reasons; eliminated options with human-readable reasons *(ANC-48: one SVG compares P(on-time), median usable date against the required date, and cost delta for each option beside the current path; the recommended option carries reasons derived from the plan fields; eliminated options list their hard-constraint reasons; null dates or probabilities show as "not modelled", never a value. No P-vs-cost scatter.)*
-- 🟡 **[M]** **Unslop check** *(ANC-48: Unslop (plugin run 2026-12-05, polish mode — the screens already follow the brand system): sentence-case labels, revision pins as mono stamp tags, one accent per card, chart text on the 11/12/13px scale with no italic, 6px badges instead of full pills, plain surfaces instead of `glass` inside these pages, and the approval card no longer shows an invented APPROVE/HIGH recommendation for database rows (the API sends `recommendation: null`). Not yet checked in a running browser. Left as suggestions, not changed: the shared `.glass`, `.bezel` and `.gold-edge` styles in `globals.css` (sheen, green-tinted shadow, gold washes).)*
+- 🟡 **[M]** **Unslop check** *(ANC-48: Unslop (plugin run 2026-12-05, polish mode — the screens already follow the brand system): sentence-case labels, revision pins as mono stamp tags, one accent per card, chart text on the 11/12/13px scale with no italic, 6px badges instead of full pills, plain surfaces instead of `glass` inside these pages, and the approval card no longer shows an invented APPROVE/HIGH recommendation for database rows (the API sends `recommendation: null`). Not yet checked in a running browser. The shared `.glass`/`.bezel` washes were later replaced by `.panel` on app screens in ANC-93 (see the 4B note); `.glass` stays for the nav, menus and dialogs, `.bezel` and `.gold-edge` for the landing page.)*
 
 ### 4G — Approval Queue
 - ✅ 👤 ___Abhishek________ **[M]** Pending approvals with pinned revisions, evidence summary, recommendation

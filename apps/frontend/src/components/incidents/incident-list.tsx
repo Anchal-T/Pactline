@@ -120,11 +120,9 @@ export function IncidentList() {
 
   if (loading && incidents.length === 0) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-2 text-center">
-            <p className="text-[0.9375rem] text-ink animate-pulse">Loading incidents...</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-2 text-center">
+          <p className="text-[0.9375rem] text-ink-3">Loading incidents…</p>
         </div>
       </div>
     );
@@ -132,13 +130,11 @@ export function IncidentList() {
 
   if (error) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-[0.9375rem] text-fail">Failed to load incidents</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-            <p className="t-mono text-ink-3">GET /api/incidents</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-[0.9375rem] text-fail">Failed to load incidents</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
+          <p className="t-mono text-ink-3">GET /api/incidents</p>
         </div>
       </div>
     );
@@ -146,15 +142,13 @@ export function IncidentList() {
 
   if (incidents.length === 0) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-[0.9375rem] text-ink">No incidents to show</p>
-            <p className="t-body text-[0.875rem]">
-              Incidents appear here once the operator detects a procurement delay or compliance
-              issue.
-            </p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-[0.9375rem] text-ink">No incidents to show</p>
+          <p className="t-body text-[0.875rem]">
+            Incidents appear here once the operator detects a procurement delay or compliance
+            issue.
+          </p>
         </div>
       </div>
     );
@@ -166,7 +160,7 @@ export function IncidentList() {
       {containmentStats.total > 0 && (
         <div
           className={cn(
-            "glass rounded-[var(--radius-lg)] p-5",
+            "panel rounded-[var(--radius-lg)] p-5",
             "animate-in fade-in-0 slide-in-from-top-1 duration-300"
           )}
         >
@@ -201,10 +195,8 @@ export function IncidentList() {
 
       {/* Grid */}
       {filteredAndSorted.length === 0 ? (
-        <div className="bezel">
-          <div className="bezel-core grid place-items-center p-12">
-            <p className="t-body text-center">No incidents match the current filters</p>
-          </div>
+        <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+          <p className="t-body text-center">No incidents match the current filters</p>
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

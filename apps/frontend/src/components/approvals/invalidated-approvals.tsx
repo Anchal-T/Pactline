@@ -93,29 +93,23 @@ export function InvalidatedApprovals({ refreshKey }: { refreshKey: number }) {
       </div>
 
       {error ? (
-        <div className="bezel">
-          <div className="bezel-core grid gap-2 p-6">
-            <p className="text-fail">Could not load invalidated approvals</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-          </div>
+        <div className="panel rounded-[var(--radius-lg)] grid gap-2 p-6">
+          <p className="text-fail">Could not load invalidated approvals</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
         </div>
       ) : items === null ? (
-        <div className="bezel">
-          <div className="bezel-core p-6">
-            <p className="text-ink-3">Loading invalidated approvals…</p>
-          </div>
+        <div className="panel rounded-[var(--radius-lg)] p-6">
+          <p className="text-ink-3">Loading invalidated approvals…</p>
         </div>
       ) : items.length === 0 ? (
-        <div className="bezel">
-          <div className="bezel-core flex items-start gap-4 p-6">
-            <SealCheck size={28} weight="light" className="shrink-0 text-pass" />
-            <div className="grid gap-1">
-              <p className="text-[0.9375rem] text-ink">Every approval still matches its revisions</p>
-              <p className="t-body text-[0.875rem]">
-                No granted approval has been invalidated by a requirement, configuration, offer or plan revision, and none has expired
-                unused.
-              </p>
-            </div>
+        <div className="panel rounded-[var(--radius-lg)] flex items-start gap-4 p-6">
+          <SealCheck size={28} weight="light" className="shrink-0 text-pass" />
+          <div className="grid gap-1">
+            <p className="text-[0.9375rem] text-ink">Every approval still matches its revisions</p>
+            <p className="t-body text-[0.875rem]">
+              No granted approval has been invalidated by a requirement, configuration, offer or plan revision, and none has expired
+              unused.
+            </p>
           </div>
         </div>
       ) : (
@@ -139,8 +133,8 @@ function InvalidatedCard({ approval: a }: { approval: InvalidatedApproval }) {
   const isGrant = a.kind === "REVISED" || a.kind === "EXPIRED";
 
   return (
-    <li className="bezel">
-      <article className="bezel-core grid gap-5 p-6" aria-label={`${humanize(a.scope)} for ${a.subject_id}, ${kind.label}`}>
+    <li>
+      <article className="panel rounded-[var(--radius-lg)] grid gap-5 p-6" aria-label={`${humanize(a.scope)} for ${a.subject_id}, ${kind.label}`}>
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="grid min-w-0 gap-2">
             <div className="flex flex-wrap items-center gap-2">

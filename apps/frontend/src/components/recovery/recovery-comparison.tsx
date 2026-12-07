@@ -57,9 +57,7 @@ export function RecoveryComparison({ incidentId }: { incidentId: string }) {
 
 function Notice({ children, tone }: { children: React.ReactNode; tone?: "fail" }) {
   return (
-    <div className="bezel">
-      <div className={cn("bezel-core p-6 text-[0.9375rem]", tone === "fail" ? "text-fail" : "text-ink-2")}>{children}</div>
-    </div>
+    <div className={cn("panel rounded-[var(--radius-lg)] p-6 text-[0.9375rem]", tone === "fail" ? "text-fail" : "text-ink-2")}>{children}</div>
   );
 }
 
@@ -147,12 +145,10 @@ function Recommendation({ data, option }: { data: RecoveryOptions; option: Recov
   const { plan } = data;
   if (!option) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid gap-2 p-6">
-          <p className="text-[1rem] font-medium text-ink">No option can be recommended yet</p>
-          <p className="text-[0.9375rem] text-ink-2">{plan.explanation.text}</p>
-          {data.handoff_question && <p className="text-[0.875rem] text-ink-3">Open question for procurement: {data.handoff_question}</p>}
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid gap-2 p-6">
+        <p className="text-[1rem] font-medium text-ink">No option can be recommended yet</p>
+        <p className="text-[0.9375rem] text-ink-2">{plan.explanation.text}</p>
+        {data.handoff_question && <p className="text-[0.875rem] text-ink-3">Open question for procurement: {data.handoff_question}</p>}
       </div>
     );
   }
@@ -167,23 +163,21 @@ function Recommendation({ data, option }: { data: RecoveryOptions; option: Recov
   if (option.required_approvals.length) reasons.push(`Needs sign-off from ${option.required_approvals.map((r) => ROLE_LABEL[r].toLowerCase()).join(" and ")} before anything is executed.`);
 
   return (
-    <div className="bezel">
-      <div className="bezel-core grid gap-4 p-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <SealCheck size={18} weight="regular" className="text-brand" />
-          <p className="text-[1.15rem] font-medium text-ink">
-            Recommended for review: {KIND_LABEL[option.kind]} <span className="t-mono text-ink-3">{option.option_id}</span>
-          </p>
-        </div>
-        <ul className="grid gap-1.5 pl-1">
-          {reasons.map((r) => (
-            <li key={r} className="flex gap-2 text-[0.9375rem] text-ink-2"><span className="text-brand">·</span>{r}</li>
-          ))}
-        </ul>
-        <p className="text-[0.8125rem] text-ink-3">
-          Planner note ({plan.explanation.provenance === "model" ? "model-written, checked against the figures above" : "template, no model narrative"}): {plan.explanation.text}
+    <div className="panel rounded-[var(--radius-lg)] grid gap-4 p-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <SealCheck size={18} weight="regular" className="text-brand" />
+        <p className="text-[1.15rem] font-medium text-ink">
+          Recommended for review: {KIND_LABEL[option.kind]} <span className="t-mono text-ink-3">{option.option_id}</span>
         </p>
       </div>
+      <ul className="grid gap-1.5 pl-1">
+        {reasons.map((r) => (
+          <li key={r} className="flex gap-2 text-[0.9375rem] text-ink-2"><span className="text-brand">·</span>{r}</li>
+        ))}
+      </ul>
+      <p className="text-[0.8125rem] text-ink-3">
+        Planner note ({plan.explanation.provenance === "model" ? "model-written, checked against the figures above" : "template, no model narrative"}): {plan.explanation.text}
+      </p>
     </div>
   );
 }

@@ -136,22 +136,18 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
 
   if (loading) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <p className="text-ink-3">Loading approvals…</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <p className="text-ink-3">Loading approvals…</p>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-fail">Failed to load approvals</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-fail">Failed to load approvals</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
         </div>
       </div>
     );
@@ -161,13 +157,11 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
     return (
       <div className="grid gap-4">
       {noticeBanner}
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <CheckCircle size={48} weight="light" className="text-pass mx-auto" />
-            <p className="text-[0.9375rem] text-ink">No pending approvals</p>
-            <p className="t-body text-[0.875rem]">All approval requests have been processed.</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <CheckCircle size={48} weight="light" className="text-pass mx-auto" />
+          <p className="text-[0.9375rem] text-ink">No pending approvals</p>
+          <p className="t-body text-[0.875rem]">All approval requests have been processed.</p>
         </div>
       </div>
       </div>

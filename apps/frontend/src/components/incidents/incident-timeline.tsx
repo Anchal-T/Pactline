@@ -94,7 +94,7 @@ function TimelineEntry({ entry, isLast }: { entry: IncidentTimelineEntry; isLast
           <p className="t-body text-[0.9375rem] leading-relaxed mb-2">{entry.summary}</p>
 
           {entry.confidence_reason && (
-            <p className="text-[0.8125rem] text-ink-3 italic mb-2">{entry.confidence_reason}</p>
+            <p className="text-[0.8125rem] text-ink-3 mb-2">{entry.confidence_reason}</p>
           )}
 
           {entry.source_link && (
@@ -117,17 +117,15 @@ function TimelineEntry({ entry, isLast }: { entry: IncidentTimelineEntry; isLast
 export function IncidentTimeline({ entries }: { entries: readonly IncidentTimelineEntry[] }) {
   if (entries.length === 0) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <p className="t-body text-center text-ink-2">No timeline entries yet</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <p className="t-body text-center text-ink-2">No timeline entries yet</p>
       </div>
     );
   }
 
   return (
     <div
-      className="glass rounded-[var(--radius-lg)] p-6 sm:p-8"
+      className="panel rounded-[var(--radius-lg)] p-6 sm:p-8"
       role="feed"
       aria-label="Incident timeline"
     >
