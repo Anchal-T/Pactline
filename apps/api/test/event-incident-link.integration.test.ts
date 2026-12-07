@@ -114,7 +114,7 @@ describe.runIf(TEST_URL)("event incident links through the API on Postgres (ANC-
   it("backfills the same links for rows stored before migration 0011", async () => {
     const before = await links();
     await pool.query("UPDATE domain_events SET incident_id = NULL");
-    const migration = readFileSync(join(MIGRATIONS_DIR, "0011_event_incident_link.sql"), "utf8").split("--> statement-breakpoint");
+    const migration = readFileSync(join(MIGRATIONS_DIR, "0012_event_incident_link.sql"), "utf8").split("--> statement-breakpoint");
     await pool.query(migration.at(-1)!);
     expect(await links()).toEqual(before);
   }, 60_000);
