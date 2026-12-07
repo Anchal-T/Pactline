@@ -68,8 +68,20 @@ export async function poolConfig(options: ConnectOptions = {}): Promise<pg.PoolC
   };
 }
 
+/**
+ * A dropped connection (Neon idle timeout, network reset) is reported on the pool for idle clients and on the client
+ * itself while it is checked out. Without listeners Node treats either as an unhandled error and exits; with them the
+ * pending query rejects and the pool replaces the client.
+ */
+export function survivePoolErrors(pool: pg.Pool, log: (message: string) => void = console.error): pg.Pool {
+  const report = (error: Error) => log(`[db] connection error: ${error.message}`);
+  pool.on("error", report);
+  pool.on("connect", (client) => client.on("error", report));
+  return pool;
+}
+
 export async function connect(options: ConnectOptions = {}): Promise<DbHandle> {
-  const pool = new pg.Pool(await poolConfig(options));
+  const pool = survivePoolErrors(new pg.Pool(await poolConfig(options)));
   const db = drizzle(pool, { schema });
   return { db, pool, close: () => pool.end() };
 }
@@ -80,7 +92,7 @@ export function createPool(connectionString = process.env.DATABASE_URL): pg.Pool
   if (!connectionString) {
     throw new Error("DATABASE_URL is required to create a Postgres pool");
   }
-  return new pg.Pool({ connectionString });
+  return survivePoolErrors(new pg.Pool({ connectionString }));
 }
 
 export function createDb(poolOrUrl?: pg.Pool | string): { db: DB; pool: pg.Pool } {
