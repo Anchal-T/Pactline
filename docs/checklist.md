@@ -387,12 +387,12 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ⬜ Only [DOC]-labelled stats from docs/01; no [UNV] figures
 
 ### 7C — Repository & README
-- ⬜ 👤 ___________ Description; Track 03 primary + Track 01 supporting
-- ⬜ Setup (clone → `docker compose up`); how to run the agent, the demo, `pnpm eval`, and the BYO-input CLI
-- ⬜ MCP connection instructions (Amber / any MCP client)
-- ⬜ Models used per role with **measured** cost and latency per run
-- ⬜ Data sources (`data/SOURCES.md`) and how synthetic data was built
-- ⬜ Team members and affiliations; LICENSE; `.env.example`
+- ✅ 👤 ___Jayanth________ Description; Track 03 primary + Track 01 supporting; division Students (ANC-57, [README](../README.md))
+- 🟡 Setup (clone → `docker compose up`); how to run the agent, the demo, `pnpm eval` (done, ANC-57). No BYO-input CLI exists yet, so the README doesn't describe one
+- ✅ MCP connection instructions (Amber / any MCP client): stdio or `MCP_TRANSPORT=http` (ANC-57)
+- 🟡 Models used per role with **measured** cost and latency per run. The README lists the models per role and the measured deterministic run (~6 s, $0). Live-model cost and latency are still unmeasured (no priced run yet), and the README says so
+- ✅ Data sources and how the synthetic data was built: listed in the README's Data sources section (ANC-57). No separate `data/SOURCES.md`; SHA-256 and locators are in `data/specs/pump-reference.json`
+- ✅ Team members and affiliations (IIIT Sri City); proprietary LICENSE; `.env.example` (ANC-57)
 
 ### 7D — DevPost Submission (by Dec 6, 23:45 IST)
 - ⬜ 👤 ___________ Track and challenge, division (Student / Professional)
