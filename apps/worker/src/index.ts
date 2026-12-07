@@ -1,9 +1,9 @@
 // Pactline worker: the always-on incident, task and outbox ticks, as their own process beside the API.
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { connect } from "@pactline/db";
+import { connect, isTimeoutError } from "@pactline/db";
 import { createRuntime } from "./runtime.js";
-import { LOOP_NAMES, startLoops, type LoopName } from "./supervisor.js";
+import { failureLog, LOOP_NAMES, startLoops, type LoopName } from "./supervisor.js";
 
 if (process.env.NODE_ENV !== "production") {
   const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -52,7 +52,7 @@ const loops = startLoops(runtime, {
   intervalMs,
   maxBackoffMs,
   onSettled: (loop, error, nextDelayMs) => {
-    if (error !== null) console.error(`[worker] ${loop} failed:`, error);
+    if (error !== null) console.error(...failureLog(loop, error, nextDelayMs, isTimeoutError));
     const heartbeat = `${HEARTBEAT_FILE}.${loop}`;
     const deadline = Math.ceil((Date.now() + nextDelayMs + TICK_GRACE_MS) / 1_000);
     try {

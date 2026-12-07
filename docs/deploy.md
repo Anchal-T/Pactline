@@ -57,6 +57,21 @@ Optional settings include `OPENAI_BASE_URL` (defaults to OpenAI; NVIDIA's compat
 
 Neon must run PostgreSQL 18 because the migrations use `uuidv7()`. Use the pooled host for application connections and the direct host for migrations where available. Worker polling can keep Neon compute active; tune tick intervals against the selected Neon plan.
 
+### Postgres timeouts
+
+Every pool the API, worker and scripts create has timeouts, so a stalled connection fails instead of waiting forever. Set each in milliseconds; `0` turns it off.
+
+| Variable | Default | Applies to |
+| --- | --- | --- |
+| `PG_CONNECT_TIMEOUT_MS` | 10000 | Opening a connection, including the wait for a free pool slot. |
+| `PG_QUERY_TIMEOUT_MS` | 60000 | Client-side limit on each query's reply. It also catches a dead socket, which the server cannot cancel. A client whose query timed out is closed rather than returned to the pool. |
+| `PG_STATEMENT_TIMEOUT_MS` | 30000 | Server-side `statement_timeout`. Direct hosts only. |
+| `PG_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 60000 | Server-side `idle_in_transaction_session_timeout`. Direct hosts only. |
+
+TCP keepalive starts probing an idle socket after 10 seconds. Neon's pooled (`-pooler`) host rejects `statement_timeout` and `idle_in_transaction_session_timeout` as startup parameters, so the two server-side limits are sent only to direct hosts. Through the pooler, the client-side query timeout is the limit. Keep `PG_QUERY_TIMEOUT_MS` above `PG_STATEMENT_TIMEOUT_MS`, so on a direct host the server cancels a slow statement first. Migrations lift the query, statement and idle-in-transaction limits for their own session, because DDL and the advisory-lock wait can take longer.
+
+A worker tick that hits a timeout logs one line naming the loop, for example `[worker] tickIncidents timed out waiting for Postgres (Query read timeout); retrying in 10000ms`, and runs again after the usual failure backoff with a fresh connection. A timed-out tick has not finished its work; leases and idempotency keys make the retry safe.
+
 ## Models, cost, and response time
 
 The configured operator model is `nvidia/nemotron-3.5-super-vl-120b-a12b` when using NVIDIA's hosted endpoint. NVIDIA labels that endpoint free for prototyping, but does not publish a token price or numeric per-account request quota on the model page. The API can return 429 when rate limited; apply bounded backoff and surface exhaustion rather than assuming unlimited capacity. NVIDIA's Developer Program endpoint is for prototyping, research, development and testing. NVIDIA says production NIM use requires an AI Enterprise license, starting at $4,500 per GPU per year or about $1 per GPU-hour in cloud. This is license/GPU pricing, not a per-token inference price. See NVIDIA's [model endpoint](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build) and [NIM FAQ](https://docs.api.nvidia.com/nim/docs/product).

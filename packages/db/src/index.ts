@@ -8,6 +8,7 @@ export {
   getDb,
   closeDefaultPool,
   db,
+  isTimeoutError,
   type ConnectOptions,
   type DB,
   type DbHandle,
