@@ -13,6 +13,7 @@ import {
   verifyReceipt,
   type NameplateReader,
   type ReceivingDeps,
+  llmApiKey,
 } from "@pactline/agent-workers";
 import type { ApiRole } from "../auth.js";
 
@@ -50,7 +51,7 @@ function hasDatabaseConfigured(): boolean {
 
 /** The vision reader when an API key is configured; otherwise photos are reported unread, never guessed. */
 function optionalReader(): NameplateReader | undefined {
-  return process.env.OPENAI_API_KEY ? chatNameplateReader() : undefined;
+  return llmApiKey() ? chatNameplateReader() : undefined;
 }
 
 function receivingDeps(): ReceivingDeps {

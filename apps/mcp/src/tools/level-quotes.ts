@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { LevelQuotesInputSchema, QuoteLevelingResultSchema, chatQuoteLevelingModel, levelQuotes } from "@pactline/agent-workers";
+import { LevelQuotesInputSchema, QuoteLevelingResultSchema, chatQuoteLevelingModel, levelQuotes, llmApiKey } from "@pactline/agent-workers";
 import { specialistEnvelopeShape } from "@pactline/domain";
 import { quoteLevelingSource } from "./quote-leveling-source.js";
 
@@ -11,7 +11,7 @@ export function registerLevelQuotesTool(server: McpServer, source = quoteLevelin
     outputSchema: specialistEnvelopeShape(QuoteLevelingResultSchema),
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (args) => {
-    const result = await levelQuotes(args, { source, now, model: process.env.OPENAI_API_KEY ? chatQuoteLevelingModel() : undefined });
+    const result = await levelQuotes(args, { source, now, model: llmApiKey() ? chatQuoteLevelingModel() : undefined });
     return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
   });
 }

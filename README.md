@@ -76,6 +76,7 @@ git clone https://github.com/Anchal-T/Pactline.git
 cd Pactline
 pnpm install
 cp .env.example .env
+# Set LLM_API_KEY to use models (OPENAI_API_KEY also works as a fallback).
 ```
 
 For a local database, set this in `.env`:
@@ -84,7 +85,7 @@ For a local database, set this in `.env`:
 DATABASE_URL="postgresql://pactline:pactline_dev@localhost:5432/pactline?sslmode=disable"
 ```
 
-Leave `OPENAI_API_KEY` empty to run fully deterministic. Every variable is described in [.env.example](.env.example).
+Leave `LLM_API_KEY` empty to run fully deterministic; `OPENAI_API_KEY` remains a fallback. Every variable is described in [.env.example](.env.example).
 
 ### One command
 
@@ -148,7 +149,7 @@ baseline. A local run with no model key and no test database takes about **6 sec
 
 - Scenarios 1–10 and 12 pass. Scenario 11 (parallel incidents on one PO line) needs `TEST_DATABASE_URL`. CI runs it on an isolated Neon branch, where all 12 pass.
 - S5 lead time: 85.0% coverage at the 80% interval and 100% at 95%, against 22.5% for trusting the vendor's date. The data is synthetic, so real-world coverage is unmeasured.
-- S2 extraction and the live-model injection and recovery checks need `OPENAI_API_KEY`.
+- S2 extraction and the live-model injection and recovery checks need `LLM_API_KEY` (`OPENAI_API_KEY` also works as a fallback).
 - S3 on the held-out submittals is pending, because there is no PDF layout parser or OCR yet.
 
 See [docs/08](docs/08_Evaluation_Plan.md) for the full metric list.
@@ -157,11 +158,11 @@ See [docs/08](docs/08_Evaluation_Plan.md) for the full metric list.
 
 | Role | Used by | Default model | Override |
 | --- | --- | --- | --- |
-| extraction | S2 vendor emails, S3 submittal values, S5 quoted lead times, S8 quote line items | `gpt-4o-mini` | `MODEL_EXTRACTION` |
-| vision | S9 nameplate photos | `gpt-4o` | `MODEL_VISION` |
-| operator | `OperatorDecider`, S6 recovery narrative | `gpt-4o` | `MODEL_OPERATOR` |
+| extraction | S2 vendor emails, S3 submittal values, S5 quoted lead times, S8 quote line items | `gpt-4o-mini` | `LLM_MODEL_EXTRACTION` (`MODEL_EXTRACTION` fallback) |
+| vision | S9 nameplate photos | `gpt-4o` | `LLM_MODEL_VISION` (`MODEL_VISION` fallback) |
+| operator | `OperatorDecider`, S6 recovery narrative | `gpt-4o` | `LLM_MODEL_OPERATOR` (`MODEL_OPERATOR` fallback) |
 
-Any OpenAI-compatible endpoint works (`OPENAI_BASE_URL`). The deployed backend uses NVIDIA's hosted
+Any OpenAI-compatible endpoint works (`LLM_BASE_URL`; `OPENAI_BASE_URL` is a fallback). The deployed backend uses NVIDIA's hosted
 `nvidia/nemotron-3.5-super-vl-120b-a12b` (see [docs/deploy.md](docs/deploy.md#models-cost-and-response-time)).
 
 - **Deterministic run (no model):** $0. The full scorecard takes about 6 s locally. A delay event reaches its first persisted review within about one worker tick (5 s by default). With 200 ms ticks it took about 150 ms.

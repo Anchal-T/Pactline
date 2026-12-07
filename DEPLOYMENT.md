@@ -1,4 +1,4 @@
-> **Backend deployment (EC2, Docker, Neon) is documented in [docs/deploy.md](docs/deploy.md).** This older guide predates it. Its `LLM_*` variable names are not read by the code (the worker reads `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `MODEL_*`; see `.env.example`), and the API is not a serverless function.
+> **Backend deployment (EC2, Docker, Neon) is documented in [docs/deploy.md](docs/deploy.md).** This older guide predates it. The code reads `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL_EXTRACTION` / `LLM_MODEL_VISION` / `LLM_MODEL_OPERATOR`, with `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `MODEL_*` as fallbacks (see `.env.example`). `LLM_MODEL_INVESTIGATION` below is not read. The API is not a serverless function.
 
 # Deployment Guide
 

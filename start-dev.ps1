@@ -11,7 +11,7 @@ if (-not (Test-Path ".env")) {
     Write-Host "⚠️  No .env file found. Creating from .env.example..." -ForegroundColor Yellow
     Copy-Item ".env.example" ".env"
     Write-Host "✅ Created .env file" -ForegroundColor Green
-    Write-Host "⚠️  Please edit .env and add your OPENAI_API_KEY" -ForegroundColor Yellow
+    Write-Host "⚠️  Please edit .env and add your LLM_API_KEY" -ForegroundColor Yellow
     Write-Host ""
     
     $continue = Read-Host "Continue anyway? (y/n)"
