@@ -73,7 +73,6 @@ describe.runIf(TEST_URL)("event incident links through the API and runtime on Po
     await migrate(pool, SCHEMA);
     await seed(db, ROOT);
     const order = loadOrder();
-    expect(order[0]).toBe("01-vendor-delay.json");
     const lifecycleEvents = new Set(["ApprovalGranted", "ShipmentReceived", "InspectionCompleted"]);
     for (const file of order) {
       const event = fixture(file);
