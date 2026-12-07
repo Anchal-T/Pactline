@@ -28,6 +28,12 @@ export interface EventKeys {
  */
 export interface EventStore {
   storeIfNew(event: NormalizedEvent, keys: EventKeys): Promise<StoreOutcome>;
+  /**
+   * Record the incident a newly stored event belongs to (ANC-98), resolved from the incident, PO line or offer it
+   * names, never from correlation_id. Leaves the event unlinked when that is missing, contradictory or ambiguous.
+   * Optional: a store without it keeps no links.
+   */
+  linkIncident?(event: NormalizedEvent): Promise<string | null>;
 }
 
 /** A stored event whose incident trigger has not yet succeeded, and how many times it has failed. */
@@ -195,6 +201,7 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
+   * - Link the stored event to the incident it belongs to, when the event store keeps links
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
    * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it.
    *   With an onEvent trigger, propagation records world facts only; the trigger alone opens or wakes incidents.
@@ -231,6 +238,10 @@ export class IncidentRuntime {
         propagationAction = propagationResult.action;
         if (propagationResult.action === "approval_refused") propagationWarning = propagationResult.error;
       }
+
+      // After propagation, so a delay links to the incident it just opened. An incident a later trigger opens is
+      // still found through its trigger_event_id.
+      if (outcome === "stored") await this.eventStore.linkIncident?.(event);
 
       const failed = await this.runPendingTriggers(event.event_id);
       if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };

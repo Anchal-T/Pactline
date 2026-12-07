@@ -49,6 +49,8 @@ export const domainEvents = pgTable(
     triggerAttempts: integer("trigger_attempts").notNull().default(0),
     /** When the pending trigger is next due. */
     triggerDueAt: timestamp("trigger_due_at", { withTimezone: true, mode: "date" }),
+    /** The incident this event belongs to, resolved once at ingest (ANC-98). Null when it cannot be resolved. */
+    incidentId: text("incident_id").references(() => incidents.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -58,6 +60,7 @@ export const domainEvents = pgTable(
       .on(t.dedupeKey)
       .where(sql`${t.dedupeKey} IS NOT NULL`),
     index("domain_events_project_occurred_idx").on(t.projectId, t.occurredAt),
+    index("domain_events_incident_id_idx").on(t.incidentId),
     index("domain_events_trigger_due_idx")
       .on(t.triggerDueAt, t.id)
       .where(sql`${t.triggerPending}`),

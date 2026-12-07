@@ -268,6 +268,50 @@ describe("IncidentRuntime", () => {
     });
   });
 
+  describe("incident links (ANC-98)", () => {
+    const linkingStore = (link: (event: NormalizedEvent) => Promise<string | null>) => {
+      const memory = new MemoryEventStore();
+      return { memory, store: { storeIfNew: memory.storeIfNew.bind(memory), linkIncident: vi.fn(link) } };
+    };
+
+    it("links a newly stored event after propagation has written the world facts", async () => {
+      const order: string[] = [];
+      const { store } = linkingStore(async () => { order.push("link"); return "inc-1"; });
+      const propagation = {
+        clock,
+        worldState: {
+          getPOLineForecast: vi.fn().mockResolvedValue({ po_line_id: "pol-001", package_id: "pkg-1", material_need_id: "need-1", contractual_arrival: "2026-12-28", current_forecast_arrival: "2026-12-28", required_usable_date: "2027-01-05", readiness_buffer_days: 2 }),
+          getMaterialNeedContext: vi.fn().mockResolvedValue({ material_need_id: "need-1", package_id: "pkg-1", activity_id: "act-1", required_qty: 2, required_usable_date: "2027-01-05", readiness_buffer_days: 2 }),
+          getSchedule: vi.fn(),
+          getActiveIncidentForNeed: vi.fn(),
+        },
+        worldStateWriter: {
+          updatePOLineForecast: vi.fn(async () => { order.push("forecast"); }),
+          recordVendorCommitment: vi.fn(async () => { order.push("commitment"); }),
+        },
+      };
+      runtime = new IncidentRuntime(clock, store, null, propagation as never);
+      expect((await runtime.ingestEvent(createEvent())).success).toBe(true);
+      expect(order).toEqual(["forecast", "commitment", "link"]);
+      expect(store.linkIncident).toHaveBeenCalledWith(createEvent());
+    });
+
+    it("does not relink a redelivery or an out-of-order revision", async () => {
+      const { store } = linkingStore(async () => null);
+      runtime = new IncidentRuntime(clock, store);
+      await runtime.ingestEvent(ev("evt-001-v2", 2));
+      expect((await runtime.ingestEvent(ev("evt-001-v2", 2))).duplicate).toBe(true);
+      expect((await runtime.ingestEvent(ev("evt-001-v1", 1))).out_of_order).toBe(true);
+      expect(store.linkIncident).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports a failed link as a failed ingestion, so a transactional caller rolls the event back", async () => {
+      const { store } = linkingStore(async () => { throw new Error("link lookup failed"); });
+      runtime = new IncidentRuntime(clock, store);
+      expect(await runtime.ingestEvent(createEvent())).toMatchObject({ success: false, error: "link lookup failed" });
+    });
+  });
+
   describe("propagateEvent", () => {
     it.each(["2027-02-30", 12345])("rejects invalid arrival %j before reading or writing world state", async (arrival) => {
       const worldState = {
