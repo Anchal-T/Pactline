@@ -21,6 +21,8 @@ export interface SeedSummary {
   poLines: number;
   productConfigurations: number;
   requirementSet: string;
+  /** The package the requirement set belongs to. */
+  requirementPackage: string;
   documents: number;
   incidents: number;
 }
@@ -337,6 +339,7 @@ export async function seed(db: DB, root: string, opts: { sampleIncidents?: boole
       poLines: lines.length,
       productConfigurations: configs.length,
       requirementSet: `${req.id}@${req.revision}`,
+      requirementPackage: req.package_id,
       documents: docs.length,
       incidents: incidentCount,
     };

@@ -3,7 +3,9 @@ import {
   PostgresReceiptReader, PostgresRuntimeAuditSink, PostgresTaskQueue, type DB,
 } from "@pactline/db";
 import { ExecutionGateway, type ExternalAdapter, type PolicyConfig } from "@pactline/execution-gateway";
-import { loadDeliveryRiskSnapshot, loadLeadTimeData, worldStoreInvestigationSource, type LeadTimeData } from "@pactline/agent-workers";
+import {
+  createWorldStoreComplianceLoader, loadDeliveryRiskSnapshot, loadLeadTimeData, worldStoreInvestigationSource, type LeadTimeData,
+} from "@pactline/agent-workers";
 import type { ModelUsage, OperatorDeciderOptions, OperatorTurnResult } from "@pactline/agent-workers";
 import type { Clock, SchedulerPolicy } from "./incident-runtime.js";
 import { IncidentRuntime, DEFAULT_SCHEDULER_POLICY } from "./incident-runtime.js";
@@ -55,6 +57,8 @@ export function createPostgresIncidentRuntime(options: PostgresIncidentRuntimeOp
     now: () => clock.now(),
     deliveryRisk: { snapshot: (input) => loadDeliveryRiskSnapshot(input, db) },
     investigation: { source: investigationSource },
+    // Deterministic S3 (no extraction model). Its COMPLETED results are recorded as compliance_findings (ANC-97).
+    compliance: { load: createWorldStoreComplianceLoader(() => sourceWorld.engineering) },
     leadTime: { data: options.leadTimeData ?? loadLeadTimeData(), history: investigationSource },
   });
   const registry = { ...defaults, ...options.specialistRegistry };
@@ -74,3 +78,4 @@ export function createPostgresIncidentRuntime(options: PostgresIncidentRuntimeOp
 }
 
 export { PostgresPipelineWorld } from "@pactline/db";
+export { recordPackageCompliance, type ComplianceSweepRepo, type ComplianceSweepResult } from "./compliance-sweep.js";
