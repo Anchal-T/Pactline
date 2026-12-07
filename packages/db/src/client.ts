@@ -16,6 +16,7 @@ import * as schema from "./schema/index.js";
 
 export type DB = NodePgDatabase<typeof schema>;
 export type PgPool = pg.Pool;
+export type PgPoolClient = pg.PoolClient;
 
 export interface DbHandle {
   db: DB;

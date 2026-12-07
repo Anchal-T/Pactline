@@ -29,8 +29,7 @@ export function IncidentList() {
     }
   }, []);
 
-  // Initial load, then a 15s poll while the tab is visible. The WebSocket below is subscribed but the API
-  // never broadcasts on /ws/incidents yet, so polling is what keeps the list current.
+  // Initial load, then a 15s visible-tab poll as a fallback when the WebSocket is unavailable.
   useEffect(() => {
     fetchIncidents();
     const timer = setInterval(() => {

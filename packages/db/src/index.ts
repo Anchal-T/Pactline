@@ -12,6 +12,7 @@ export {
   type DB,
   type DbHandle,
   type PgPool,
+  type PgPoolClient,
 } from "./client.js";
 export { migrate, applyMigrations, MIGRATIONS_DIR } from "./migrate.js";
 export { seed, toNetwork, transcriptionDocuments, type SeedSummary } from "./seed.js";
