@@ -82,8 +82,7 @@ describe.runIf(TEST_URL)("event incident links through the API and runtime on Po
         expect([file, result.success]).toEqual([file, true]);
       } else {
         const response = await ingest(event);
-        const expectedStatus = file === "11-out-of-order.json" ? 200 : 202;
-        expect([file, response.status]).toEqual([file, expectedStatus]);
+        expect([file, response.status]).toEqual([file, 202]);
       }
     }
   }, 180_000);
