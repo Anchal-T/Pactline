@@ -244,7 +244,7 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
 - ✅ Define routes: Dashboard, Incident Detail, Schedule, Compliance, Approvals, Agent Log — `/dashboard`, `/incidents/[id]`, `/schedule`, `/compliance`, `/approvals`, `/agent-log`; route metadata lives in `src/lib/nav.ts`
 - ✅ Set up API client (axios / fetch wrapper) pointing to backend — `src/lib/api.ts` (typed `api`, `apiGet`, `apiPost`, `ApiError`, timeout, optional Zod response validation); base URL from `NEXT_PUBLIC_API_URL` (default `http://localhost:3001`); `apps/api` now allows the web origin via CORS (`WEB_ORIGIN`); sidebar shows live `/health` status
 - ✅ **Unslop check:** layout, typography, color palette, sidebar — own palette and type (Cormorant Garamond, Instrument Sans, IBM Plex Mono), no default shadcn theme, no emoji, no placeholder copy. Screens show an honest empty state naming the endpoint they will read, not invented records. Checked in light, dark and at 390px.
-- 🟡 Note for 4B–4K: each screen body is currently the shared `Pending` state from `src/components/app/screen.tsx`; replace it with the real view as each section is built (full 4B–4H views after Phase 3G passes).
+- ✅ Note for 4B–4K: every route supplies its own screen content; the shared `Screen` component only provides the page heading and route description.
 
 ### 4B — Incident Dashboard (Main View)
 - ✅ 👤 ___Abhishek________ **[M]** `GET /api/incidents`: severity, status, package, countdown to need date, **P(on-time)**, confidence tier
@@ -324,8 +324,9 @@ Each phase is **self-contained enough for a separate person/pair to pick up**. D
   - Done (ANC-51): stdio stays the default; `MCP_TRANSPORT=http` (or `--http`) serves stateless Streamable HTTP on `MCP_PORT` (default 3100) with `POST/GET/DELETE /mcp` and `GET /health` returning `{ ok, tools }`. `MCP_AUTH_TOKEN` requires `Authorization: Bearer` on `/mcp` (constant-time compare). Server construction is `createServer()` in [`server.ts`](../apps/mcp/src/server.ts). Still open from this line: standardizing the `LLM_*` env vars.
 - ⬜ **[M]** Specialist tools: `pactline_assess_delivery_risk`, `pactline_investigate`, `pactline_check_submittal`, `pactline_find_equivalents`, `pactline_forecast_lead_time`, `pactline_plan_recovery` (+ `pactline_prequalify_vendor`, `pactline_level_quotes`, `pactline_verify_receipt` when built)
   - Registered (ANC-51 count in `server.ts`): all 9 listed above, `pactline_prequalify_vendor`, `pactline_level_quotes` and `pactline_verify_receipt` included. The box stays open until the line's full scope is reviewed.
-- ⬜ **[M]** Operator tools: `pactline_get_incident`, `pactline_explain_decision`, `pactline_submit_approval`, `pactline_ingest_event`
-  - Done (ANC-51): `pactline_get_incident` and `pactline_explain_decision` are registered as read-only (`readOnlyHint`), reading through `IncidentRepo`. `pactline_submit_approval` is deliberately not exposed over MCP: approvals must be decided by a named human through the API (AGENTS.md invariant 2). `pactline_ingest_event` is out of scope for this change, so both stay unchecked.
+- ✅ **[M]** Read-only operator tools: `pactline_get_incident` and `pactline_explain_decision` (ANC-51); both are registered with `readOnlyHint` and read through `IncidentRepo`.
+- ⬜ **[M]** Operator event-ingress tool: `pactline_ingest_event` (not exposed; event ingestion remains available through the API).
+- Approval decisions remain with named humans through the API, per AGENTS.md invariant 2.
 - ⬜ **[M]** Every tool declares `outputSchema`, returns `structuredContent` + short text + `resource_link`s to evidence
 - ⬜ **[M]** Tool annotations (`readOnlyHint`, `destructiveHint`); every call logged to `audit_events`
 - ⬜ **[M]** Installable npm CLI package (`npx @pactline/mcp`): bundle `apps/mcp` into a standalone CLI binary (`bin` in `package.json`, no `workspace:*` leakage) supporting local `stdio` MCP, `--remote <url>` proxy mode, and `pactline check <spec> <submittal>` unseen-input CLI
