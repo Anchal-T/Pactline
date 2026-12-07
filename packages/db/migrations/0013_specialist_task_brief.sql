@@ -3,6 +3,12 @@
 -- evidence_refs holds the world-store evidence ids the operator named (NULL: none were stored).
 ALTER TABLE "specialist_tasks"
   ALTER COLUMN "objective" DROP NOT NULL,
-  ADD COLUMN "evidence_refs" jsonb,
-  ADD CONSTRAINT "specialist_tasks_evidence_refs_chk"
-    CHECK ("evidence_refs" IS NULL OR jsonb_typeof("evidence_refs") = 'array');
+  ADD COLUMN IF NOT EXISTS "evidence_refs" jsonb;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "specialist_tasks"
+    ADD CONSTRAINT "specialist_tasks_evidence_refs_chk"
+      CHECK ("evidence_refs" IS NULL OR jsonb_typeof("evidence_refs") = 'array');
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
