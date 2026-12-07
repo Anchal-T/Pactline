@@ -4,7 +4,9 @@
 #   remote-deploy.sh <deploy-dir> <image-ref> <registry-user>
 #
 # The registry token is read from the first line of stdin so it never appears in argv or the environment.
-# <deploy-dir> holds the server's .env (never read or written here, only handed to Compose). The workflow uploads
+# <deploy-dir> is absolute, or relative to the SSH user's home (the workflow passes "Pactline"). It is resolved to an
+# absolute path once, below, and only that absolute path is used afterwards. It holds the server's .env (never read
+# or written here, only handed to Compose). The workflow uploads
 # docker-compose.yml and this script to <deploy-dir>/.pactline-deploy/, which also keeps the state files:
 #   .deploy-image           image of the last deploy that passed its health checks
 #   .deploy-image.previous  the image that deploy replaced (the rollback target)
@@ -14,10 +16,11 @@ if [ "$#" -ne 3 ]; then
   echo "usage: remote-deploy.sh <deploy-dir> <image-ref> <registry-user>" >&2
   exit 64
 fi
-deploy_dir=$1
+deploy_dir_arg=$1
 image=$2
 registry_user=$3
 
+readonly project_name=pactline
 readonly min_free_mib=600
 readonly health_timeout_s=180
 readonly up_timeout_s=300
@@ -28,12 +31,27 @@ if [ -z "$registry_token" ]; then
   exit 64
 fi
 
+# Resolve once, relative to $HOME. Every later path is built from the absolute result; re-using the argument after the
+# cd would resolve it a second time (Pactline/Pactline).
+case $deploy_dir_arg in
+  /*) deploy_dir=$deploy_dir_arg ;;
+  *) deploy_dir=$HOME/$deploy_dir_arg ;;
+esac
+if ! resolved_dir=$(cd -- "$deploy_dir" 2>/dev/null && pwd); then
+  echo "::error::Deploy directory '$deploy_dir_arg' does not exist on the server (looked for $deploy_dir)" >&2
+  exit 1
+fi
+deploy_dir=$resolved_dir
 state_dir="$deploy_dir/.pactline-deploy"
 cd "$deploy_dir"
 
+# Same project name as the containers already running (docker-compose.yml also sets name: pactline), so Compose
+# replaces them in place instead of starting a second project. The project directory is the deploy directory, which
+# is also where Compose looks for .env.
+compose_cmd=(docker compose -p "$project_name" --project-directory "$deploy_dir" --env-file "$deploy_dir/.env"
+  -f "$state_dir/docker-compose.yml")
 compose() {
-  docker compose --project-directory "$deploy_dir" --env-file "$deploy_dir/.env" \
-    -f "$state_dir/docker-compose.yml" "$@"
+  "${compose_cmd[@]}" "$@"
 }
 
 docker_config=$(mktemp -d)
@@ -50,7 +68,7 @@ cleanup() {
     if [ -n "$previous" ]; then
       echo "Rollback target (last known good): $previous"
       echo "Re-run the workflow with that commit, or on the host:"
-      echo "  cd $deploy_dir && PACTLINE_IMAGE=$previous docker compose --project-directory . --env-file .env -f .pactline-deploy/docker-compose.yml up -d --pull never api worker"
+      echo "  cd $deploy_dir && PACTLINE_IMAGE=$previous docker compose -p $project_name --project-directory . --env-file .env -f .pactline-deploy/docker-compose.yml up -d --pull never api worker"
     fi
   fi
 }
@@ -88,16 +106,20 @@ echo "Pulled $image"
 # --pull never and --no-build make sure Compose can only run the image pulled above. Only migrate (a dependency),
 # api and worker are named, which leaves Caddy exactly as it is. migrate must exit 0 before api and worker start.
 export PACTLINE_IMAGE=$image
-timeout "$up_timeout_s" docker compose --project-directory "$deploy_dir" --env-file "$deploy_dir/.env" \
-  -f "$state_dir/docker-compose.yml" up -d --no-build --pull never api worker
+timeout "$up_timeout_s" "${compose_cmd[@]}" up -d --no-build --pull never api worker
 
 wait_healthy() {
-  local service=$1 deadline=$((SECONDS + health_timeout_s)) container state running_image
+  local service=$1 deadline=$((SECONDS + health_timeout_s)) container state running_image running_project
   while [ "$SECONDS" -lt "$deadline" ]; do
     container=$(compose ps -q "$service" | head -n 1)
     if [ -n "$container" ]; then
       state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container")
       running_image=$(docker inspect -f '{{.Config.Image}}' "$container")
+      running_project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container")
+      if [ "$running_project" != "$project_name" ]; then
+        echo "::error::$service belongs to Compose project '$running_project', expected '$project_name'" >&2
+        return 1
+      fi
       if [ "$running_image" != "$image" ]; then
         echo "::error::$service runs $running_image, expected $image" >&2
         return 1
