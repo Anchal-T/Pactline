@@ -31,7 +31,7 @@ describeIfDb("incident notifications on Postgres", () => {
   let close: () => Promise<void>;
   let listener: PgPoolClient | undefined;
 
-  const nextChange = () => new Promise<{ type: string; incidentId: string }>((resolve, reject) => {
+  const nextChange = (incidentId: string) => new Promise<{ type: string; incidentId: string }>((resolve, reject) => {
     if (!listener) return reject(new Error("Postgres notification listener is not connected"));
     const timer = setTimeout(() => {
       listener?.removeListener("notification", onNotification);
@@ -39,9 +39,11 @@ describeIfDb("incident notifications on Postgres", () => {
     }, 10_000);
     const onNotification = (message: { channel: string; payload?: string }) => {
       if (message.channel !== INCIDENT_CHANGE_CHANNEL || !message.payload) return;
+      const change = JSON.parse(message.payload) as { type: string; incidentId: string };
+      if (change.incidentId !== incidentId) return;
       clearTimeout(timer);
       listener?.removeListener("notification", onNotification);
-      resolve(JSON.parse(message.payload) as { type: string; incidentId: string });
+      resolve(change);
     };
     listener.on("notification", onNotification);
   });
@@ -63,7 +65,7 @@ describeIfDb("incident notifications on Postgres", () => {
   });
 
   it("notifies after incident creation, updates, and deletion commit", async () => {
-    const createdChange = nextChange();
+    const createdChange = nextChange(INCIDENT);
     await new WorldStore(db).incidents.createIncident({
       id: INCIDENT,
       projectId: PROJECT,
@@ -78,11 +80,11 @@ describeIfDb("incident notifications on Postgres", () => {
     });
     expect(await createdChange).toEqual({ type: "incident_created", incidentId: INCIDENT });
 
-    const updatedChange = nextChange();
+    const updatedChange = nextChange(INCIDENT);
     await db.update(incidents).set({ status: "INVESTIGATING" }).where(eq(incidents.id, INCIDENT));
     expect(await updatedChange).toEqual({ type: "incident_updated", incidentId: INCIDENT });
 
-    const deletedChange = nextChange();
+    const deletedChange = nextChange(INCIDENT);
     await db.delete(incidents).where(eq(incidents.id, INCIDENT));
     expect(await deletedChange).toEqual({ type: "incident_deleted", incidentId: INCIDENT });
   }, 30_000);
