@@ -43,4 +43,4 @@ The commands above leave nothing behind. To fill a database that the app reads, 
 PACTLINE_API_URL=http://localhost:3001 PACTLINE_INTERNAL_TOKEN=<the API's internal token> pnpm exec tsx scripts/load-demo-events.ts
 ```
 
-The loader sends the 15 unique events from all paths, ordered by `received_at`. Re-running it reports duplicates and changes nothing. Ingest opens incidents under its own IDs, so events whose subject is the fixture incident ID are stored without an incident link.
+The loader sends the 15 unique events from all paths, ordered by `received_at`. Re-running it reports duplicates and changes nothing.
