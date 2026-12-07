@@ -172,7 +172,9 @@
       "publisher": "National Park Service",
       "document": "B08_Attach_2_Drawings.pdf",
       "locator": "Sheet M1, Pump Schedule, CHWP-1 row",
-      "url": "https://govtribe.com/file/government-file/b08-attach-2-drawings-dot-pdf-5"
+      "url": "https://govtribe.com/file/government-file/b08-attach-2-drawings-dot-pdf-5",
+      "citation": null,
+      "citation_gap": "The recorded URL answers scripted retrieval with HTTP 403 (a Cloudflare challenge), so no copy of the drawings has been read. Page, bounding box and excerpt stay unset until the PDF is retrieved and read."
     },
     {
       "id": "nps-construction-specifications",
@@ -180,7 +182,9 @@
       "document": "B08_Attach_1_Specifications.pdf",
       "revision": "November 2024",
       "locator": "Section 01 11 00, Summary of Work, and Division 23 thermal insulation",
-      "url": "https://govtribe.com/file/government-file/b08-attach-1-specifications-dot-pdf-4"
+      "url": "https://govtribe.com/file/government-file/b08-attach-1-specifications-dot-pdf-4",
+      "citation": null,
+      "citation_gap": "The recorded URL answers scripted retrieval with HTTP 403 (a Cloudflare challenge), so no copy of the specifications has been read. Page, bounding box and excerpt stay unset until the PDF is retrieved and read."
     },
     {
       "id": "bg-e1510-curve",
@@ -188,7 +192,15 @@
       "document": "Series e-1510 60 Hz Performance Curves",
       "revision": "B-261J",
       "locator": "PDF page 10, upper 1.25BC chart, 1,750 RPM, 9.5-inch trim. See page 2 for the clean-water scope.",
-      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/curve/b-261j.pdf#page=10"
+      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/curve/b-261j.pdf#page=10",
+      "retrieved_at": "2026-12-06T19:57:00Z",
+      "content_sha256": "153ab9ae30a57a9400137712c137eca5432dce7329035207175ceb5abc1d5c32",
+      "citation": {
+        "page": 10,
+        "bbox": [0.0801, 0.1023, 0.8987, 0.4912],
+        "excerpt": "1.25BC 1750 RPM",
+        "basis": "The bbox is the rendered extent of the upper chart image on page 10, normalized to the page with the origin at top left. The excerpt is the chart's printed model and speed label. The label is part of the chart image, so the PDF text layer does not contain it."
+      }
     },
     {
       "id": "bg-e1510-submittal",
@@ -196,7 +208,15 @@
       "document": "Series e-1510 1.25BC Base Mounted Centrifugal Pump Submittal",
       "revision": "B-880.14B",
       "locator": "PDF page 1, model and options, with unfilled job-specific motor fields",
-      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/submittal/b-880.14b.pdf"
+      "url": "https://www.xylem.com/siteassets/brand/bell-amp-gossett/resources/submittal/b-880.14b.pdf",
+      "retrieved_at": "2026-12-06T19:57:00Z",
+      "content_sha256": "4255156022b7666930141dd9301270ad51b3aee0f82bf6a60e7aaf53e10ecc43",
+      "citation": {
+        "page": 1,
+        "bbox": [0.2797, 0.2431, 0.59, 0.3125],
+        "excerpt": "1.25BC Series e-1510 Centrifugal Pumps - Base Mounted",
+        "basis": "The bbox is the union of the three title lines in Poppler pdftotext -bbox-layout output, normalized to the page with the origin at top left. The excerpt joins those lines with spaces."
+      }
     },
     {
       "id": "taco-fi1206d-curve",
@@ -204,7 +224,15 @@
       "document": "FI Pumps 60 Hz Performance Curves",
       "revision": "300-2.5B, curve PC-4005 Rev A",
       "locator": "PDF page 2, model 1206D, 1,760 RPM, 6.25-inch trim",
-      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_Curve_Book_60Hz_20201124.pdf#page=2"
+      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_Curve_Book_60Hz_20201124.pdf#page=2",
+      "retrieved_at": "2026-12-06T19:57:00Z",
+      "content_sha256": "e6031d6ab442fedd4e707bf0ca69ff74a8f1a6953e61f1cbcb97bd14da87cbc3",
+      "citation": {
+        "page": 2,
+        "bbox": [0.028, 0.0259, 0.6807, 0.9925],
+        "excerpt": "FI Series | Model: 1206D | 1760 RPM",
+        "basis": "The bbox is the union of the Poppler pdftotext -bbox-layout lines for the chart title, the 6.25\"(159mm) curve label, the head-axis labels, the flow-axis caption and the PC-4005 Rev A mark, normalized to the page with the origin at top left. The excerpt is the title line."
+      }
     },
     {
       "id": "taco-fi1206d-submittal",
@@ -212,7 +240,15 @@
       "document": "FI1206D 1,760 RPM Submittal",
       "revision": "301-1400D",
       "locator": "PDF pages 1–2, operating specifications, dimensions, materials, and curve 4005",
-      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_1206D_1760_Submittal_301-1400D.pdf"
+      "url": "https://www.tacocomfort.com/documents/FileLibrary/FI_1206D_1760_Submittal_301-1400D.pdf",
+      "retrieved_at": "2026-12-06T19:57:00Z",
+      "content_sha256": "aa6a8f65b50d06d3f488dbe95a657a0977cf788a85ef343fc85fcaba53a94a08",
+      "citation": {
+        "page": 1,
+        "bbox": [0.2577, 0.0775, 0.8836, 0.0898],
+        "excerpt": "Submittal No: 301-1400D | Model: 1206D | RPM: 1760 - 60 Hz",
+        "basis": "The bbox is the header line in Poppler pdftotext -bbox-layout output, normalized to the page with the origin at top left. The excerpt is the start of that line."
+      }
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { complianceFindingRecords } from "./compliance-results.js";
+import { complianceFindingRecords, findingsUnchanged } from "./compliance-results.js";
 
 const check = (over: Record<string, unknown> = {}) => ({
   requirement_id: "head-at-duty",
@@ -76,5 +76,25 @@ describe("complianceFindingRecords (ANC-97)", () => {
     expect(complianceFindingRecords(envelope({}, []))).toEqual([]);
     expect(complianceFindingRecords(envelope({ result: { requirement_set_id: "", product_config_id: "cfg", checks: [check()] } }))).toEqual([]);
     expect(complianceFindingRecords(envelope({}, [check({ requirement_id: "" }), check({ mandatory: "yes" })]))).toEqual([]);
+  });
+});
+
+describe("findingsUnchanged (ANC-101)", () => {
+  const [row] = complianceFindingRecords(envelope());
+  const stored = (over: Record<string, unknown> = {}) => ({ ...row!, ...over });
+
+  it("is true only when the latest stored finding per requirement says the same thing", () => {
+    expect(findingsUnchanged([stored({ observed: { unit: "m", margin: 0.7, required: 24.4, measured: 25.1 } })], [row!])).toBe(true);
+    // Newest first: an older matching row does not hide a newer, different one.
+    expect(findingsUnchanged([stored({ result: "UNKNOWN" }), stored()], [row!])).toBe(false);
+    expect(findingsUnchanged([stored(), stored({ result: "UNKNOWN" })], [row!])).toBe(true);
+  });
+
+  it("is false when a citation, verdict, explanation or measurement changed, or nothing is stored", () => {
+    expect(findingsUnchanged([], [row!])).toBe(false);
+    expect(findingsUnchanged([stored({ evidenceRefs: [] })], [row!])).toBe(false);
+    expect(findingsUnchanged([stored({ explanation: "No motor evidence" })], [row!])).toBe(false);
+    expect(findingsUnchanged([stored({ observed: null })], [row!])).toBe(false);
+    expect(findingsUnchanged([stored({ requirementId: "motor-voltage" })], [row!])).toBe(false);
   });
 });
