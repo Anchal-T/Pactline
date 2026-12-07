@@ -205,7 +205,9 @@ export class PostgresIncidentQueue {
               incidentId: lease.row.id,
               projectId: updated[0]!.projectId,
               role: t.specialist,
-              objective: `${t.specialist} for ${lease.row.id}`,
+              // The operator's brief, stored as given: null when it named no objective or evidence (ANC-90).
+              objective: t.objective ?? null,
+              evidenceRefs: t.evidence_refs ? [...t.evidence_refs] : null,
               inputPayload: { ...(t.input as Record<string, unknown>) },
               statePin: { ...t.pin } as Record<string, unknown>,
               pinSubjectId: t.subject_id ?? null,
@@ -393,6 +395,8 @@ export interface SchedulerTask {
   input: unknown;
   pin: StatePin;
   subject_id?: string | null;
+  objective?: string | null;
+  evidence_refs?: readonly string[] | null;
   status: SchedulerTaskStatus;
   attempts: number;
   available_at: Date;
@@ -423,6 +427,8 @@ function toTask(row: typeof specialistTasks.$inferSelect): SchedulerTask {
     input: row.inputPayload,
     pin: row.statePin as StatePin,
     subject_id: row.pinSubjectId,
+    objective: row.objective,
+    evidence_refs: row.evidenceRefs,
     status: FROM_DB[row.status] ?? "FAILED",
     attempts: row.attemptCount,
     available_at: row.availableAt,

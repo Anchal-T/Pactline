@@ -26,7 +26,8 @@ const DecisionSchema = z.object({
 const TaskSchema = z.object({
   task_id: z.string(),
   role: z.string(),
-  objective: z.string(),
+  /** Null when the operator stored no objective for the task. */
+  objective: z.string().nullable(),
   status: z.string(),
   attempt_count: z.number().int(),
   created_at: z.string(),

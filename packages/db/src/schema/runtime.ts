@@ -157,7 +157,10 @@ export const specialistTasks = pgTable(
     }),
     projectId: text("project_id").notNull(),
     role: text("role").notNull(),
-    objective: text("objective").notNull(),
+    /** The operator's objective for the task, handed to the specialist unchanged. Null: none was stored. */
+    objective: text("objective"),
+    /** World-store evidence ids the operator asked the specialist to read. Null: none were stored. */
+    evidenceRefs: jsonb("evidence_refs").$type<string[]>(),
     inputPayload: jsonb("input_payload")
       .$type<Record<string, unknown>>()
       .notNull(),
@@ -193,6 +196,10 @@ export const specialistTasks = pgTable(
     index("specialist_tasks_claimable_idx")
       .on(t.status, t.leaseExpiresAt)
       .where(sql`${t.status} IN ('PENDING', 'CLAIMED')`),
+    check(
+      "specialist_tasks_evidence_refs_chk",
+      sql`${t.evidenceRefs} IS NULL OR jsonb_typeof(${t.evidenceRefs}) = 'array'`,
+    ),
     check(
       "specialist_tasks_status_chk",
       sql`${t.status} IN ('PENDING', 'CLAIMED', 'COMPLETED', 'STALE', 'FAILED', 'CANCELLED')`,

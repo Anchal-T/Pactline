@@ -70,7 +70,12 @@ export function liveSpecialists(deps: LiveSpecialistDeps): SpecialistRegistry {
         const { requirement_set_id, product_config_id } = view.refs ?? {};
         return requirement_set_id && product_config_id ? { requirement_set_id, product_config_id, case_id: incident.id } : null;
       },
-      run: (task) => runCompliance(task.input as ComplianceInput, { ...s3, now }),
+      // The evidence the operator named for the task is read alongside the input's own refs.
+      run: (task) => {
+        const input = task.input as ComplianceInput;
+        const evidence_refs = [...new Set([...(input.evidence_refs ?? []), ...(task.evidence_refs ?? [])])];
+        return runCompliance({ ...input, evidence_refs }, { ...s3, now });
+      },
       // Reports the requirement set and configuration revision numbers, not the subject's revision ids.
       ownVersions: ["requirement_rev", "config_rev"],
     };

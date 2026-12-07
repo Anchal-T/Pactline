@@ -9,7 +9,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, like, not, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { ModelUsageSchema, type ModelUsage } from "@pactline/domain";
+import { ModelUsageSchema, NO_TASK_OBJECTIVE, type ModelUsage } from "@pactline/domain";
 import {
   actionReceipts,
   approvals,
@@ -76,7 +76,7 @@ export interface TaskRow {
   taskId: string;
   incidentId: string | null;
   role: string;
-  objective: string;
+  objective: string | null;
   status: string;
   createdAt: Date | string;
   completedAt: Date | string | null;
@@ -194,9 +194,9 @@ export function mapTaskRow(row: TaskRow): ActivityEntry {
     at: iso(row.completedAt ?? row.createdAt),
     kind: "SPECIALIST_CALL",
     role: row.role,
-    action: row.objective,
+    action: row.objective ?? NO_TASK_OBJECTIVE,
     incident_id: row.incidentId,
-    summary: `${row.role} ${TASK_VERB[row.status] ?? row.status.toLowerCase()}: ${row.objective}`,
+    summary: `${row.role} ${TASK_VERB[row.status] ?? row.status.toLowerCase()}: ${row.objective ?? NO_TASK_OBJECTIVE}`,
     status: row.status,
     ...usage,
     ref: row.taskId,
