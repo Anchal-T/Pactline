@@ -53,6 +53,10 @@ pnpm dev
 - **API Health**: http://localhost:3001/health
 - **MCP Server**: http://localhost:3100
 
+### Live updates
+
+The dashboard and incident detail refresh immediately when the API receives a committed incident change. They keep visible-tab polling as a fallback (15 seconds for the dashboard and 10 seconds for incident detail). The agent log does not stream over WebSocket; it refreshes its feed and stats every 15 seconds while visible. When `DATABASE_URL` is a Neon pooler URL, set `DATABASE_URL_UNPOOLED` to a direct URL for live incident notifications.
+
 ### Full Documentation
 
 - **[AGENTS.md](AGENTS.md)** - Project overview, invariants, and module boundaries

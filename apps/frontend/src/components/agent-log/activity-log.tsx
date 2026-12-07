@@ -89,6 +89,12 @@ export function ActivityLog() {
   useEffect(() => {
     fetchActivity();
     fetchStats();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      fetchActivity();
+      fetchStats();
+    }, 15_000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters]);
 

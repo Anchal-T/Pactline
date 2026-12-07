@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { ArrowLeft, Clock, TrendUp, Package } from "@phosphor-icons/react";
 import type { IncidentDetail } from "@/types/incident";
@@ -9,6 +9,7 @@ import { RecoveryComparison } from "@/components/recovery/recovery-comparison";
 import { Button } from "@/components/ui/button";
 import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useIncidentWebSocket } from "@/lib/websocket";
 
 const SEVERITY_COLORS = {
   CRITICAL: "text-fail",
@@ -35,26 +36,32 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchIncident = async () => {
-      try {
-        setLoading(true);
-        const data = await apiGet<IncidentDetail>(`/api/incidents/${incidentId}`);
-        setIncident(data);
-        setError(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load incident");
-      } finally {
-        setLoading(false);
-      }
-    };
+  const fetchIncident = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await apiGet<IncidentDetail>(`/api/incidents/${incidentId}`);
+      setIncident(data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load incident");
+    } finally {
+      setLoading(false);
+    }
+  }, [incidentId]);
 
+  useEffect(() => {
     fetchIncident();
 
-    // Poll for updates every 10 seconds
-    const interval = setInterval(fetchIncident, 10000);
+    // Keep a visible-tab fallback for deployments where the notification listener or socket is unavailable.
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchIncident();
+    }, 10000);
     return () => clearInterval(interval);
-  }, [incidentId]);
+  }, [fetchIncident]);
+
+  useIncidentWebSocket(useCallback((update) => {
+    if (update.incidentId === incidentId) void fetchIncident();
+  }, [incidentId, fetchIncident]));
 
   if (loading && !incident) {
     return (

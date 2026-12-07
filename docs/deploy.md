@@ -7,7 +7,7 @@ Status: the existing EC2 deployment was read-only checked on 5 Dec 2026: API and
 | Piece | Where | How |
 | --- | --- | --- |
 | Next.js UI | Vercel | Uses `NEXT_PUBLIC_API_URL`; Vercel does not need database or model credentials. |
-| Database | Neon Postgres 18 | `DATABASE_URL` for application traffic, optionally `DATABASE_URL_UNPOOLED` for migrations. |
+| Database | Neon Postgres 18 | `DATABASE_URL` for pooled application traffic; `DATABASE_URL_UNPOOLED` for migrations and API incident notifications. |
 | API (`apps/api`) | EC2 `t3.micro`, Docker | Hono API; API and WebSocket routes require signed sessions or the configured internal connector token. `/health` is public. |
 | Runtime worker (`apps/worker`) | Same EC2 host, separate container | Runs incident, task, and outbox ticks against the Postgres-backed runtime. |
 | Migrations | Same EC2 host, one-shot container | Runs before API and worker start. |
@@ -18,6 +18,8 @@ The backend services are bundled in one Node 24 image from [`deploy/Dockerfile`]
 ## Runtime and execution boundaries
 
 The worker opens one Postgres pool with a maximum of two connections. The incident, task and outbox loops run independently, and each waits for its current tick to finish before scheduling the next one. The runtime scheduler uses batch size 4. Set `OPENAI_API_KEY` to enable the model-backed operator. Without a key, the operator follows its deterministic path. The API receives the model key only for reading receiving nameplate photos; it never runs the operator.
+
+The API also listens on a direct Postgres connection for committed incident changes and forwards them to authenticated `/ws/incidents` clients. Set `DATABASE_URL_UNPOOLED` when the application URL uses a Neon pooler; without a direct URL, the UI stays current through its polling fallback.
 
 External execution remains simulated by `SandboxExternalAdapter`; this deployment does not place supplier credentials or real purchasing authority on the host. If the process restarts after a simulated write whose result is unknown, the adapter cannot recover its in-memory receipt. The runtime must surface that action as uncertain for human reconciliation; it does not guess and retry. Do not describe a simulated write as a real supplier action.
 
@@ -44,7 +46,7 @@ Create `.env` on the server and keep it out of source control. Required settings
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Neon pooled connection string for API and worker. |
-| `DATABASE_URL_UNPOOLED` | Direct Neon connection for migrations and advisory locks; defaults to `DATABASE_URL` if omitted. |
+| `DATABASE_URL_UNPOOLED` | Direct Neon connection for migrations and the API's incident `LISTEN` subscription. Set it when `DATABASE_URL` uses a pooler; otherwise live incident pushes stay on the polling fallback. |
 | `PACTLINE_AUTH_SECRET` | Long random HMAC signing secret for browser sessions. |
 | `PACTLINE_AUTH_USERS_JSON` | JSON array of configured login emails, passwords, actor IDs and roles. Use unique production credentials. |
 | `WEB_ORIGIN` | Exact browser origin(s) allowed by CORS, including scheme and no trailing slash. |
@@ -58,6 +60,7 @@ Neon must run PostgreSQL 18 because the migrations use `uuidv7()`. Use the poole
 ## Models, cost, and response time
 
 The configured operator model is `nvidia/nemotron-3.5-super-vl-120b-a12b` when using NVIDIA's hosted endpoint. NVIDIA labels that endpoint free for prototyping, but does not publish a token price or numeric per-account request quota on the model page. The API can return 429 when rate limited; apply bounded backoff and surface exhaustion rather than assuming unlimited capacity. NVIDIA's Developer Program endpoint is for prototyping, research, development and testing. NVIDIA says production NIM use requires an AI Enterprise license, starting at $4,500 per GPU per year or about $1 per GPU-hour in cloud. This is license/GPU pricing, not a per-token inference price. See NVIDIA's [model endpoint](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/build) and [NIM FAQ](https://docs.api.nvidia.com/nim/docs/product).
+
 
 `MODEL_PRICES_JSON` is intentionally unconfigured because no official NVIDIA-hosted per-token price is published. Do not enter prices listed for alternate providers as NVIDIA's price. Model usage records capture model, elapsed call time and token counts where returned; report token cost only after a supported price source is configured.
 
