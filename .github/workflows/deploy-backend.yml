@@ -140,8 +140,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # The package must stay private: the image bundles internal fixtures and market data. An anonymous manifest
-      # request that succeeds means the package was made public, so stop before anything is deployed.
+      # The package must stay private: the image bundles internal fixtures and market data. Only a successful anonymous
+      # manifest read proves it is public. A 401/403 on the anonymous token or a 401/403/404 on the manifest means
+      # anonymous readers are refused. Anything else (network failure, 5xx, 429, a 200 without a token) is an error:
+      # the check fails rather than passing without evidence.
       - name: Verify the package is private
         env:
           OWNER: ${{ github.repository_owner }}
@@ -149,20 +151,50 @@ jobs:
         run: |
           set -euo pipefail
           name="${OWNER,,}/${IMAGE_NAME}"
-          token=$(curl -fsS --max-time 20 "https://ghcr.io/token?service=ghcr.io&scope=repository:${name}:pull" | jq -r '.token // empty')
+          body=$(mktemp)
+
+          # Prints the HTTP status. Without -f, a 4xx/5xx is reported here instead of aborting curl.
+          anonymous_get() {
+            curl -sS --max-time 20 --retry 3 --retry-delay 2 -o "$body" -w '%{http_code}' "$@" ||
+              { echo "::error::Request to ghcr.io failed (network or TLS error); cannot confirm the package is private" >&2; return 1; }
+          }
+
+          code=$(anonymous_get "https://ghcr.io/token?service=ghcr.io&scope=repository:${name}:pull")
+          case $code in
+            401 | 403)
+              echo "Anonymous token request returned HTTP $code: ghcr.io/${name} is not publicly readable"
+              exit 0
+              ;;
+            200) ;;
+            *)
+              echo "::error::Anonymous token request returned unexpected HTTP $code; cannot confirm the package is private"
+              exit 1
+              ;;
+          esac
+
+          token=$(jq -r '.token // empty' "$body")
           if [ -z "$token" ]; then
-            echo "::warning::Could not get an anonymous registry token; privacy check skipped"
-            exit 0
+            echo "::error::Anonymous token response had no token; cannot confirm the package is private"
+            exit 1
           fi
-          code=$(curl -s --max-time 20 -o /dev/null -w '%{http_code}' \
+
+          code=$(anonymous_get \
             -H "Authorization: Bearer $token" \
             -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
             "https://ghcr.io/v2/${name}/manifests/${SHA}")
-          if [ "$code" = "200" ]; then
-            echo "::error::ghcr.io/${name} is publicly readable. Set the package visibility to Private, then re-run."
-            exit 1
-          fi
-          echo "Anonymous manifest request returned HTTP $code (package is not public)"
+          case $code in
+            200)
+              echo "::error::ghcr.io/${name} is publicly readable. Set the package visibility to Private, then re-run."
+              exit 1
+              ;;
+            401 | 403 | 404)
+              echo "Anonymous manifest request returned HTTP $code: ghcr.io/${name} is not publicly readable"
+              ;;
+            *)
+              echo "::error::Anonymous manifest request returned unexpected HTTP $code; cannot confirm the package is private"
+              exit 1
+              ;;
+          esac
 
   # Runs only after the environment's protection rules pass (required reviewers, allowed branches). The SSH secrets
   # are environment secrets, so they exist only in this job.
