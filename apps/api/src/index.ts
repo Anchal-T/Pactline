@@ -1,4 +1,5 @@
 // Pactline API Server — Hono on Node.js
+import "dotenv/config";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { wsManager } from "./websocket.js";

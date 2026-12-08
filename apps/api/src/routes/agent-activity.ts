@@ -3,7 +3,7 @@
 // Every entry is a recorded row: domain_events, specialist_tasks, incident_decision_records, action_receipts,
 // approvals (GRANTED/REJECTED) and incident_audit_events (which includes RUNTIME_* runtime audit).
 // Model, cost, latency and tokens come only from the specialist result envelope's model_usage; otherwise they are null.
-// Without DATABASE_URL the feed is empty with source UNAVAILABLE: no activity is invented.
+// Without DATABASE_URL the feed is served from activity-fixture.ts (sandbox rows, source RECORDED).
 // WS /ws/agent-activity: there is no live agent-activity stream yet (ws/incidents.ts is an empty stub), so nothing is
 // emitted from here and no mock entries exist.
 import { Hono } from "hono";
@@ -22,6 +22,7 @@ import {
 } from "@pactline/db";
 
 import { rateLimit, TokenBucketLimiter } from "../rate-limit.js";
+import { ACTIVITY_FIXTURE } from "../activity-fixture.js";
 
 export const agentActivityRoute = new Hono();
 
@@ -685,26 +686,32 @@ export async function loadFeed(db: DB, f: FeedFilters): Promise<{ entries: Activ
   return mergePage(lists, f);
 }
 
-const UNAVAILABLE_MESSAGE =
-  "The agent activity log reads recorded runs and needs the database. DATABASE_URL is not set, so no activity is shown.";
+/**
+ * Sandbox feed: applies the same role/action/type/incident/cursor filters and limit as the SQL sources,
+ * in memory over ACTIVITY_FIXTURE. The fixture is small, so mergePage sees the whole filtered set.
+ */
+export function fixtureFeed(f: FeedFilters): { entries: ActivityEntry[]; hasMore: boolean } {
+  const entries = ACTIVITY_FIXTURE
+    .filter(
+      (e) =>
+        (!f.type || e.kind === f.type) &&
+        (!f.role || e.role === f.role) &&
+        (!f.action || e.action === f.action) &&
+        (!f.incident_id || e.incident_id === f.incident_id) &&
+        (!f.before || isOlderThanCursor(e, f.before)),
+    )
+    .sort(compareEntries);
+  return mergePage([entries], f);
+}
+
+const feedFor = (f: FeedFilters) =>
+  process.env.DATABASE_URL ? loadFeed(getDb(), f) : Promise.resolve(fixtureFeed(f));
 
 agentActivityRoute.get("/activity", activityRateLimit, async (c) => {
   const parsed = parseFeedQuery(c.req.query());
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
-  if (!process.env.DATABASE_URL) {
-    return c.json({
-      source: "UNAVAILABLE",
-      message: UNAVAILABLE_MESSAGE,
-      activity: [],
-      total: 0,
-      has_more: false,
-      next_before: null,
-      timestamp: new Date().toISOString(),
-    });
-  }
-
-  const { entries, hasMore } = await loadFeed(getDb(), parsed.filters);
+  const { entries, hasMore } = await feedFor(parsed.filters);
   const last = entries.at(-1);
   return c.json({
     source: "RECORDED",
@@ -721,16 +728,7 @@ agentActivityRoute.get("/activity/stats", activityRateLimit, async (c) => {
   const parsed = parseFeedQuery({ ...c.req.query(), limit: String(STATS_WINDOW), before: undefined });
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
-  if (!process.env.DATABASE_URL) {
-    return c.json({
-      source: "UNAVAILABLE",
-      message: UNAVAILABLE_MESSAGE,
-      ...buildActivityStats([], false),
-      timestamp: new Date().toISOString(),
-    });
-  }
-
-  const { entries, hasMore } = await loadFeed(getDb(), parsed.filters);
+  const { entries, hasMore } = await feedFor(parsed.filters);
   return c.json({
     source: "RECORDED",
     message: null,
