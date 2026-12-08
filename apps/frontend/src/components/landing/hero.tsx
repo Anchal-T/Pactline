@@ -32,9 +32,9 @@ export function Hero() {
             </Button>
           </div>
         </div>
-        <div className={`hidden pt-2 lg:block motion-safe:delay-500 ${rise}`}>
+        {/* <div className={`hidden pt-2 lg:block motion-safe:delay-500 ${rise}`}>
           <HeroConsole />
-        </div>
+        </div> */}
       </div>
 
       <ConstructionArt
