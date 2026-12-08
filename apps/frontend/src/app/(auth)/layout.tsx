@@ -32,8 +32,6 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <AuthSwitch />
           {children}
         </div>
-
-        <p className="text-center text-[0.8125rem] text-ink-3">Hackathon preview. Authentication is not connected yet.</p>
       </main>
     </div>
   );
