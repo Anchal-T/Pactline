@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { asId, type ActivityId, type IncidentId, type NormalizedEvent, type SourceRef, type TaskId } from "@pactline/domain";
 import { loadLeadTimeData, type OperatorDeciderOptions, type RecoverySource } from "@pactline/agent-workers";
 import { MemoryGatewayStore } from "@pactline/execution-gateway";
-import { IncidentRuntime, MemoryEventStore, VirtualClock, type EventPropagationDeps, type EventStore } from "./incident-runtime.js";
+import { DEFAULT_SCHEDULER_POLICY, IncidentRuntime, MemoryEventStore, VirtualClock, type EventPropagationDeps, type EventStore } from "./incident-runtime.js";
 import { MemoryAuditLog, MemoryIncidentQueue, MemoryReceiptReader, MemoryTaskQueue } from "./memory-stores.js";
 import { liveSpecialists } from "./live-specialists.js";
 import { approvalRequestRecordId, delayIncidentTrigger, operatorDecider, pinStillCurrent, specialistRunner, type DelayImpact, type IncidentView } from "./pipeline.js";
@@ -260,7 +260,7 @@ describe("operator records commit with the review", () => {
     expect(revisions.revisions.get("pol-1")?.plan_rev).toBe(view.pins.plan_rev);
 
     interfere = null;
-    clock.advance(61_000); // the refused review's lease expires
+    clock.advance(DEFAULT_SCHEDULER_POLICY.leaseMs + 1);
     await runtime.tickIncidents();
     expect(incidents.get("inc-1" as IncidentId)?.status).toBe("INVESTIGATING");
     const plans = await incidents.decisionRecords("inc-1" as IncidentId, "PLAN");
