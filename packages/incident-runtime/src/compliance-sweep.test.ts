@@ -70,10 +70,10 @@ function seededRepo(opts: { pumps?: boolean; evidence?: EvidenceRow[] } = {}) {
   return { repo, recorded, state };
 }
 
-const NOW = () => new Date("2026-12-07T00:00:00Z");
+const NOW = () => new Date("2026-12-08T12:00:00Z");
 const cells = (rows: readonly ComplianceFindingRecord[]) =>
   Object.fromEntries(rows.map((r) => [`${r.productConfigId} ${r.requirementId}`, [r.result, r.evidenceRefs]]));
-const NO_SPEC_CLAUSE = "This check needs the cited specification clause and all supporting submittal readings with page and bounding box.";
+const SCHEDULE = "nps-schedule-m1";
 
 describe("recordPackageCompliance (ANC-97)", () => {
   it("records S3's verdict on every requirement for each seeded pump configuration, pinned to their revisions", async () => {
@@ -108,7 +108,7 @@ describe("recordPackageCompliance (ANC-97)", () => {
 });
 
 describe("seeded evidence locators (ANC-101)", () => {
-  it("makes the four manufacturer documents citable and leaves the two unread NPS documents uncitable", () => {
+  it("makes the NPS and manufacturer documents citable", () => {
     const citable = seededEvidence().flatMap((row) => {
       const ref = SourceRefSchema.safeParse({
         ref_id: row.id, kind: row.kind, uri: row.uri, title: row.title, publisher: row.publisher ?? undefined,
@@ -118,47 +118,38 @@ describe("seeded evidence locators (ANC-101)", () => {
       return ref.success && ref.data.locator.page && ref.data.locator.bbox ? [[row.id, ref.data.locator.page, ref.data.excerpt]] : [];
     });
     expect(citable).toEqual([
+      ["doc-nps-schedule-m1", 4, expect.stringContaining("CHWP-1 CHILLED WATER END SUCTION 60 80 1800 52%")],
+      ["doc-nps-construction-specifications", 92, expect.stringContaining("Aluminum Jackets")],
       ["doc-bg-e1510-curve", 10, "1.25BC 1750 RPM"],
       ["doc-bg-e1510-submittal", 1, "1.25BC Series e-1510 Centrifugal Pumps - Base Mounted"],
       ["doc-taco-fi1206d-curve", 2, "FI Series | Model: 1206D | 1760 RPM"],
       ["doc-taco-fi1206d-submittal", 1, "Submittal No: 301-1400D | Model: 1206D | RPM: 1760 - 60 Hz"],
     ]);
-    const nps = seededEvidence().filter((row) => row.id.startsWith("doc-nps-"));
-    expect(nps.map((row) => [row.id, row.locator, row.contentHash, row.metadata?.excerpt])).toEqual([
-      ["doc-nps-schedule-m1", { section: "Sheet M1, Pump Schedule, CHWP-1 row" }, null, undefined],
-      ["doc-nps-construction-specifications", { section: "Section 01 11 00, Summary of Work, and Division 23 thermal insulation" }, null, undefined],
-    ]);
-    for (const row of nps) expect(row.metadata?.citation_gap).toMatch(/HTTP 403/);
   });
 
   it("gives the exact verdict per configuration and requirement over the located seed evidence", async () => {
     const { repo, recorded } = seededRepo();
     await recordPackageCompliance(repo, req.package_id, NOW);
-    // Every check cites the NPS schedule (sheet M1) as its spec clause, and that PDF has not been read, so S3 has no
-    // spec citation and abstains on all of them. Head and efficiency cite the located curve; nothing else has
-    // configuration evidence (no motor data, no pump-type or insulation attribute).
     expect(cells(recorded)).toEqual({
-      [`${BG} pump-type`]: ["UNKNOWN", []],
-      [`${BG} head-at-duty`]: ["UNKNOWN", ["bg-e1510-curve"]],
-      [`${BG} pump-efficiency-at-duty`]: ["UNKNOWN", ["bg-e1510-curve"]],
-      [`${BG} motor-power`]: ["UNKNOWN", []],
-      [`${BG} motor-voltage`]: ["UNKNOWN", []],
-      [`${BG} motor-phase`]: ["UNKNOWN", []],
-      [`${BG} motor-frequency`]: ["UNKNOWN", []],
-      [`${BG} pump-insulation`]: ["UNKNOWN", []],
-      [`${BG} pump-insulation-jacketing`]: ["UNKNOWN", []],
-      [`${TACO} pump-type`]: ["UNKNOWN", []],
-      [`${TACO} head-at-duty`]: ["UNKNOWN", ["taco-fi1206d-curve"]],
-      [`${TACO} pump-efficiency-at-duty`]: ["UNKNOWN", ["taco-fi1206d-curve"]],
-      [`${TACO} motor-power`]: ["UNKNOWN", []],
-      [`${TACO} motor-voltage`]: ["UNKNOWN", []],
-      [`${TACO} motor-phase`]: ["UNKNOWN", []],
-      [`${TACO} motor-frequency`]: ["UNKNOWN", []],
-      [`${TACO} pump-insulation`]: ["UNKNOWN", []],
-      [`${TACO} pump-insulation-jacketing`]: ["UNKNOWN", []],
+      [`${BG} pump-type`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} head-at-duty`]: ["PASS", [SCHEDULE, "bg-e1510-curve"]],
+      [`${BG} pump-efficiency-at-duty`]: ["PASS", [SCHEDULE, "bg-e1510-curve"]],
+      [`${BG} motor-power`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} motor-voltage`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} motor-phase`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} motor-frequency`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} pump-insulation`]: ["UNKNOWN", [SCHEDULE]],
+      [`${BG} pump-insulation-jacketing`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} pump-type`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} head-at-duty`]: ["FAIL", [SCHEDULE, "taco-fi1206d-curve"]],
+      [`${TACO} pump-efficiency-at-duty`]: ["PASS", [SCHEDULE, "taco-fi1206d-curve"]],
+      [`${TACO} motor-power`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} motor-voltage`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} motor-phase`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} motor-frequency`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} pump-insulation`]: ["UNKNOWN", [SCHEDULE]],
+      [`${TACO} pump-insulation-jacketing`]: ["UNKNOWN", [SCHEDULE]],
     });
-    for (const row of recorded.filter((r) => r.evidenceRefs.length)) expect(row.explanation).toBe(NO_SPEC_CLAUSE);
-    for (const row of recorded.filter((r) => !r.evidenceRefs.length)) expect(row.explanation).not.toBe(NO_SPEC_CLAUSE);
   });
 
   it("records the new findings when a database seeded before ANC-101 is swept over the located evidence", async () => {
@@ -169,30 +160,19 @@ describe("seeded evidence locators (ANC-101)", () => {
     state.evidence = seededEvidence();
     const rerun = await recordPackageCompliance(repo, req.package_id, NOW);
     expect(rerun.configurations).toEqual([BG, TACO].map((id) => ({ product_config_id: id, recorded: req.criteria.length })));
-    expect(cells(recorded.slice(-2 * req.criteria.length))[`${BG} head-at-duty`]).toEqual(["UNKNOWN", ["bg-e1510-curve"]]);
+    const latest = cells(recorded.slice(-2 * req.criteria.length));
+    expect(latest[`${BG} head-at-duty`]).toEqual(["PASS", [SCHEDULE, "bg-e1510-curve"]]);
+    expect(latest[`${TACO} head-at-duty`]).toEqual(["FAIL", [SCHEDULE, "taco-fi1206d-curve"]]);
 
     const third = await recordPackageCompliance(repo, req.package_id, NOW);
     expect(third.configurations.every((c) => c.recorded === 0)).toBe(true);
   });
 
-  it("would cite real PASS and FAIL verdicts once the schedule clause is located (test double, not seed data)", async () => {
-    // Stands in for the unread NPS sheet M1 to show the manufacturer citations alone are enough. The page, box and
-    // excerpt below are placeholders for this test only; the seed never carries them.
-    const evidence = seededEvidence().map((row) => row.id !== "doc-nps-schedule-m1" ? row : {
-      ...row, locator: { page: 1, bbox: [0.1, 0.1, 0.9, 0.2] }, contentHash: `sha256:${"0".repeat(64)}`,
-      metadata: { excerpt: "TEST DOUBLE" },
-    });
+  it("abstains on head when the schedule clause is missing even with a citable curve", async () => {
+    const evidence = seededEvidence().filter((row) => row.id !== `doc-${SCHEDULE}`);
     const { repo, recorded } = seededRepo({ evidence });
     await recordPackageCompliance(repo, req.package_id, NOW);
-    const verdicts = Object.fromEntries(recorded.map((r) => [`${r.productConfigId} ${r.requirementId}`, r.result]));
-    expect(verdicts).toMatchObject({
-      [`${BG} head-at-duty`]: "PASS",
-      [`${BG} pump-efficiency-at-duty`]: "PASS",
-      [`${TACO} head-at-duty`]: "FAIL",
-      [`${TACO} pump-efficiency-at-duty`]: "PASS",
-    });
-    expect(recorded.filter((r) => !["head-at-duty", "pump-efficiency-at-duty"].includes(r.requirementId)).every((r) => r.result === "UNKNOWN")).toBe(true);
-    expect(recorded.find((r) => r.productConfigId === BG && r.requirementId === "head-at-duty")?.evidenceRefs)
-      .toEqual(["nps-schedule-m1", "bg-e1510-curve"]);
+    expect(cells(recorded)[`${BG} head-at-duty`]).toEqual(["UNKNOWN", ["bg-e1510-curve"]]);
+    expect(cells(recorded)[`${TACO} head-at-duty`]).toEqual(["UNKNOWN", ["taco-fi1206d-curve"]]);
   });
 });

@@ -172,19 +172,31 @@
       "publisher": "National Park Service",
       "document": "B08_Attach_2_Drawings.pdf",
       "locator": "Sheet M1, Pump Schedule, CHWP-1 row",
-      "url": "https://govtribe.com/file/government-file/b08-attach-2-drawings-dot-pdf-5",
-      "citation": null,
-      "citation_gap": "The recorded URL answers scripted retrieval with HTTP 403 (a Cloudflare challenge), so no copy of the drawings has been read. Page, bounding box and excerpt stay unset until the PDF is retrieved and read."
+      "url": "https://sam.gov/api/prod/opps/v3/opportunities/resources/files/40a304c81a9948d9b612811b7c47157f/download#page=4",
+      "retrieved_at": "2026-12-08T10:59:42Z",
+      "content_sha256": "d2870905762792dccc481222a6cf3507fbf6b2e4993fa0e695beffa23b5f0fb9",
+      "citation": {
+        "page": 4,
+        "bbox": [0.125, 0.617, 0.548, 0.69],
+        "excerpt": "CHWP-1 CHILLED WATER END SUCTION 60 80 1800 52% 5 208 3 PROVIDE WITH MIN. 1.5\" THICK ELASTOMERIC INSULATION, WITH ALUMINUM JACKET",
+        "basis": "The box covers the Pump Schedule heading, column labels and the CHWP-1 row. Poppler text coordinates were normalized to the rotated 2448 × 1584 pt display page with a top-left origin. The excerpt joins the row's cells with spaces."
+      }
     },
     {
       "id": "nps-construction-specifications",
       "publisher": "National Park Service",
       "document": "B08_Attach_1_Specifications.pdf",
       "revision": "November 2024",
-      "locator": "Section 01 11 00, Summary of Work, and Division 23 thermal insulation",
-      "url": "https://govtribe.com/file/government-file/b08-attach-1-specifications-dot-pdf-4",
-      "citation": null,
-      "citation_gap": "The recorded URL answers scripted retrieval with HTTP 403 (a Cloudflare challenge), so no copy of the specifications has been read. Page, bounding box and excerpt stay unset until the PDF is retrieved and read."
+      "locator": "Section 23 07 00, §2.2 E, Aluminum Jackets, and §2.3 B.2, Flexible Elastomeric Cellular Insulation",
+      "url": "https://sam.gov/api/prod/opps/v3/opportunities/resources/files/f7110d3b7db84e70a46820f1d08e2562/download#page=92",
+      "retrieved_at": "2026-12-08T10:59:42Z",
+      "content_sha256": "be0e149a15957b9257b66689d0d3abf43cc73bf4ad710bf13df67a9d6e2062a0",
+      "citation": {
+        "page": 92,
+        "bbox": [0.1647, 0.0716, 0.8826, 0.7316],
+        "excerpt": "Aluminum Jackets: Provide aluminum jackets consisting of embossed or smooth sheet, 0.016 inch nominal thickness",
+        "basis": "The box spans the two clauses using Poppler text coordinates normalized to the page with a top-left origin. Sheet M1 gives the pump-specific insulation thickness."
+      }
     },
     {
       "id": "bg-e1510-curve",

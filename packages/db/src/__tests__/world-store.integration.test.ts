@@ -1118,7 +1118,17 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
 
   it("seed is idempotent across repeated executions", async () => {
     await seed(db, REPO_ROOT);
+    const evidenceId = asId<EvidenceSourceId>("doc-nps-schedule-m1");
+    await db.execute(sql`
+      UPDATE evidence_sources SET locator = NULL, content_hash = NULL, metadata = NULL WHERE id = ${evidenceId}
+    `);
     await seed(db, REPO_ROOT);
+
+    expect(await world.engineering.getEvidenceSource(evidenceId)).toMatchObject({
+      locator: { page: 4, bbox: [0.125, 0.617, 0.548, 0.69] },
+      contentHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      metadata: { excerpt: expect.stringContaining("CHWP-1") },
+    });
 
     const proj = await world.schedule.getProject(ids.demoProject);
     expect(proj?.name).toContain("Commercial HVAC");
