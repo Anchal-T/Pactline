@@ -15,6 +15,7 @@ import {
   type ReceivingDeps,
 } from "@pactline/agent-workers";
 import type { ApiRole } from "../auth.js";
+import { sandboxReceivingLoader } from "../receiving-fixture.js";
 
 export const receivingRoute = new Hono();
 
@@ -44,10 +45,6 @@ function hasOversizedPhoto(body: unknown): boolean {
   });
 }
 
-function hasDatabaseConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL);
-}
-
 /** The vision reader when an API key is configured; otherwise photos are reported unread, never guessed. */
 function optionalReader(): NameplateReader | undefined {
   return process.env.OPENAI_API_KEY ? chatNameplateReader() : undefined;
@@ -55,11 +52,13 @@ function optionalReader(): NameplateReader | undefined {
 
 function receivingDeps(): ReceivingDeps {
   return {
-    load: createWorldStoreReceivingLoader(
-      () => new ProcurementRepo(getDb()),
-      () => new EngineeringRepo(getDb()),
-      () => postgresConfigApprovalReader(getDb()),
-    ),
+    load: process.env.DATABASE_URL
+      ? createWorldStoreReceivingLoader(
+          () => new ProcurementRepo(getDb()),
+          () => new EngineeringRepo(getDb()),
+          () => postgresConfigApprovalReader(getDb()),
+        )
+      : sandboxReceivingLoader,
     reader: optionalReader(),
   };
 }
@@ -89,10 +88,6 @@ receivingRoute.post(
     const parsed = ReceivingInputSchema.safeParse(body);
     if (!parsed.success) {
       return c.json({ error: "Invalid receiving input", issues: parsed.error.issues }, 400);
-    }
-
-    if (!hasDatabaseConfigured()) {
-      return c.json({ error: "Receiving verification needs the database" }, 503);
     }
 
     const envelope = await verifyReceipt(parsed.data, receivingDeps());
