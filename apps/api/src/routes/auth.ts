@@ -3,7 +3,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { authenticateConfiguredUser, hasConfiguredUsers, issueSession } from "../auth.js";
-import { createUser, findUserByEmail, verifyUserPassword } from "../users.js";
+import { createUser, findUserByEmail, normalizeEmail, verifyUserPassword } from "../users.js";
 
 type AuthEnv = { Bindings: HttpBindings };
 export const authRoute = new Hono<AuthEnv>();
@@ -86,12 +86,12 @@ authRoute.post("/session", async (c) => {
   return c.json({ ...session, actor: principal.actor, role: principal.role });
 });
 
-/** Creates a real account (scrypt-hashed, file-backed) and returns a signed JWT session. */
+/** Creates a PostgreSQL-backed account with a scrypt password hash and returns a signed session. */
 authRoute.post("/signup", async (c) => {
   const parsed = signupSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Invalid signup details", issues: parsed.error.issues }, 400);
   try {
-    const user = createUser(parsed.data);
+    const user = await createUser(parsed.data);
     const session = issueSession({ actor: user.email, role: user.role });
     c.header("Cache-Control", "no-store");
     return c.json({ ...session, actor: user.email, role: user.role, name: user.name }, 201);
@@ -103,26 +103,17 @@ authRoute.post("/signup", async (c) => {
   }
 });
 
-/** Signs in a stored account, falling back to deployment-configured users. */
+/** Signs in a deployment-configured user or a persisted PostgreSQL account. */
 authRoute.post("/login", async (c) => {
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Invalid credentials" }, 401);
   const now = Date.now();
   pruneFailures(now);
-  const email = parsed.data.email.trim().toLowerCase();
+  const email = normalizeEmail(parsed.data.email);
   const accountKey = `account:${email}`;
   const sourceKey = `client:${clientKey(c)}`;
   if (blocked(accountKey, now) || blocked(sourceKey, now)) {
     return c.json({ error: "Too many sign-in attempts. Try again later." }, 429);
-  }
-
-  const user = findUserByEmail(email);
-  if (user && verifyUserPassword(user, parsed.data.password)) {
-    failures.delete(accountKey);
-    failures.delete(sourceKey);
-    const session = issueSession({ actor: user.email, role: user.role });
-    c.header("Cache-Control", "no-store");
-    return c.json({ ...session, actor: user.email, role: user.role, name: user.name });
   }
 
   const principal = authenticateConfiguredUser(parsed.data.email, parsed.data.password);
@@ -132,6 +123,15 @@ authRoute.post("/login", async (c) => {
     const session = issueSession(principal);
     c.header("Cache-Control", "no-store");
     return c.json({ ...session, actor: principal.actor, role: principal.role });
+  }
+
+  const user = await findUserByEmail(email);
+  if (user && verifyUserPassword(user, parsed.data.password)) {
+    failures.delete(accountKey);
+    failures.delete(sourceKey);
+    const session = issueSession({ actor: user.email, role: user.role });
+    c.header("Cache-Control", "no-store");
+    return c.json({ ...session, actor: user.email, role: user.role, name: user.name });
   }
 
   const accountBlocked = recordFailure(accountKey, now);

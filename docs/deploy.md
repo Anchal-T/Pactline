@@ -29,7 +29,7 @@ The bundled lead-time data is copied into the image next to the worker entrypoin
 
 ## Authentication and public access
 
-The deployed API uses Pactline's signed HMAC session tokens from the main branch. Configured users and their roles come from `PACTLINE_AUTH_USERS_JSON`; the API signs one-hour sessions with `PACTLINE_AUTH_SECRET`. Browser requests and the `/ws/incidents` WebSocket must authenticate. The public health route is intentionally unauthenticated. Keep the API published on `127.0.0.1:3001`; Caddy is the public ingress. Do not put the internal connector token in browser configuration.
+The API uses Pactline's signed HMAC session tokens. New accounts are stored in Neon PostgreSQL (`app_users`) with scrypt password hashes; the deployment migration runs before the API starts. `PACTLINE_AUTH_USERS_JSON` remains an optional source of configured login users and their roles. The API signs one-hour sessions with `PACTLINE_AUTH_SECRET`. Browser requests and the `/ws/incidents` WebSocket must authenticate. The public health route is intentionally unauthenticated. Keep the API published on `127.0.0.1:3001`; Caddy is the public ingress. Do not put the internal connector token in browser configuration.
 
 This deployment guide describes the signed-token auth present in `c73da61` (`main`). The separate `feat/clerk-auth` branch is not part of this deployment unless it is merged and its auth/environment changes are coordinated deliberately.
 
@@ -48,7 +48,7 @@ Create `.env` on the server and keep it out of source control. Required settings
 | `DATABASE_URL` | Neon pooled connection string for API and worker. |
 | `DATABASE_URL_UNPOOLED` | Direct Neon connection for migrations and the API's incident `LISTEN` subscription. Set it when `DATABASE_URL` uses a pooler; otherwise live incident pushes stay on the polling fallback. |
 | `PACTLINE_AUTH_SECRET` | Long random HMAC signing secret for browser sessions. |
-| `PACTLINE_AUTH_USERS_JSON` | JSON array of configured login emails, passwords, actor IDs and roles. Use unique production credentials. |
+| `PACTLINE_AUTH_USERS_JSON` | Optional JSON array of configured login emails, passwords, actor IDs and roles. Use unique production credentials. New signups are persisted in Neon. |
 | `WEB_ORIGIN` | Exact browser origin(s) allowed by CORS, including scheme and no trailing slash. |
 | `LLM_API_KEY` | Optional model key (`OPENAI_API_KEY` is read as a fallback). The worker uses it for the operator; the API uses it only to read receiving nameplate photos (`/api/receiving/verify`). Without it, photos are reported unread. |
 | `PACTLINE_IMAGE` | Immutable backend image tag to run. The GitHub Actions deploy sets this in the shell for each rollout, which outranks `.env`; it never edits `.env`. |
@@ -230,7 +230,7 @@ The public endpoint was checked on 5 Dec 2026: `GET https://13-201-190-82.sslip.
 
 ## Local judge demo
 
-Use the local UI profile with a disposable PostgreSQL 18 database. Copy `.env.example` to `.env`, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to that database, and configure a local `PACTLINE_AUTH_SECRET` and `PACTLINE_AUTH_USERS_JSON`. The profile builds the API, worker and UI. Leave the model key empty for deterministic playback.
+Use the local UI profile with a disposable PostgreSQL 18 database. Copy `.env.example` to `.env`, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to that database, configure a local `PACTLINE_AUTH_SECRET`, and optionally set `PACTLINE_AUTH_USERS_JSON` for a configured demo login. New signups are stored in PostgreSQL. The profile builds the API, worker and UI. Leave the model key empty for deterministic playback.
 
 ```bash
 docker compose --profile ui up --build

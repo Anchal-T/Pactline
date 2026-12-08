@@ -109,8 +109,10 @@ export function LoginForm() {
       const session = await apiPost<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/login", r.data);
       storeSession(session);
       router.push("/dashboard");
-    } catch {
-      setNotice("We couldn’t sign you in with those details.");
+    } catch (error) {
+      setNotice(error instanceof ApiError && error.status !== 401
+        ? error.message
+        : "We couldn’t sign you in with those details.");
     }
   };
 
@@ -191,7 +193,7 @@ const signupSchema = z.object({
   email: z.string().trim().email("Use a valid work email"),
   company: z.string().trim().min(2, "Enter your company"),
   password: z.string().refine((p) => RULES.every((r) => r.test(p)), "Meet all three password rules"),
-  ack: z.literal(true, { message: "Confirm you understand this is a preview" }),
+  ack: z.boolean().refine((accepted) => accepted, "Confirm you understand this is a preview"),
 });
 type SignupKey = keyof z.infer<typeof signupSchema>;
 type TextKey = Exclude<SignupKey, "ack">;
@@ -232,8 +234,10 @@ export function SignupForm() {
       storeSession(session);
       router.push("/dashboard");
     } catch (error) {
-      setNotice(error instanceof ApiError && error.status === 409
-        ? "An account with this email already exists. Sign in instead."
+      setNotice(error instanceof ApiError
+        ? error.status === 409
+          ? "An account with this email already exists. Sign in instead."
+          : error.message
         : "We couldn’t create your account. Try again.");
     } finally {
       setSubmitting(false);
