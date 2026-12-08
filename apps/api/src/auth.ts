@@ -34,34 +34,48 @@ function bearerToken(headers: Headers): string | null {
 
 export const WEBSOCKET_AUTH_PROTOCOL = "pactline.auth";
 
-function signedToken(payload: string, secret: string): string {
-  return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
-}
+const b64url = (input: string | Buffer): string => Buffer.from(input).toString("base64url");
+const JWT_HEADER = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
 
-export function issueSession(principal: Omit<ApiPrincipal, "kind">, now = Date.now()): { token: string; expiresAt: string } {
+/** HS256 JWT: header.payload.signature, all base64url. */
+export function issueSession(
+  principal: Omit<ApiPrincipal, "kind"> & { guest?: boolean },
+  now = Date.now(),
+): { token: string; expiresAt: string } {
   const secret = process.env.PACTLINE_AUTH_SECRET;
   if (!secret) throw new Error("PACTLINE_AUTH_SECRET is not configured");
-  const exp = Math.floor(now / 1000) + 60 * 60;
-  const payload = Buffer.from(JSON.stringify({ actor: principal.actor, role: principal.role, exp })).toString("base64url");
-  return { token: signedToken(payload, secret), expiresAt: new Date(exp * 1000).toISOString() };
+  const iat = Math.floor(now / 1000);
+  const exp = iat + 60 * 60;
+  const payload = b64url(JSON.stringify({
+    actor: principal.actor,
+    role: principal.role,
+    iat,
+    exp,
+    ...(principal.guest ? { guest: true } : {}),
+  }));
+  const signature = createHmac("sha256", secret).update(`${JWT_HEADER}.${payload}`).digest("base64url");
+  return { token: `${JWT_HEADER}.${payload}.${signature}`, expiresAt: new Date(exp * 1000).toISOString() };
 }
 
-/** Verifies only signed human sessions or the deployment's internal connector secret. */
+/** Verifies only signed human sessions (HS256 JWT) or the deployment's internal connector secret. */
 export function authenticate(headers: Headers): ApiPrincipal | null {
   const bearer = bearerToken(headers);
   const secret = process.env.PACTLINE_AUTH_SECRET;
   if (secret && bearer) {
-    const [payload, signature, extra] = bearer.split(".");
-    const expected = payload && createHmac("sha256", secret).update(payload).digest("base64url");
-    if (payload && signature && !extra && expected && constantTimeEqual(signature, expected)) {
-      try {
-        const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
-        const role = normalizeRole(claims.role);
-        if (typeof claims.actor === "string" && claims.actor.trim() && role
-          && typeof claims.exp === "number" && Number.isFinite(claims.exp) && claims.exp * 1000 > Date.now()) {
-          return { actor: claims.actor.trim(), role, kind: "human" };
-        }
-      } catch { /* Invalid tokens are unauthenticated. */ }
+    const parts = bearer.split(".");
+    const [header, payload, signature] = parts;
+    if (parts.length === 3 && header && payload && signature) {
+      const expected = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
+      if (header === JWT_HEADER && constantTimeEqual(signature, expected)) {
+        try {
+          const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+          const role = normalizeRole(claims.role);
+          if (typeof claims.actor === "string" && claims.actor.trim() && role
+            && typeof claims.exp === "number" && Number.isFinite(claims.exp) && claims.exp * 1000 > Date.now()) {
+            return { actor: claims.actor.trim(), role, kind: "human" };
+          }
+        } catch { /* Invalid tokens are unauthenticated. */ }
+      }
     }
   }
   const internalSecret = process.env.PACTLINE_INTERNAL_TOKEN;
