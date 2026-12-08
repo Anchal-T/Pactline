@@ -10,27 +10,33 @@ import { Incident } from "@/components/landing/incident";
 import { Safeguards } from "@/components/landing/safeguards";
 import { Closing } from "@/components/landing/closing";
 import { LandingIntro } from "@/components/landing/intro";
+import { DeferredMount } from "@/components/landing/deferred-mount";
 
 export default function HomePage() {
   return (
     <>
-      {/* Warm the auth panel video while the visitor is on the landing page, so it is cached
-          before they click Sign in. React hoists this link into <head>. */}
-      <link rel="preload" as="video" href="/auth_vid.webm" type="video/webm" />
       <LandingIntro>
       <Nav />
       <main>
         <Hero />
-        <Specialists />
-        <Swarm />
-        <Problem />
-        <Loop />
-        <WorldModel />
-        <Incident />
-        <Safeguards />
-        <Closing />
+        {/* Below-fold sections mount in staggered chunks after the hero paints, so the
+            intro handoff never blocks the main thread mounting the whole page at once. */}
+        <DeferredMount>
+          <Specialists />
+          <Swarm />
+          <Problem />
+        </DeferredMount>
+        <DeferredMount delay={350}>
+          <Loop />
+          <WorldModel />
+          <Incident />
+          <Safeguards />
+          <Closing />
+        </DeferredMount>
       </main>
-      <Footer />
+      <DeferredMount delay={350}>
+        <Footer />
+      </DeferredMount>
       </LandingIntro>
     </>
   );
