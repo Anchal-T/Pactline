@@ -14,6 +14,7 @@ import { authRoute } from "./routes/auth.js";
 import { vendorCommitmentsRoute } from "./routes/vendor-commitments.js";
 import { receivingRoute } from "./routes/receiving.js";
 import { demoRoute } from "./routes/demo.js";
+import { mcpRoute } from "./routes/mcp.js";
 
 export function createApp(): Hono {
   const app = new Hono();
@@ -40,5 +41,6 @@ export function createApp(): Hono {
   app.route("/api/vendor-commitments", vendorCommitmentsRoute);
   app.route("/api/receiving", receivingRoute);
   app.route("/api/demo", demoRoute);
+  app.route("/api/mcp", mcpRoute());
   return app;
 }

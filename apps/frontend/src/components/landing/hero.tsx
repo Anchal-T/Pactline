@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr";
 import { Button, ButtonIcon } from "@/components/ui/button";
 import { ConstructionArt } from "@/components/art/construction-art";
-import { RequestAccess } from "@/components/site/request-access";
+import { McpAccess } from "@/components/site/mcp-access";
 import { HeroConsole } from "@/components/landing/hero-console";
 
 const rise = "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-4 motion-safe:fill-mode-both motion-safe:duration-1000 motion-safe:ease-out-strong";
@@ -19,14 +19,14 @@ export function Hero() {
             Pactline watches schedules, purchase orders and vendor promises for procurement teams, then runs every slipping delivery through to verified receipt.
           </p>
           <div className={`mt-8 flex flex-wrap items-center gap-2.5 sm:gap-3 motion-safe:delay-300 ${rise}`}>
-            <RequestAccess>
+            <McpAccess>
               <Button size="lg" className="max-sm:h-11 max-sm:px-5 max-sm:text-[0.9375rem]">
-                Request access
+                Get MCP access
                 <ButtonIcon>
                   <ArrowRight size={15} weight="bold" />
                 </ButtonIcon>
               </Button>
-            </RequestAccess>
+            </McpAccess>
             <Button asChild variant="secondary" size="lg" className="max-sm:h-11 max-sm:px-5 max-sm:text-[0.9375rem]">
               <Link href="#decide">Watch it decide</Link>
             </Button>
