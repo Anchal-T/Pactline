@@ -64,6 +64,7 @@ export function LandingIntro({ children }: { children?: ReactNode }) {
     gsap.set(hint, { autoAlpha: 0 });
 
     const dotEls: HTMLElement[] = [];
+    const dotTweens: gsap.core.Tween[] = [];
     for (let i = 0; i < DOT_COUNT; i++) {
       const dot = document.createElement("div");
       const size = 2 + Math.random() * 5;
@@ -77,24 +78,25 @@ export function LandingIntro({ children }: { children?: ReactNode }) {
       dots.appendChild(dot);
       dotEls.push(dot);
 
-      gsap.to(dot, {
-        x: () => (Math.random() - 0.5) * 60,
-        y: () => (Math.random() - 0.5) * 60,
-        duration: 3 + Math.random() * 4,
-        repeat: -1,
-        yoyo: true,
-        ease: "sine.inOut",
-        delay: Math.random() * 2,
-      });
-
-      gsap.to(dot, {
-        opacity: () => 0.2 + Math.random() * 0.6,
-        duration: 1.5 + Math.random() * 2,
-        repeat: -1,
-        yoyo: true,
-        ease: "sine.inOut",
-        delay: Math.random() * 1.5,
-      });
+      dotTweens.push(
+        gsap.to(dot, {
+          x: () => (Math.random() - 0.5) * 60,
+          y: () => (Math.random() - 0.5) * 60,
+          duration: 3 + Math.random() * 4,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+          delay: Math.random() * 2,
+        }),
+        gsap.to(dot, {
+          opacity: () => 0.2 + Math.random() * 0.6,
+          duration: 1.5 + Math.random() * 2,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+          delay: Math.random() * 1.5,
+        }),
+      );
     }
 
     const load = gsap.timeline({ delay: 0.2 });
@@ -103,13 +105,16 @@ export function LandingIntro({ children }: { children?: ReactNode }) {
       .to(hint, { autoAlpha: 1, duration: 0.5, ease: "alpha" }, 1.35)
       .call(() => setPhase("ready"), [], 1.9);
 
+    // The root overlay stays opaque through the exit: the wordmark zooms and fades into the paper
+    // background. The last painted frame is that solid paper, so when the page mounts at "done" the
+    // handoff reads as the loader lifting rather than a blank gap.
     const exit = gsap.timeline({ paused: true });
     exit
+      .call(() => dotTweens.forEach((t) => t.kill()), [], 0)
       .to(hint, { autoAlpha: 0, duration: 0.25, ease: "alpha" }, 0)
       .to(dotEls, { autoAlpha: 0, duration: 0.4, ease: "alpha", stagger: 0.02 }, 0)
       .to(mark, { scale: 10, duration: 1.1, ease: "expo.in" }, 0)
       .to(mark, { autoAlpha: 0, duration: 0.28, ease: "alpha" }, 0.82)
-      .to(root, { autoAlpha: 0, duration: 0.45, ease: "alpha" }, 0.78)
       .call(
         () => {
           document.documentElement.classList.remove("landing-intro-lock");
@@ -117,7 +122,7 @@ export function LandingIntro({ children }: { children?: ReactNode }) {
           setPhase("done");
         },
         [],
-        1.3,
+        1.25,
       );
     exitRef.current = exit;
 
