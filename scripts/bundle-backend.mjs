@@ -20,6 +20,7 @@ await build({
     api: join(root, "apps/api/src/index.ts"),
     worker: join(root, "apps/worker/src/index.ts"),
     migrate: join(root, "packages/db/scripts/cli.ts"),
+    mcp: join(root, "apps/mcp/src/index.ts"),
   },
   outdir: join(out, "dist"),
   outExtension: { ".js": ".mjs" },
@@ -53,3 +54,7 @@ copyFileSync(join(root, "data", "fixtures", "project-schedule.json"), join(out, 
 // The compliance matrix's sandbox path evaluates the public pump curves and schedule in this file.
 mkdirSync(join(out, "data", "specs"), { recursive: true });
 copyFileSync(join(root, "data", "specs", "pump-reference.json"), join(out, "data", "specs", "pump-reference.json"));
+
+// MCP server data files
+cpSync(join(root, "data", "fixtures", "quote-leveling.json"), join(out, "data", "fixtures", "quote-leveling.json"), { recursive: true });
+cpSync(join(root, "data", "fixtures", "quotes"), join(out, "data", "fixtures", "quotes"), { recursive: true });

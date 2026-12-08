@@ -10,6 +10,7 @@
     "test": "turbo test",
     "eval": "pnpm --filter @pactline/eval-harness scorecard",
     "bundle:backend": "node scripts/bundle-backend.mjs",
+    "bundle:mcp": "node scripts/bundle-mcp-publish.mjs",
     "clean": "turbo clean",
     "db:generate": "turbo db:generate",
     "db:migrate": "turbo db:migrate",

@@ -100,6 +100,31 @@ services:
       start_period: 30s
     mem_limit: 192m
 
+  mcp:
+    <<: *backend
+    command: ["node", "dist/mcp.mjs", "--http"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MCP_TRANSPORT: http
+      MCP_PORT: "3100"
+      MCP_BIND_HOST: 0.0.0.0
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      NODE_OPTIONS: --max-old-space-size=96
+    ports:
+      - "${MCP_PORT:-3100}:3100"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 160m
+
   # HTTPS for the Vercel UI: a browser on https:// blocks calls to a plain http:// API (mixed content). Opt-in with
   # `--profile tls`; needs API_DOMAIN to resolve to this host and ports 80/443 open. Like the API port, do not enable
   # before ANC-81 lands. Caddy obtains and renews the certificate itself and proxies WebSocket upgrades unchanged.
