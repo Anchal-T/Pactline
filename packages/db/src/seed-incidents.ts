@@ -1,3 +1,4 @@
+import { and, eq, isNull } from "drizzle-orm";
 import type { DB } from "./client.js";
 import * as t from "./schema/index.js";
 
@@ -12,6 +13,7 @@ export async function seedIncidents(db: DB, projectId: string): Promise<number> 
       projectId,
       packageId: "pkg-pump-chw-001",
       materialNeedId: "need-pump-chw-001",
+      poLineId: "pol-pump-001",
       severity: "CRITICAL",
       status: "INVESTIGATING",
       requiredQty: "2",
@@ -53,6 +55,12 @@ export async function seedIncidents(db: DB, projectId: string): Promise<number> 
       .values(inc)
       .onConflictDoNothing()
       .returning({ id: t.incidents.id });
+
+    if (result.length === 0 && inc.poLineId) {
+      await db.update(t.incidents)
+        .set({ poLineId: inc.poLineId })
+        .where(and(eq(t.incidents.id, inc.id), isNull(t.incidents.poLineId)));
+    }
 
     if (result.length > 0) {
       inserted++;

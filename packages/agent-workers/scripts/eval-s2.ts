@@ -1,8 +1,9 @@
 // Held-out S2 vendor-email evaluation: runs the real extraction model on data/eval/heldout cases it was not developed against.
-// Usage: OPENAI_API_KEY=... pnpm --filter @pactline/agent-workers eval:s2   (exits 0 with SKIPPED when the key is absent)
+// Usage: LLM_API_KEY=... pnpm --filter @pactline/agent-workers eval:s2   (exits 0 with SKIPPED when the key is absent)
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { llmApiKey } from "../src/framework/langchain-adapter.js";
 import { modelCostUsd } from "../src/framework/model-pricing.js";
 import {
   chatExtractionModel,
@@ -178,8 +179,8 @@ export function formatReport(report: S2Report): string {
 }
 
 async function main(): Promise<number> {
-  if (!process.env.OPENAI_API_KEY) {
-    console.log("SKIPPED: S2 held-out eval needs OPENAI_API_KEY (and OPENAI_BASE_URL / MODEL_EXTRACTION if not using the defaults).");
+  if (!llmApiKey()) {
+    console.log("SKIPPED: S2 held-out eval needs LLM_API_KEY (and LLM_BASE_URL / LLM_MODEL_EXTRACTION if not using the defaults; OPENAI_* and MODEL_* names also work).");
     return 0;
   }
   const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));

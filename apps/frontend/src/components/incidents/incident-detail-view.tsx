@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { ArrowLeft, Clock, TrendUp, Package } from "@phosphor-icons/react";
 import type { IncidentDetail } from "@/types/incident";
@@ -9,6 +9,7 @@ import { RecoveryComparison } from "@/components/recovery/recovery-comparison";
 import { Button } from "@/components/ui/button";
 import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useIncidentWebSocket } from "@/lib/websocket";
 
 const SEVERITY_COLORS = {
   CRITICAL: "text-fail",
@@ -35,26 +36,32 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchIncident = async () => {
-      try {
-        setLoading(true);
-        const data = await apiGet<IncidentDetail>(`/api/incidents/${incidentId}`);
-        setIncident(data);
-        setError(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load incident");
-      } finally {
-        setLoading(false);
-      }
-    };
+  const fetchIncident = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await apiGet<IncidentDetail>(`/api/incidents/${incidentId}`);
+      setIncident(data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load incident");
+    } finally {
+      setLoading(false);
+    }
+  }, [incidentId]);
 
+  useEffect(() => {
     fetchIncident();
 
-    // Poll for updates every 10 seconds
-    const interval = setInterval(fetchIncident, 10000);
+    // Keep a visible-tab fallback for deployments where the notification listener or socket is unavailable.
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchIncident();
+    }, 10000);
     return () => clearInterval(interval);
-  }, [incidentId]);
+  }, [fetchIncident]);
+
+  useIncidentWebSocket(useCallback((update) => {
+    if (update.incidentId === incidentId) void fetchIncident();
+  }, [incidentId, fetchIncident]));
 
   if (loading && !incident) {
     return (
@@ -65,10 +72,8 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             Back to dashboard
           </Link>
         </Button>
-        <div className="bezel">
-          <div className="bezel-core grid place-items-center p-12">
-            <p className="text-[0.9375rem] text-ink animate-pulse">Loading incident...</p>
-          </div>
+        <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+          <p className="text-[0.9375rem] text-ink-3">Loading incident…</p>
         </div>
       </div>
     );
@@ -83,13 +88,11 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             Back to dashboard
           </Link>
         </Button>
-        <div className="bezel">
-          <div className="bezel-core grid place-items-center p-12">
-            <div className="grid gap-3 text-center max-w-md">
-              <p className="text-[0.9375rem] text-fail">Failed to load incident</p>
-              <p className="t-body text-[0.875rem]">{error}</p>
-              <p className="t-mono text-ink-3">GET /api/incidents/{incidentId}</p>
-            </div>
+        <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+          <div className="grid gap-3 text-center max-w-md">
+            <p className="text-[0.9375rem] text-fail">Failed to load incident</p>
+            <p className="t-body text-[0.875rem]">{error}</p>
+            <p className="t-mono text-ink-3">GET /api/incidents/{incidentId}</p>
           </div>
         </div>
       </div>
@@ -135,7 +138,7 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
 
         {/* Key metrics */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="glass rounded-[var(--radius-md)] p-4">
+          <div className="panel rounded-[var(--radius-md)] p-4">
             <div className="flex items-center gap-2 mb-2 text-ink-3">
               <Clock size={16} weight="regular" />
               <p className="text-[0.8125rem]">Need date</p>
@@ -148,7 +151,7 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             </p>
           </div>
 
-          <div className="glass rounded-[var(--radius-md)] p-4">
+          <div className="panel rounded-[var(--radius-md)] p-4">
             <div className="mb-2 flex items-center gap-2 text-ink-3">
               <TrendUp size={16} weight="regular" />
               <p className="text-[0.8125rem]">P(on-time)</p>
@@ -166,7 +169,7 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             </div>
           </div>
 
-          <div className="glass rounded-[var(--radius-md)] p-4">
+          <div className="panel rounded-[var(--radius-md)] p-4">
             <div className="flex items-center gap-2 mb-2 text-ink-3">
               <Package size={16} weight="regular" />
               <p className="text-[0.8125rem]">Status</p>
@@ -176,7 +179,7 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
             </p>
           </div>
 
-          <div className="glass rounded-[var(--radius-md)] p-4">
+          <div className="panel rounded-[var(--radius-md)] p-4">
             <div className="flex items-center gap-2 mb-2 text-ink-3">
               <p className="text-[0.8125rem]">Owner</p>
             </div>
@@ -191,8 +194,8 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
       {/* Current plan */}
       {incident.current_plan && (
         <div>
-          <h2 className="text-[1.1rem] font-medium text-ink mb-4">Current Plan</h2>
-          <div className="glass rounded-[var(--radius-lg)] p-6">
+          <h2 className="text-[1.1rem] font-medium text-ink mb-4">Current plan</h2>
+          <div className="panel rounded-[var(--radius-lg)] p-6">
             <div className="flex items-center gap-2 mb-4">
               <p className="text-[0.9375rem] text-ink-2">
                 Plan v{incident.current_plan.version}

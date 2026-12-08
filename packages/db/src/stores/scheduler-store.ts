@@ -4,6 +4,7 @@ import { IncidentStateMachine, type IncidentId, type IncidentState, type Inciden
 import type { DB } from "../client.js";
 import { approvals, incidentAuditEvents, incidents, subjectRevisions } from "../schema/incidents.js";
 import { actionReceipts, incidentActionProposals, incidentDecisionRecords, incidentIssueAcks, specialistTasks } from "../schema/runtime.js";
+import { COMPLIANCE_ROLE, complianceFindingRecords, insertComplianceFindings } from "./compliance-results.js";
 import { PostgresGatewayStore, type ActionClass, type ActionReceiptRecord } from "./gateway-store.js";
 import { currentOperatorApproval, operatorApprovalExpiry, operatorApprovalId, OPERATOR_PLAN_APPROVAL_SCOPE } from "./operator-approval.js";
 
@@ -25,7 +26,7 @@ export interface SchedulerLease<T> {
   readonly version: number;
 }
 
-export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
+export type SchedulerCommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID" | "REQUEST_INVALID";
 
 export type SchedulerIncident = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
@@ -136,6 +137,23 @@ export class PostgresIncidentQueue {
     tasks: readonly SchedulerTask[] = [],
     records: readonly DecisionRecordRow[] = [],
   ): Promise<SchedulerCommitOutcome> {
+    try {
+      return await this.commitDecision(lease, now, next, actions, tasks, records);
+    } catch (error) {
+      // The whole transaction rolled back, so the lease is intact and the runtime can record a failed review.
+      if (error instanceof InvalidOperatorRequestError) return "REQUEST_INVALID";
+      throw error;
+    }
+  }
+
+  private async commitDecision(
+    lease: SchedulerLease<SchedulerIncident>,
+    now: Date,
+    next: SchedulerIncident,
+    actions: readonly ActionProposalRecord[],
+    tasks: readonly SchedulerTask[],
+    records: readonly DecisionRecordRow[],
+  ): Promise<SchedulerCommitOutcome> {
     return this.db.transaction(async (tx) => {
       if (next.status !== lease.row.status) {
         const [row] = await tx.select().from(incidents).where(eq(incidents.id, lease.row.id)).for("update");
@@ -187,7 +205,9 @@ export class PostgresIncidentQueue {
               incidentId: lease.row.id,
               projectId: updated[0]!.projectId,
               role: t.specialist,
-              objective: `${t.specialist} for ${lease.row.id}`,
+              // The operator's brief, stored as given: null when it named no objective or evidence (ANC-90).
+              objective: t.objective ?? null,
+              evidenceRefs: t.evidence_refs ? [...t.evidence_refs] : null,
               inputPayload: { ...(t.input as Record<string, unknown>) },
               statePin: { ...t.pin } as Record<string, unknown>,
               pinSubjectId: t.subject_id ?? null,
@@ -304,12 +324,18 @@ export class PostgresIncidentQueue {
   }
 }
 
+class InvalidOperatorRequestError extends Error {
+  constructor(recordId: string) {
+    super(`Stale or invalid operator approval request ${recordId}`);
+  }
+}
+
 /** Validate the persisted operator request against the just-committed current revisions before making it decidable. */
 async function materializePlanApproval(tx: Tx, record: DecisionRecordRow, incidentId: string, subjectId: string, now: Date): Promise<void> {
   const body = record.body;
   const [current] = await tx.select().from(subjectRevisions).where(eq(subjectRevisions.subjectId, subjectId)).for("share");
   const expiresAt = current && operatorApprovalExpiry(body, incidentId, subjectId, current, now);
-  if (!current || !expiresAt) throw new Error(`Stale or invalid operator approval request ${record.id}`);
+  if (!current || !expiresAt) throw new InvalidOperatorRequestError(record.id);
   await tx.insert(approvals).values({
     id: operatorApprovalId(record.id),
     incidentId,
@@ -320,7 +346,7 @@ async function materializePlanApproval(tx: Tx, record: DecisionRecordRow, incide
     subjectId,
     decision: "PENDING",
     outcome: "PENDING",
-    requiredRole: "ENGINEER_OF_RECORD",
+    requiredRole: body.required_role as string,
     actionClass: "DRAFT",
     requirementRev: current.requirementRev,
     configRev: current.configRev,
@@ -369,6 +395,8 @@ export interface SchedulerTask {
   input: unknown;
   pin: StatePin;
   subject_id?: string | null;
+  objective?: string | null;
+  evidence_refs?: readonly string[] | null;
   status: SchedulerTaskStatus;
   attempts: number;
   available_at: Date;
@@ -399,6 +427,8 @@ function toTask(row: typeof specialistTasks.$inferSelect): SchedulerTask {
     input: row.inputPayload,
     pin: row.statePin as StatePin,
     subject_id: row.pinSubjectId,
+    objective: row.objective,
+    evidence_refs: row.evidenceRefs,
     status: FROM_DB[row.status] ?? "FAILED",
     attempts: row.attemptCount,
     available_at: row.availableAt,
@@ -453,7 +483,8 @@ export class PostgresTaskQueue {
 
   /**
    * CAS on the lease. A RESULT is checked against the pin subject's current revisions, read FOR SHARE in the
-   * same transaction so a concurrent revision bump either lands first (STALE) or waits for this commit.
+   * same transaction so a concurrent revision bump either lands first (STALE) or waits for this commit. A COMPLETED
+   * S3 result also records its compliance findings in this transaction.
    */
   async complete(lease: SchedulerLease<SchedulerTask>, now: Date, outcome: SchedulerTaskOutcome): Promise<SchedulerTaskStatus | "LEASE_LOST"> {
     return this.db.transaction(async (tx) => {
@@ -496,7 +527,12 @@ export class PostgresTaskQueue {
           ),
         )
         .returning({ id: specialistTasks.taskId });
-      return updated.length === 0 ? "LEASE_LOST" : next.status;
+      if (updated.length === 0) return "LEASE_LOST";
+      // ANC-97: a current S3 result becomes compliance_findings in this transaction. A STALE one stays audit-only.
+      if (next.status === "COMPLETED" && lease.row.specialist === COMPLIANCE_ROLE) {
+        await insertComplianceFindings(tx, complianceFindingRecords(next.result));
+      }
+      return next.status;
     });
   }
 

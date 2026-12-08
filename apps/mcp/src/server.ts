@@ -4,7 +4,23 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { createWorldStoreComplianceLoader, createWorldStoreReceivingLoader, loadLeadTimeData, postgresConfigApprovalReader, worldStoreInvestigationSource } from "@pactline/agent-workers";
+import {
+  createWorldStoreComplianceLoader,
+  createWorldStoreReceivingLoader,
+  loadLeadTimeData,
+  postgresConfigApprovalReader,
+  worldStoreInvestigationSource,
+  type ComplianceDeps,
+  type DeliveryRiskInput,
+  type DeliveryRiskSnapshot,
+  type FindEquivalentsDeps,
+  type ForecastLeadTimeDeps,
+  type InvestigateDeps,
+  type PrequalifyVendorDeps,
+  type QuoteLevelingSource,
+  type ReceivingDeps,
+  type RecoveryPlannerDeps,
+} from "@pactline/agent-workers";
 import { EngineeringRepo, ProcurementRepo, getDb } from "@pactline/db";
 import { registerPlanRecoveryTool } from "./tools/plan-recovery.js";
 import {
@@ -18,7 +34,7 @@ import {
 } from "./tools/index.js";
 import { registerExplainDecisionTool } from "./tools/explain-decision.js";
 import { registerFindEquivalentsTool } from "./tools/find-equivalents.js";
-import { registerGetIncidentTool } from "./tools/get-incident.js";
+import { registerGetIncidentTool, type IncidentReader } from "./tools/get-incident.js";
 import { registerLevelQuotesTool } from "./tools/level-quotes.js";
 import { quoteLevelingSource } from "./tools/quote-leveling-source.js";
 import { registerPrequalifyVendorTool, vendorPrequalificationDeps } from "./tools/prequalify-vendor.js";
@@ -60,26 +76,46 @@ const forecastDeps = once(() => ({
 }));
 const receivingDeps = once(() => ({ load: receivingLoader, reader: optionalNameplateReader() }));
 
-export function createServer(): McpServer {
+/**
+ * Per-tool dependencies. Each defaults to the production wiring (world store, catalog files, optional model);
+ * tests replace the ones they exercise with fixtures so every tool can be called through one real server.
+ */
+export interface ServerDeps {
+  submittal: () => ComplianceDeps;
+  deliveryRisk: (input: DeliveryRiskInput) => Promise<DeliveryRiskSnapshot | null>;
+  equivalents: () => FindEquivalentsDeps;
+  quotes: QuoteLevelingSource;
+  investigate: () => InvestigateDeps;
+  forecast: () => ForecastLeadTimeDeps;
+  vendors: PrequalifyVendorDeps;
+  recovery: () => RecoveryPlannerDeps;
+  receiving: () => ReceivingDeps;
+  /** Undefined without DATABASE_URL: the operator read tools then report that they need the database. */
+  incidents: () => IncidentReader | undefined;
+  /** Clock for tools that take one directly (delivery risk, quote leveling, operator reads). */
+  now: () => Date;
+}
+
+export function createServer(deps: Partial<ServerDeps> = {}): McpServer {
   const server = new McpServer({
     name: "pactline",
     version: "0.1.0",
   });
 
-  registerCheckSubmittalTool(server, submittalDeps);
-  registerDeliveryRiskTool(server);
-  registerFindEquivalentsTool(server);
-  registerLevelQuotesTool(server, levelQuoteSource);
-  registerInvestigateTool(server, investigateDeps);
-  registerForecastLeadTimeTool(server, forecastDeps);
-  registerPrequalifyVendorTool(server, vendorDeps);
-  registerPlanRecoveryTool(server);
-  registerVerifyReceiptTool(server, receivingDeps);
+  registerCheckSubmittalTool(server, deps.submittal ?? submittalDeps);
+  registerDeliveryRiskTool(server, deps.deliveryRisk, deps.now);
+  registerFindEquivalentsTool(server, deps.equivalents);
+  registerLevelQuotesTool(server, deps.quotes ?? levelQuoteSource, deps.now);
+  registerInvestigateTool(server, deps.investigate ?? investigateDeps);
+  registerForecastLeadTimeTool(server, deps.forecast ?? forecastDeps);
+  registerPrequalifyVendorTool(server, deps.vendors ?? vendorDeps);
+  registerPlanRecoveryTool(server, deps.recovery);
+  registerVerifyReceiptTool(server, deps.receiving ?? receivingDeps);
 
   // Operator read tools. Approval decisions and event ingestion are deliberately not exposed over MCP:
   // approvals must be granted by a named human through the API (AGENTS.md invariant 2).
-  registerGetIncidentTool(server);
-  registerExplainDecisionTool(server);
+  registerGetIncidentTool(server, deps.incidents, deps.now);
+  registerExplainDecisionTool(server, deps.incidents, deps.now);
 
   return server;
 }

@@ -46,6 +46,7 @@ jobs:
                packages/agent-workers/src/recovery/source.ts \
                ':(glob)packages/agent-workers/src/**/world-store*.ts' \
                ':(glob)packages/agent-workers/src/**/*.integration.test.ts' \
+               apps/api/ \
                scripts/run-demo.ts scripts/seed-db.ts; then
             run_neon=false
           fi
@@ -150,7 +151,7 @@ jobs:
         if: steps.db.outputs.enabled == 'true'
         run: |
           set -o pipefail
-          pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/agent-workers --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness test 2>&1 | tee pg-tests.log || {
+          pnpm -r --workspace-concurrency=1 --filter @pactline/db --filter @pactline/agent-workers --filter @pactline/execution-gateway --filter @pactline/incident-runtime --filter @pactline/eval-harness --filter @pactline/api test 2>&1 | tee pg-tests.log || {
             # Surface failing tests and errors as annotations so they show on the PR.
             grep -E " FAIL |×|Error:|error:|AssertionError|expected" pg-tests.log | head -30 | while IFS= read -r line; do echo "::error title=postgres tests::$line"; done
             exit 1

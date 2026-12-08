@@ -2,7 +2,7 @@
 // Deterministic RBAC + transactional outbox per AGENTS.md §4 and docs/04 §6
 
 import { createHash } from "crypto";
-import { canonicalJson } from "@pactline/domain";
+import { canonicalJson, revisionPinMismatch } from "@pactline/domain";
 import { calculateArgumentsHash } from "@pactline/domain/server";
 
 /**
@@ -313,7 +313,6 @@ type Check = { ok: true } | Denied;
 
 const deny = (error: string, escalation: string): Denied => ({ ok: false, error, escalation });
 const HOUR_MS = 3_600_000;
-const PIN_KEYS: Array<keyof RevisionPins> = ["requirement_rev", "config_rev", "offer_rev", "plan_rev", "schedule_rev"];
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 /** The fields an approval is matched against, present on both a proposal and a receipt. */
@@ -478,10 +477,9 @@ export class ExecutionGateway {
     }
 
     if (!current) return deny(`No current revisions for ${req.subject_id}`, "Cannot verify approval pins");
-    for (const k of PIN_KEYS) {
-      if ((approval.pins[k] ?? null) !== (current[k] ?? null)) {
-        return deny(`Approval pins ${k}=${approval.pins[k] ?? "none"}, current is ${current[k] ?? "none"}`, "Approval is stale for the current revisions");
-      }
+    const pinMismatch = revisionPinMismatch(approval.pins, current);
+    if (pinMismatch) {
+      return deny(`Approval pins ${pinMismatch.key}=${pinMismatch.approved ?? "none"}, current is ${pinMismatch.current ?? "none"}`, "Approval is stale for the current revisions");
     }
 
     const offerRev = approval.pins.offer_rev;

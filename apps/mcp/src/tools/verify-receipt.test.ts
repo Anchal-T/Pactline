@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { NAMEPLATE_SCHEMA, type ReceivingDeps, type ReceivingSnapshot } from "@pactline/agent-workers";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { optionalNameplateReader, registerVerifyReceiptTool } from "./verify-receipt.js";
 
 // Sandbox fixture: a synthetic PO line and plate, no real equipment record.
@@ -42,9 +42,16 @@ const reader: NonNullable<ReceivingDeps["reader"]> = {
 };
 
 const saved = process.env.OPENAI_API_KEY;
+const savedLlm = process.env.LLM_API_KEY;
+beforeEach(() => {
+  // OPENAI_API_KEY is the fallback name; clear the standard one so each case controls the key.
+  delete process.env.LLM_API_KEY;
+});
 afterEach(() => {
   if (saved === undefined) delete process.env.OPENAI_API_KEY;
   else process.env.OPENAI_API_KEY = saved;
+  if (savedLlm === undefined) delete process.env.LLM_API_KEY;
+  else process.env.LLM_API_KEY = savedLlm;
 });
 
 it("registers a read-only receiving check that accepts a matching unit and abstains without a reader", async () => {

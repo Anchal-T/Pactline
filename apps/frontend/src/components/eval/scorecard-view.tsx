@@ -30,14 +30,12 @@ function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
 
 function Panel({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <section className="bezel min-w-0">
-      <div className="bezel-core grid grid-cols-[minmax(0,1fr)] gap-5 p-5 sm:p-7">
-        <div className="grid gap-1">
-          <h2 className="font-display text-[1.6rem] leading-tight font-medium text-ink">{title}</h2>
-          {note && <p className="t-body max-w-[46rem] text-[0.875rem]">{note}</p>}
-        </div>
-        {children}
+    <section className="panel grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 rounded-[var(--radius-lg)] p-5 sm:p-7">
+      <div className="grid gap-1">
+        <h2 className="font-display text-[1.6rem] leading-tight font-medium text-ink">{title}</h2>
+        {note && <p className="t-body max-w-[46rem] text-[0.875rem]">{note}</p>}
       </div>
+      {children}
     </section>
   );
 }
@@ -73,24 +71,22 @@ function NotRun({ status, reason }: { status: string; reason: string }) {
 
 export function ScorecardEmpty({ load }: { load: Exclude<ScorecardLoad, { state: "ok" }> }) {
   return (
-    <div className="bezel">
-      <div className="bezel-core grid gap-3 p-6 sm:p-8">
-        {load.state === "missing" ? (
-          <>
-            <p className="text-[0.9375rem] text-ink">No scorecard yet. Run <code className="t-mono rounded bg-surface-2/70 px-1.5 py-0.5 text-[0.8125rem]">pnpm eval</code> from the repository root.</p>
-            <p className="t-body max-w-[40rem] text-[0.9375rem]">
-              The run writes <span className="t-mono text-[0.8125rem]">eval/out/scorecard.json</span>, stamped with the commit and the held-out data tree. The file is not committed, so a deployed server only has one if it is shipped with the build or pointed to by <span className="t-mono text-[0.8125rem]">PACTLINE_SCORECARD_PATH</span>. This page reads it on each request and shows no numbers until it exists.
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="text-[0.9375rem] text-fail">The scorecard file could not be read</p>
-            <p className="t-body max-w-[40rem] text-[0.9375rem]">It was written by a different version of the evaluation harness, or the run was interrupted. Re-run <span className="t-mono text-[0.8125rem]">pnpm eval</span> on this commit.</p>
-            <p className="t-mono break-all text-ink-3">{load.source}</p>
-            <p className="t-mono break-all text-fail">{load.problem}</p>
-          </>
-        )}
-      </div>
+    <div className="panel rounded-[var(--radius-lg)] grid gap-3 p-6 sm:p-8">
+      {load.state === "missing" ? (
+        <>
+          <p className="text-[0.9375rem] text-ink">No scorecard yet. Run <code className="t-mono rounded bg-surface-2/70 px-1.5 py-0.5 text-[0.8125rem]">pnpm eval</code> from the repository root.</p>
+          <p className="t-body max-w-[40rem] text-[0.9375rem]">
+            The run writes <span className="t-mono text-[0.8125rem]">eval/out/scorecard.json</span>, stamped with the commit and the held-out data tree. The file is not committed, so a deployed server only has one if it is shipped with the build or pointed to by <span className="t-mono text-[0.8125rem]">PACTLINE_SCORECARD_PATH</span>. This page reads it on each request and shows no numbers until it exists.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-[0.9375rem] text-fail">The scorecard file could not be read</p>
+          <p className="t-body max-w-[40rem] text-[0.9375rem]">It was written by a different version of the evaluation harness, or the run was interrupted. Re-run <span className="t-mono text-[0.8125rem]">pnpm eval</span> on this commit.</p>
+          <p className="t-mono break-all text-ink-3">{load.source}</p>
+          <p className="t-mono break-all text-fail">{load.problem}</p>
+        </>
+      )}
     </div>
   );
 }

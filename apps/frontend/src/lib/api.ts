@@ -13,6 +13,21 @@ export class ApiError extends Error {
   }
 }
 
+async function readApiError(res: Response): Promise<string> {
+  const body = await res.text().catch(() => "");
+  if (body) {
+    try {
+      const payload: unknown = JSON.parse(body);
+      if (payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string") {
+        return payload.error;
+      }
+    } catch {
+      // Do not surface arbitrary proxy or server HTML in the UI.
+    }
+  }
+  return res.statusText || `Request failed (${res.status})`;
+}
+
 interface Options extends Omit<RequestInit, "body"> {
   body?: unknown;
   /** Validates the response so a changed backend contract fails loudly here, not in a component. */
@@ -31,7 +46,7 @@ export async function api<T>(path: string, { body, schema, timeoutMs = 8000, hea
       headers: { Accept: "application/json", ...(session && { Authorization: `Bearer ${session.token}` }), ...(body !== undefined && { "Content-Type": "application/json" }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!res.ok) throw new ApiError(res.status, (await res.text().catch(() => "")) || res.statusText);
+    if (!res.ok) throw new ApiError(res.status, await readApiError(res));
     const data: unknown = res.status === 204 ? null : await res.json();
     return (schema ? schema.parse(data) : data) as T;
   } catch (e) {

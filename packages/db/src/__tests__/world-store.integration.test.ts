@@ -511,6 +511,85 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
     expect(revised?.current_plan?.changes_from_previous?.removed).toEqual([]);
   });
 
+  it("refuses stale approval events with an audit record and applies a current pinned grant", async () => {
+    await seedMinimalProcurement();
+    const now = new Date("2026-12-15T10:00:00Z");
+    await world.incidents.createIncident({
+      id: ids.inc1,
+      projectId: ids.project,
+      packageId: ids.pkg,
+      materialNeedId: ids.need1,
+      poLineId: ids.pol,
+      severity: "CRITICAL",
+      status: "AWAITING_APPROVAL",
+      owner: "op-1",
+      nextAction: "Await approval",
+      nextReviewAt: new Date("2026-12-15T12:00:00Z"),
+      requiredQty: 2,
+    });
+    await world.incidents.upsertSubjectRevisions({
+      subjectId: ids.pol,
+      subjectType: "POLine",
+      pins: { offer_rev: "offer-2", plan_rev: "plan-1" },
+      now,
+    });
+    await world.incidents.createApproval({
+      id: ids.appr,
+      incidentId: ids.inc1,
+      scope: "update_po",
+      subjectId: ids.pol,
+      grantedBy: "pm-1",
+      grantedRole: "PROCUREMENT_MANAGER",
+      outcome: "GRANTED",
+      pins: { offer_rev: "offer-1", plan_rev: "plan-1" },
+      grantedAt: new Date("2026-12-15T09:00:00Z"),
+      expiresAt: new Date("2026-12-16T18:00:00Z"),
+    });
+
+    const stale = await world.incidents.applyApprovalGrantEvent({
+      approvalId: ids.appr,
+      incidentId: ids.inc1,
+      projectId: ids.project,
+      eventId: "approval-event-stale",
+      now,
+      owner: "op-1",
+      nextAction: "Execute approved recovery actions",
+      nextReviewAt: new Date("2026-12-15T14:00:00Z"),
+    });
+    expect(stale).toMatchObject({ applied: false, refusal_reason: "Approval pins offer_rev=offer-1, current is offer-2" });
+    expect(await world.incidents.getIncident(ids.inc1)).toMatchObject({ status: "AWAITING_APPROVAL" });
+
+    await world.incidents.createApproval({
+      id: asId<ApprovalId>("appr-current"),
+      incidentId: ids.inc1,
+      scope: "update_po",
+      subjectId: ids.pol,
+      grantedBy: "pm-1",
+      grantedRole: "PROCUREMENT_MANAGER",
+      outcome: "GRANTED",
+      pins: { offer_rev: "offer-2", plan_rev: "plan-1" },
+      grantedAt: new Date("2026-12-15T09:00:00Z"),
+      expiresAt: new Date("2026-12-16T18:00:00Z"),
+    });
+    await expect(world.incidents.applyApprovalGrantEvent({
+      approvalId: asId<ApprovalId>("appr-current"),
+      incidentId: ids.inc1,
+      projectId: ids.project,
+      eventId: "approval-event-current",
+      now,
+      owner: "op-1",
+      nextAction: "Execute approved recovery actions",
+      nextReviewAt: new Date("2026-12-15T14:00:00Z"),
+    })).resolves.toMatchObject({ applied: true });
+    expect(await world.incidents.getIncident(ids.inc1)).toMatchObject({ status: "EXECUTING" });
+
+    const audit = await db.execute<{ event_type: string }>(sql`
+      SELECT event_type FROM incident_audit_events WHERE incident_id = ${ids.inc1} ORDER BY occurred_at
+    `);
+    expect(audit.rows.map((row) => row.event_type)).toContain("APPROVAL_REFUSED");
+    expect(audit.rows.map((row) => row.event_type)).toContain("STATUS_TRANSITION");
+  });
+
   it("updates config pins and invalidates affected grants when canonical specs change", async () => {
     await seedMinimalProcurement();
     const config = {
@@ -1039,7 +1118,17 @@ describeIfDb("WorldStore & Postgres Store Adapters Integration", () => {
 
   it("seed is idempotent across repeated executions", async () => {
     await seed(db, REPO_ROOT);
+    const evidenceId = asId<EvidenceSourceId>("doc-nps-schedule-m1");
+    await db.execute(sql`
+      UPDATE evidence_sources SET locator = NULL, content_hash = NULL, metadata = NULL WHERE id = ${evidenceId}
+    `);
     await seed(db, REPO_ROOT);
+
+    expect(await world.engineering.getEvidenceSource(evidenceId)).toMatchObject({
+      locator: { page: 4, bbox: [0.125, 0.617, 0.548, 0.69] },
+      contentHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      metadata: { excerpt: expect.stringContaining("CHWP-1") },
+    });
 
     const proj = await world.schedule.getProject(ids.demoProject);
     expect(proj?.name).toContain("Commercial HVAC");

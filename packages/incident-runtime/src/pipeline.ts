@@ -7,7 +7,7 @@
 // The decider and every specialist only read. Their output becomes durable state solely through the runtime's
 // compare-and-set commits, and external effects solely through the gateway.
 import { createHash } from "node:crypto";
-import type { IncidentId, IncidentSeverity, NormalizedEvent, SpecialistResult, StatePin } from "@pactline/domain";
+import { TaskBriefSchema, taskBriefGaps, type IncidentId, type IncidentSeverity, type NormalizedEvent, type SpecialistResult, type StatePin, type TaskBrief } from "@pactline/domain";
 import {
   OperatorDecider,
   OperatorSpecialistSchema,
@@ -21,6 +21,7 @@ import {
   type OperatorTurnResult,
   type OperatorWorldSnapshot,
   type PlanRecoveryInput,
+  type PlanStep,
   type levelQuotes,
 } from "@pactline/agent-workers";
 import type { RevisionPins } from "@pactline/execution-gateway";
@@ -75,7 +76,10 @@ export interface IncidentRefs {
 export interface SpecialistEntry {
   /** Task input from the incident view, or null when there is nothing to work on yet (the task is not dispatched). */
   prepare(view: IncidentView, incident: IncidentRecord): unknown;
-  /** Answer a claimed task. Read-only: no world writes and no external credentials. */
+  /**
+   * Answer a claimed task. Read-only: no world writes and no external credentials. The task carries the operator's
+   * stored objective and evidence_refs unchanged (null when none were stored).
+   */
   run(task: TaskRecord): Promise<SpecialistResult>;
   /**
    * Revision keys this specialist reports in its own vocabulary rather than as the subject's revision ids (S3
@@ -90,20 +94,26 @@ export type SpecialistRegistry = Readonly<Partial<Record<OperatorSpecialist, Spe
 
 /**
  * tickTasks' runner over the registry. A task for an unregistered specialist fails through the runtime's retry
- * budget. Reported versions in the specialist's own vocabulary are namespaced (see SpecialistEntry.ownVersions); the
- * rest are compared with the task pin by the runtime.
+ * budget. The task's stored objective and evidence_refs are validated and handed to the specialist as stored; a task
+ * with neither still runs, and the result names the gap in its assumptions instead of a filled-in default. Reported
+ * versions in the specialist's own vocabulary are namespaced (see SpecialistEntry.ownVersions); the rest are compared
+ * with the task pin by the runtime.
  */
 export function specialistRunner(registry: SpecialistRegistry): SpecialistRunner {
   return async (task) => {
     const entry = registry[task.specialist as OperatorSpecialist];
     if (!entry) throw new Error(`No specialist registered for ${task.specialist}`);
-    const result = await entry.run(structuredClone(task));
+    const brief = TaskBriefSchema.safeParse({ objective: task.objective ?? null, evidence_refs: task.evidence_refs ?? null });
+    if (!brief.success) throw new Error(`Task ${task.id} has a malformed stored brief: ${brief.error.message}`);
+    const result = await entry.run({ ...structuredClone(task), ...brief.data });
+    const assumptions = result.assumptions ?? [];
+    const gaps = taskBriefGaps(brief.data).filter((gap) => !assumptions.includes(gap));
     const own = new Set(entry.ownVersions ?? []);
-    if (own.size === 0) return result;
-    const input_versions = Object.fromEntries(
+    if (gaps.length === 0 && own.size === 0) return result;
+    const input_versions = own.size === 0 ? result.input_versions : Object.fromEntries(
       Object.entries(result.input_versions).map(([key, value]) => [own.has(key) ? `${task.specialist}.${key}` : key, value]),
     ) as StatePin;
-    return { ...result, input_versions };
+    return { ...result, input_versions, assumptions: [...assumptions, ...gaps] };
   };
 }
 
@@ -162,7 +172,7 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
         .map((task) => task.specialist));
       const wanted = (["S1_DELIVERY_RISK", "S2_INVESTIGATION"] as const)
         .filter((specialist) => !alreadyQueued.has(specialist));
-      const tasks = dispatch(deps.registry, wanted, view, incident);
+      const tasks = dispatch(deps.registry, wanted, view, incident, (specialist) => REOPEN_BRIEFS[specialist as keyof typeof REOPEN_BRIEFS]);
       if (tasks.length > 0) {
         return {
           kind: "HOLD",
@@ -193,7 +203,9 @@ export function operatorDecider(deps: OperatorPipelineDeps): Decider {
     // A turn that (re)plans commits its plan as the subject's plan_rev, so the tasks it dispatches are pinned to that
     // plan; pinned to the old one, they would fail the completion check and come back STALE.
     const committed = turn.plan ? { ...view, pins: { ...view.pins, plan_rev: turn.plan.plan_id } } : view;
-    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, requests, tasks: dispatch(deps.registry, turn.decision.parallel_specialists, committed, incident) });
+    const plan = turn.plan ?? snapshot.active_plan;
+    const tasks = dispatch(deps.registry, turn.decision.parallel_specialists, committed, incident, (specialist) => planBrief(plan, specialist));
+    return turnToDecision(turn, { now, actor, subject_id: view.subject_id, requests, tasks });
   };
 }
 
@@ -220,12 +232,38 @@ function taskResults(tasks: readonly TaskRecord[], current: RevisionPins): Opera
   });
 }
 
-/** Registered specialists with something to work on, each pinned to the subject's current revisions. */
-function dispatch(registry: SpecialistRegistry, wanted: readonly OperatorSpecialist[], view: IncidentView, incident: IncidentRecord): TaskRequest[] {
+/** Runtime-dispatched reassessment after a reopen: no plan step exists yet, so the runtime states the objective. */
+const REOPEN_BRIEFS = {
+  S1_DELIVERY_RISK: { objective: "Reassess delivery risk for the reopened delay", evidence_refs: [] },
+  S2_INVESTIGATION: { objective: "Reinvestigate the vendor commitment behind the reopened delay", evidence_refs: [] },
+} as const satisfies Partial<Record<OperatorSpecialist, TaskBrief>>;
+
+/**
+ * The objective and evidence the plan gives a specialist: its open SPECIALIST_CALL step (the latest one when every
+ * step for it is done). Null fields when the plan has no step for the specialist, so the gap reaches the result.
+ */
+export function planBrief(plan: Pick<OperatorPlan, "steps"> | null, specialist: OperatorSpecialist): TaskBrief {
+  const steps = (plan?.steps ?? []).filter((step: PlanStep) => step.kind === "SPECIALIST_CALL" && step.specialist === specialist);
+  const step = steps.find((s) => s.status === "PENDING" || s.status === "IN_PROGRESS") ?? steps.at(-1);
+  return step
+    ? { objective: `${step.title}: ${step.rationale}`, evidence_refs: [...new Set(step.evidence_refs)] }
+    : { objective: null, evidence_refs: null };
+}
+
+/** Registered specialists with something to work on, each pinned to the subject's current revisions and carrying its brief. */
+function dispatch(
+  registry: SpecialistRegistry,
+  wanted: readonly OperatorSpecialist[],
+  view: IncidentView,
+  incident: IncidentRecord,
+  briefFor: (specialist: OperatorSpecialist) => TaskBrief | undefined,
+): TaskRequest[] {
   const pin = Object.fromEntries(Object.entries(view.pins).filter(([, v]) => v !== undefined)) as StatePin;
   return [...new Set(wanted)].flatMap((specialist) => {
     const input = registry[specialist]?.prepare(view, incident);
-    return input === undefined || input === null ? [] : [{ specialist, input, pin, subject_id: view.subject_id }];
+    if (input === undefined || input === null) return [];
+    const brief = briefFor(specialist) ?? { objective: null, evidence_refs: null };
+    return [{ specialist, input, pin, subject_id: view.subject_id, objective: brief.objective, evidence_refs: brief.evidence_refs }];
   });
 }
 

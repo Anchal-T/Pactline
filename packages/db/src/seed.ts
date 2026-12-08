@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { DB } from "./client.js";
 import * as t from "./schema/index.js";
 import { seedIncidents } from "./seed-incidents.js";
@@ -13,7 +12,6 @@ import { seedIncidents } from "./seed-incidents.js";
 
 type Json = Record<string, unknown>;
 const read = (root: string, rel: string) => JSON.parse(readFileSync(join(root, rel), "utf8")) as Json;
-const sha = (s: string) => `sha256:${createHash("sha256").update(s).digest("hex")}`;
 
 export interface SeedSummary {
   project: string;
@@ -21,6 +19,8 @@ export interface SeedSummary {
   poLines: number;
   productConfigurations: number;
   requirementSet: string;
+  /** The package the requirement set belongs to. */
+  requirementPackage: string;
   documents: number;
   incidents: number;
 }
@@ -40,23 +40,48 @@ export function toNetwork(s: Json) {
   };
 }
 
-/** One evidence source per evidence entry in pump-reference.json */
+interface ReferenceSource {
+  id: string;
+  publisher: string;
+  document: string;
+  revision?: string;
+  locator: string;
+  url: string;
+  retrieved_at?: string;
+  content_sha256?: string;
+  /** Read from the retrieved PDF. Null when the document could not be read (see citation_gap). */
+  citation?: { page: number; bbox: [number, number, number, number]; excerpt: string; basis: string } | null;
+  citation_gap?: string;
+}
+
+/**
+ * One evidence source per evidence entry in pump-reference.json. ANC-101: a source read from its PDF carries the
+ * page, page-normalized bbox, verbatim excerpt and the PDF's SHA-256, which is what S3 needs to cite it. A source
+ * nobody could read keeps only its section text, so S3 cannot cite it and its checks stay UNKNOWN.
+ */
 export function transcriptionDocuments(reference: Json): Array<{ document: typeof t.evidenceSources.$inferInsert }> {
-  const sources = reference.evidence_sources as Array<{ id: string; publisher: string; document: string; locator: string; url: string }>;
-  return sources.map((s) => ({
-    document: {
-      id: `doc-${s.id}`,
-      uri: s.url,
-      title: s.document,
-      publisher: s.publisher,
-      documentName: s.document,
-      kind: s.id.includes("curve") ? "curve" : s.id.includes("submittal") ? "submittal" : "spec_section",
-      contentHash: sha(s.locator),
-      trustTier: "secondary",
-      retrievedAt: new Date("2026-11-27T00:00:00Z"),
-      metadata: { locator: s.locator },
-    },
-  }));
+  const sources = reference.evidence_sources as ReferenceSource[];
+  return sources.map((s) => {
+    const cited = s.citation && s.content_sha256 && s.retrieved_at ? s.citation : null;
+    return {
+      document: {
+        id: `doc-${s.id}`,
+        uri: s.url,
+        title: s.document,
+        publisher: s.publisher,
+        documentName: s.document,
+        revision: s.revision ?? null,
+        kind: s.id.includes("curve") ? "curve" : s.id.includes("submittal") ? "submittal" : "spec_section",
+        locator: cited ? { page: cited.page, bbox: cited.bbox, section: s.locator } : { section: s.locator },
+        contentHash: cited ? `sha256:${s.content_sha256}` : null,
+        trustTier: "secondary",
+        retrievedAt: new Date(cited ? s.retrieved_at! : "2026-11-27T00:00:00Z"),
+        metadata: cited
+          ? { locator: s.locator, excerpt: cited.excerpt, citation_basis: cited.basis }
+          : { locator: s.locator, ...(s.citation_gap ? { citation_gap: s.citation_gap } : {}) },
+      },
+    };
+  });
 }
 
 /**
@@ -272,10 +297,18 @@ export async function seed(db: DB, root: string, opts: { sampleIncidents?: boole
       }
     }
 
-    // Evidence sources (replaces documents/documentBlocks)
+    // Evidence sources (replaces documents/documentBlocks). A re-seed brings a row up to the reference's citation
+    // (ANC-101) and leaves an unchanged row alone, so its history gets one entry per real change.
     const docs = transcriptionDocuments(reference);
     for (const d of docs) {
-      await tx.insert(t.evidenceSources).values(d.document).onConflictDoNothing();
+      const { id: _id, ...fields } = d.document;
+      await tx.insert(t.evidenceSources).values(d.document).onConflictDoUpdate({
+        target: t.evidenceSources.id,
+        set: fields,
+        setWhere: sql`(${t.evidenceSources.locator}, ${t.evidenceSources.contentHash}, ${t.evidenceSources.retrievedAt},
+          ${t.evidenceSources.metadata}, ${t.evidenceSources.revision})
+          IS DISTINCT FROM (excluded.locator, excluded.content_hash, excluded.retrieved_at, excluded.metadata, excluded.revision)`,
+      });
     }
 
     // Requirement set & its criteria (P1 #4: load criteria & dutyPoint before marking APPROVED)
@@ -337,6 +370,7 @@ export async function seed(db: DB, root: string, opts: { sampleIncidents?: boole
       poLines: lines.length,
       productConfigurations: configs.length,
       requirementSet: `${req.id}@${req.revision}`,
+      requirementPackage: req.package_id,
       documents: docs.length,
       incidents: incidentCount,
     };

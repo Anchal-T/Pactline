@@ -113,22 +113,18 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
 
   if (loading) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <p className="text-ink-3">Loading compliance matrix...</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <p className="text-ink-3">Loading compliance matrix…</p>
       </div>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid place-items-center p-12">
-          <div className="grid gap-3 text-center max-w-md">
-            <p className="text-fail">Failed to load compliance data</p>
-            <p className="t-body text-[0.875rem]">{error}</p>
-          </div>
+      <div className="panel rounded-[var(--radius-lg)] grid place-items-center p-12">
+        <div className="grid gap-3 text-center max-w-md">
+          <p className="text-fail">Failed to load compliance data</p>
+          <p className="t-body text-[0.875rem]">{error}</p>
         </div>
       </div>
     );
@@ -144,7 +140,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
   return (
     <div className="grid gap-6">
       {/* Header */}
-      <div className="glass rounded-[var(--radius-lg)] p-5">
+      <div className="panel rounded-[var(--radius-lg)] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
           <h2 className="font-display text-[1.5rem] font-medium text-ink">{data.package_id}</h2>
           <span className="rounded-[6px] px-2 py-0.5 text-[0.75rem] font-medium bg-surface-2 text-ink-2">
@@ -169,7 +165,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
           return (
             <div
               key={column.product_config_id}
-              className={cn("glass rounded-[var(--radius-lg)] p-5", column.status === "COMPLIANT" && `ring-2 ring-inset ${status.ring}`)}
+              className={cn("panel rounded-[var(--radius-lg)] p-5", column.status === "COMPLIANT" && `ring-2 ring-inset ${status.ring}`)}
             >
               <div className="mb-3 min-w-0">
                 <h3 className="font-medium text-ink mb-1">{column.manufacturer}</h3>
@@ -209,7 +205,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
       </div>
 
       {/* Compliance Matrix */}
-      <div className="glass rounded-[var(--radius-lg)] p-6 overflow-x-auto">
+      <div className="panel rounded-[var(--radius-lg)] p-6 overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
             <tr className="border-b border-line">
@@ -256,7 +252,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
                       <button
                         onClick={() => setSelectedCell({ reqId: req.requirement_id, candId: column.product_config_id })}
                         className={cn(
-                          "w-full rounded-lg p-3 transition-all duration-200",
+                          "w-full rounded-lg p-3 transition-shadow duration-200",
                           config.bg,
                           "hover:ring-2 hover:ring-inset hover:ring-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                           isSelected && "ring-2 ring-inset ring-brand"
@@ -281,7 +277,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
 
       {/* Evidence Detail Panel */}
       {selectedCell && selectedResult && selectedRow && selectedColumn && (
-        <div className="glass rounded-[var(--radius-lg)] p-6 animate-in fade-in-0 slide-in-from-bottom-2 duration-200">
+        <div className="panel rounded-[var(--radius-lg)] p-6 animate-in fade-in-0 slide-in-from-bottom-2 duration-200">
           <div className="flex items-start justify-between gap-4 mb-4">
             <div>
               <h3 className="text-[1.1rem] font-medium text-ink">Evidence detail</h3>
@@ -317,7 +313,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
             <div>
               <p className="text-[0.8125rem] text-ink-3 mb-1">Evidence</p>
               {selectedResult.evidence.length === 0 ? (
-                <p className="text-[0.9375rem] text-ink-3">This result cites no evidence reference.</p>
+                <p className="text-[0.9375rem] text-ink-3">This result cites no evidence reference</p>
               ) : (
                 <ul className="grid gap-3">
                   {selectedResult.evidence.map((ref) => (
@@ -340,7 +336,7 @@ export function ComplianceMatrix({ packageId }: { packageId: string }) {
                           .join(" · ")}
                       </p>
                       {!safeHref(ref.uri) && (
-                        <p className="text-[0.75rem] text-unknown">No safe source link is available for this evidence reference.</p>
+                        <p className="text-[0.75rem] text-unknown">No safe source link is available for this evidence reference</p>
                       )}
                     </li>
                   ))}

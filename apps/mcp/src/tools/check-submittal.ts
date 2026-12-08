@@ -7,6 +7,7 @@ import {
   loadModelConfig,
   runCompliance,
   type ComplianceDeps,
+  llmApiKey,
 } from "@pactline/agent-workers";
 import { specialistEnvelopeShape } from "@pactline/domain";
 
@@ -34,5 +35,5 @@ export function registerCheckSubmittalTool(server: McpServer, deps: () => Compli
 }
 
 export function optionalSubmittalExtractor(): ComplianceDeps["extraction"] {
-  return process.env.OPENAI_API_KEY ? new SubmittalExtractor(createChatModel(loadModelConfig().extraction)) : undefined;
+  return llmApiKey() ? new SubmittalExtractor(createChatModel(loadModelConfig().extraction)) : undefined;
 }

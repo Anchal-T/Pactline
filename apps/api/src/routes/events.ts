@@ -27,6 +27,7 @@ import {
 import {
   IncidentRuntime,
   RealClock,
+  type IncidentEventLifecycle,
   type EventPropagationDeps,
   type IncidentWriter,
   type WorldStateReader,
@@ -320,11 +321,80 @@ function buildPropagationDeps(
     },
   };
 
+  const lifecycle: IncidentEventLifecycle = {
+    async applyApprovalGrant(input) {
+      return world.incidents.applyApprovalGrantEvent({
+        approvalId: input.approval_id,
+        incidentId: input.incident_id,
+        projectId: input.project_id,
+        eventId: input.event_id,
+        now: input.now,
+        owner: input.owner,
+        nextAction: input.next_action,
+        nextReviewAt: input.next_review_at,
+      });
+    },
+    async recordShipmentReceived(input) {
+      const line = await assertPoLineBelongsToProject(world, input.po_line_id, projectId);
+      const incident = await world.incidents.getIncident(input.incident_id);
+      if (!incident) throw new Error(`Incident ${input.incident_id} not found`);
+      if (incident.projectId !== projectId || incident.poLineId !== input.po_line_id) {
+        throw new Error(`Incident ${input.incident_id} does not match project ${projectId} and PO line ${input.po_line_id}`);
+      }
+      if (!line.allocations.some((allocation) => allocation.status === "ACTIVE" && allocation.materialNeedId === incident.materialNeedId)) {
+        throw new Error(`PO line ${input.po_line_id} is not actively allocated to incident ${input.incident_id}`);
+      }
+      if (input.received_qty > input.shipped_qty) {
+        throw new Error(`Received quantity ${input.received_qty} exceeds shipped quantity ${input.shipped_qty}`);
+      }
+
+      await world.procurement.recordReceipt({
+        id: input.receipt_id,
+        poLineId: input.po_line_id,
+        shippedQty: input.shipped_qty,
+        receivedQty: input.received_qty,
+        receivedAt: input.received_at,
+        evidenceRef: input.evidence_ref,
+      });
+
+      if (incident.status !== "VERIFYING") {
+        const transitioned = await world.incidents.transitionIncident(
+          input.incident_id,
+          {
+            to: "VERIFYING",
+            actor: "system:event-propagation",
+            reason: `Receipt ${input.receipt_id} recorded`,
+            owner: incident.owner ?? input.owner,
+            next_action: input.next_action,
+            next_review_at: input.next_review_at,
+            metadata: {
+              receipt_id: input.receipt_id,
+              po_line_id: input.po_line_id,
+              shipped_qty: input.shipped_qty,
+              received_qty: input.received_qty,
+              accepted_qty: Number(incident.acceptedQty),
+              event_id: input.event_id,
+            },
+          },
+          input.received_at,
+        );
+        if (!transitioned.success) {
+          // Another receipt may have moved this incident into VERIFYING after the read above.
+          const current = await world.incidents.getIncident(input.incident_id);
+          if (current?.status !== "VERIFYING") {
+            throw new Error(transitioned.error ?? `Could not move incident ${input.incident_id} to VERIFYING`);
+          }
+        }
+      }
+    },
+  };
+
   return {
     clock,
     worldState,
     worldStateWriter,
     incidents: incidentWriter,
+    lifecycle,
   };
 }
 

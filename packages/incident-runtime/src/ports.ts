@@ -82,7 +82,11 @@ export interface Lease<T> {
   readonly version: number;
 }
 
-export type CommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID";
+/**
+ * APPROVAL_INVALID: the approval behind the transition lapsed. REQUEST_INVALID: a decision record could not be made
+ * decidable (invalid scope or role, or its pins went stale). Both leave nothing committed and the lease intact.
+ */
+export type CommitOutcome = "COMMITTED" | "LEASE_LOST" | "APPROVAL_INVALID" | "REQUEST_INVALID";
 
 export type IncidentRecord = Omit<IncidentState, "id" | "version"> & {
   id: IncidentId;
@@ -147,6 +151,10 @@ export interface TaskRecord {
   pin: StatePin;
   /** Subject whose current revisions the pin is checked against on completion. */
   subject_id?: string | null;
+  /** The operator's objective for the task, handed to the specialist unchanged. Null or absent: none was stored. */
+  objective?: string | null;
+  /** World-store evidence ids the operator asked the specialist to read. Null or absent: none were stored. */
+  evidence_refs?: readonly string[] | null;
   status: TaskStatus;
   /** Claims so far, including ones whose worker died. Incremented by the claim. */
   attempts: number;
@@ -204,6 +212,9 @@ export interface TaskRequest {
   input: unknown;
   pin: StatePin;
   subject_id?: string | null;
+  /** Stored with the task and handed to the specialist unchanged (see TaskRecord). */
+  objective?: string | null;
+  evidence_refs?: readonly string[] | null;
 }
 
 export type DecisionRecordKind = "PLAN" | "APPROVAL_REQUEST";

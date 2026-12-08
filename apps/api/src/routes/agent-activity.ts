@@ -9,7 +9,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, like, not, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { ModelUsageSchema, type ModelUsage } from "@pactline/domain";
+import { ModelUsageSchema, NO_TASK_OBJECTIVE, type ModelUsage } from "@pactline/domain";
 import {
   actionReceipts,
   approvals,
@@ -77,7 +77,7 @@ export interface TaskRow {
   taskId: string;
   incidentId: string | null;
   role: string;
-  objective: string;
+  objective: string | null;
   status: string;
   createdAt: Date | string;
   completedAt: Date | string | null;
@@ -195,9 +195,9 @@ export function mapTaskRow(row: TaskRow): ActivityEntry {
     at: iso(row.completedAt ?? row.createdAt),
     kind: "SPECIALIST_CALL",
     role: row.role,
-    action: row.objective,
+    action: row.objective ?? NO_TASK_OBJECTIVE,
     incident_id: row.incidentId,
-    summary: `${row.role} ${TASK_VERB[row.status] ?? row.status.toLowerCase()}: ${row.objective}`,
+    summary: `${row.role} ${TASK_VERB[row.status] ?? row.status.toLowerCase()}: ${row.objective ?? NO_TASK_OBJECTIVE}`,
     status: row.status,
     ...usage,
     ref: row.taskId,
@@ -398,33 +398,37 @@ export function mergePage(
   return { entries: merged.slice(0, f.limit), hasMore: merged.length > f.limit };
 }
 
+/** An event as the incident resolver sees it: its id and the incident ingest recorded for it (ANC-98), if any. */
+export interface EventLinkRow {
+  eventId: string;
+  incidentId: string | null;
+}
+
 /**
- * Pure: whether an event belongs to an incident. A trigger event opens the incident; later events on the same PO line
- * (subject_type POLine) belong to it too. The SQL in eventEntries applies this same rule.
+ * Pure: whether an event belongs to an incident. A trigger event opens the incident; any other event belongs to the
+ * incident ingest recorded for it (domain_events.incident_id). The SQL in eventEntries applies this same rule.
  */
 export function eventRelatesToIncident(
-  event: { eventId: string; subjectType: string; subjectId: string },
-  incident: { triggerEventId: string | null; poLineId: string | null },
+  event: EventLinkRow,
+  incident: { id: string; triggerEventId: string | null },
 ): boolean {
-  return event.eventId === incident.triggerEventId
-    || (event.subjectType === "POLine" && incident.poLineId !== null && event.subjectId === incident.poLineId);
+  return event.eventId === incident.triggerEventId || event.incidentId === incident.id;
 }
 
 /** An incident as the event resolver sees it. */
 export interface IncidentLink {
   id: string;
   triggerEventId: string | null;
-  poLineId: string | null;
   createdAt: Date | string;
 }
 
 /**
  * Pure: the incident an event is shown under. With a requested incident, that incident (or null when the event does not
- * relate to it). Otherwise the exact trigger incident wins; failing that, the most recently created incident on the
- * same PO line. The SQL in eventEntries applies this order.
+ * relate to it). Otherwise the exact trigger incident wins, else the incident recorded at ingest. Nothing is inferred
+ * at read time: an event ingest could not place stays unlinked. The SQL in eventEntries applies this order.
  */
 export function resolveEventIncident(
-  event: { eventId: string; subjectType: string; subjectId: string },
+  event: EventLinkRow,
   incidents: IncidentLink[],
   requestedId?: string,
 ): string | null {
@@ -432,16 +436,14 @@ export function resolveEventIncident(
     const requested = incidents.find((i) => i.id === requestedId);
     return requested && eventRelatesToIncident(event, requested) ? requestedId : null;
   }
-  const trigger = incidents.find((i) => i.triggerEventId === event.eventId);
-  if (trigger) return trigger.id;
-  const sameLine = incidents
-    .filter((i) => event.subjectType === "POLine" && i.poLineId !== null && i.poLineId === event.subjectId)
+  const triggers = incidents
+    .filter((i) => i.triggerEventId === event.eventId)
     .sort((a, b) => {
       const byCreated = decodeDbDate(b.createdAt).getTime() - decodeDbDate(a.createdAt).getTime();
       if (byCreated !== 0) return byCreated;
       return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
     });
-  return sameLine[0]?.id ?? null;
+  return triggers[0]?.id ?? event.incidentId;
 }
 
 export interface ActivityStats {
@@ -505,17 +507,19 @@ async function eventEntries(db: DB, f: FeedFilters): Promise<ActivityEntry[]> {
   const at = atMs(domainEvents.receivedAt);
   const id = entryId("evt-", domainEvents.eventId);
   // Display: the requested incident when filtering (the WHERE admits only events related to it); otherwise the exact
-  // trigger incident, else the most recently created incident on the same PO line. Mirrors resolveEventIncident.
+  // trigger incident, else the incident ingest recorded for the event. Mirrors resolveEventIncident.
   const incidentId = f.incident_id
     ? sql<string | null>`${f.incident_id}::text`
     : sql<string | null>`coalesce(
         (select i.id from incidents i where i.trigger_event_id = ${domainEvents.eventId}
            order by i.created_at desc, i.id collate "C" desc limit 1),
-        (select i.id from incidents i where ${domainEvents.subjectType} = 'POLine' and i.po_line_id = ${domainEvents.subjectId}
-           order by i.created_at desc, i.id collate "C" desc limit 1))`;
+        ${domainEvents.incidentId})`;
   // Filter: the same relation as eventRelatesToIncident, for the requested incident.
   const incidentFilter = f.incident_id
-    ? sql`(${domainEvents.eventId} in (select i.trigger_event_id from incidents i where i.id = ${f.incident_id}) or (${domainEvents.subjectType} = 'POLine' and ${domainEvents.subjectId} in (select i.po_line_id from incidents i where i.id = ${f.incident_id})))`
+    ? or(
+        eq(domainEvents.incidentId, f.incident_id),
+        sql`${domainEvents.eventId} in (select i.trigger_event_id from incidents i where i.id = ${f.incident_id})`,
+      )
     : undefined;
   const rows = await db
     .select({

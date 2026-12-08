@@ -100,7 +100,7 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
   return (
     <Link
       href={`/incidents/${incident.id}`}
-      className="group/card glass gold-edge block transition-all duration-300 hover:shadow-[var(--glass-shadow),0_8px_32px_-12px_var(--brand)] focus-visible:shadow-[var(--glass-shadow),0_8px_32px_-12px_var(--brand)] focus-visible:outline-none"
+      className="group/card panel block rounded-[var(--radius-lg)] transition-colors duration-200 hover:border-line-strong focus-visible:border-brand focus-visible:outline-none"
     >
       <div className="grid gap-4 p-6">
         {/* Header */}
@@ -128,7 +128,7 @@ export function IncidentCard({ incident }: { incident: IncidentSummary }) {
           <ArrowRight
             size={20}
             weight="bold"
-            className="shrink-0 mt-1 text-ink-3 transition-all duration-300 group-hover/card:translate-x-1 group-hover/card:text-brand"
+            className="shrink-0 mt-1 text-ink-3 transition-colors duration-200 group-hover/card:text-brand"
           />
         </div>
 

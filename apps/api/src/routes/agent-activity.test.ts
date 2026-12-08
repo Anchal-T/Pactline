@@ -252,18 +252,17 @@ describe("kind filters (ANC-50 review: unrelated rows)", () => {
   });
 });
 
-describe("incident filter (ANC-50 review: later events)", () => {
-  const incident = { triggerEventId: "evt-open", poLineId: "pol-7" };
+describe("incident filter (ANC-50 review: later events; ANC-98: links recorded at ingest)", () => {
+  const incident = { id: "inc-7", triggerEventId: "evt-open" };
 
-  it("includes the trigger event and a later event on the same PO line", () => {
-    expect(eventRelatesToIncident({ eventId: "evt-open", subjectType: "POLine", subjectId: "pol-7" }, incident)).toBe(true);
-    expect(eventRelatesToIncident({ eventId: "evt-later", subjectType: "POLine", subjectId: "pol-7" }, incident)).toBe(true);
+  it("includes the trigger event and a later event ingest linked to the incident", () => {
+    expect(eventRelatesToIncident({ eventId: "evt-open", incidentId: null }, incident)).toBe(true);
+    expect(eventRelatesToIncident({ eventId: "evt-later", incidentId: "inc-7" }, incident)).toBe(true);
   });
 
-  it("excludes events on other PO lines and non-PO subjects", () => {
-    expect(eventRelatesToIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-8" }, incident)).toBe(false);
-    expect(eventRelatesToIncident({ eventId: "evt-y", subjectType: "Package", subjectId: "pol-7" }, incident)).toBe(false);
-    expect(eventRelatesToIncident({ eventId: "evt-z", subjectType: "POLine", subjectId: "pol-7" }, { triggerEventId: "evt-open", poLineId: null })).toBe(false);
+  it("excludes events linked elsewhere or left unlinked, whatever subject they name", () => {
+    expect(eventRelatesToIncident({ eventId: "evt-x", incidentId: "inc-8" }, incident)).toBe(false);
+    expect(eventRelatesToIncident({ eventId: "evt-y", incidentId: null }, incident)).toBe(false);
   });
 });
 
@@ -292,31 +291,29 @@ describe("driver timestamps (ANC-50 review: raw SQL returns text)", () => {
   });
 });
 
-describe("resolveEventIncident (ANC-50 review: wrong incident)", () => {
-  const event = { eventId: "evt-open", subjectType: "POLine", subjectId: "pol-7" };
-  const older = { id: "inc-old", triggerEventId: "evt-older", poLineId: "pol-7", createdAt: "2026-12-01T00:00:00Z" };
-  const newer = { id: "inc-new", triggerEventId: "evt-open", poLineId: "pol-7", createdAt: "2026-12-05T00:00:00Z" };
+describe("resolveEventIncident (ANC-50 review: wrong incident; ANC-98: no read-time guess)", () => {
+  const older = { id: "inc-old", triggerEventId: "evt-older", createdAt: "2026-12-01T00:00:00Z" };
+  const newer = { id: "inc-new", triggerEventId: "evt-open", createdAt: "2026-12-05T00:00:00Z" };
 
-  it("prefers the exact trigger match over an older incident on the same PO line", () => {
-    expect(resolveEventIncident(event, [older, newer])).toBe("inc-new");
+  it("prefers the exact trigger match over the link recorded at ingest", () => {
+    expect(resolveEventIncident({ eventId: "evt-open", incidentId: "inc-old" }, [older, newer])).toBe("inc-new");
   });
 
-  it("falls back to the most recently created incident on the same PO line", () => {
-    const later = { id: "inc-later", triggerEventId: "evt-else", poLineId: "pol-7", createdAt: "2026-12-09T00:00:00Z" };
-    const laterEvent = { eventId: "evt-vendor-update", subjectType: "POLine", subjectId: "pol-7" };
-    expect(resolveEventIncident(laterEvent, [older, newer, later])).toBe("inc-later");
+  it("uses the link recorded at ingest for a later event", () => {
+    const later = { id: "inc-later", triggerEventId: "evt-else", createdAt: "2026-12-09T00:00:00Z" };
+    expect(resolveEventIncident({ eventId: "evt-vendor-update", incidentId: "inc-new" }, [older, newer, later])).toBe("inc-new");
   });
 
-  it("returns null for an unrelated event", () => {
-    expect(resolveEventIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-9" }, [older, newer])).toBeNull();
+  it("leaves an event ingest could not link unlinked rather than picking the newest incident", () => {
+    expect(resolveEventIncident({ eventId: "evt-x", incidentId: null }, [older, newer])).toBeNull();
   });
 
   it("keeps the requested incident when filtering, even when a different incident is the trigger", () => {
-    expect(resolveEventIncident(event, [older, newer], "inc-old")).toBe("inc-old");
+    expect(resolveEventIncident({ eventId: "evt-open", incidentId: "inc-old" }, [older, newer], "inc-old")).toBe("inc-old");
   });
 
   it("returns null when the filter names an incident the event does not relate to", () => {
-    expect(resolveEventIncident({ eventId: "evt-x", subjectType: "POLine", subjectId: "pol-9" }, [older, newer], "inc-old")).toBeNull();
+    expect(resolveEventIncident({ eventId: "evt-x", incidentId: "inc-new" }, [older, newer], "inc-old")).toBeNull();
   });
 });
 

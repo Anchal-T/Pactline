@@ -18,6 +18,7 @@ import {
   requirements,
   supplierOffers,
 } from "../schema/engineering.js";
+import { complianceFindingRecords, insertComplianceFindings } from "./compliance-results.js";
 
 type ProductConfigurationCursor = Pick<typeof productConfigurations.$inferSelect, "manufacturer" | "model" | "id">;
 
@@ -232,6 +233,17 @@ export class EngineeringRepo {
       })
       .returning();
     return row!;
+  }
+
+  /**
+   * Records an S3 result envelope's checks as findings (see complianceFindingRecords), in one transaction. With
+   * `skipUnchanged`, nothing is added when the latest findings for the same set/configuration revision and evaluator
+   * version already say the same thing.
+   */
+  async recordComplianceResult(envelope: unknown, opts: { skipUnchanged?: boolean } = {}): Promise<number> {
+    const records = complianceFindingRecords(envelope);
+    if (records.length === 0) return 0;
+    return this.db.transaction((tx) => insertComplianceFindings(tx, records, opts));
   }
 
   async createSupplierOffer(input: {
