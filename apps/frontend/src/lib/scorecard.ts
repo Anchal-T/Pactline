@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import bundledSnapshot from "./scorecard.snapshot.json";
 
 const section = <T extends z.ZodTypeAny>(result: T) =>
   z.discriminatedUnion("status", [
@@ -144,7 +145,24 @@ function candidates(): string[] {
 
 export function loadScorecard(): ScorecardLoad {
   const path = candidates().find((p) => existsSync(p));
-  if (!path) return { state: "missing" };
+  if (!path) {
+    if (process.env.PACTLINE_SCORECARD_PATH) return { state: "missing" };
+    const parsed = scorecardSchema.safeParse(bundledSnapshot);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!;
+      return {
+        state: "invalid",
+        source: "bundled scorecard snapshot",
+        problem: `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+      };
+    }
+    return {
+      state: "ok",
+      source: "bundled scorecard snapshot",
+      modifiedAt: new Date(parsed.data.provenance.generated_at),
+      card: parsed.data,
+    };
+  }
   try {
     const parsed = scorecardSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) {
