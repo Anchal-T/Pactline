@@ -20,7 +20,7 @@ await build({
     api: join(root, "apps/api/src/index.ts"),
     worker: join(root, "apps/worker/src/index.ts"),
     migrate: join(root, "packages/db/scripts/cli.ts"),
-    mcp: join(root, "apps/mcp/src/index.ts"),
+    mcp: join(root, "scripts", "mcp-backend-entry.ts"),
   },
   outdir: join(out, "dist"),
   outExtension: { ".js": ".mjs" },

@@ -30,6 +30,8 @@ export function createApp(): Hono {
   app.use("*", cors({ origin: allowedWebOrigins(), credentials: true }));
   app.get("/health", (c) => c.json({ status: "ok", service: "pactline-api", websocket_clients: wsManager.clientCount }));
   app.route("/auth", authRoute);
+  // MCP endpoint is public (no auth) - MCP clients handle their own auth
+  app.route("/api/mcp", mcpRoute());
   app.use("/api/*", apiAuth(), requireJsonForWrites());
   app.route("/api/events", eventsRoute);
   app.route("/api/incidents", incidentsRoute);
@@ -41,6 +43,5 @@ export function createApp(): Hono {
   app.route("/api/vendor-commitments", vendorCommitmentsRoute);
   app.route("/api/receiving", receivingRoute);
   app.route("/api/demo", demoRoute);
-  app.route("/api/mcp", mcpRoute());
   return app;
 }

@@ -111,6 +111,7 @@ services:
       MCP_PORT: "3100"
       MCP_BIND_HOST: 0.0.0.0
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      PACTLINE_DATA_DIR: /app/data
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
