@@ -142,7 +142,7 @@ export interface SchedulerPolicy {
 }
 
 export const DEFAULT_SCHEDULER_POLICY: SchedulerPolicy = {
-  leaseMs: 60_000,
+  leaseMs: 600_000,
   batchSize: 10,
   maxFollowUps: 3,
   maxReviewFailures: 3,
