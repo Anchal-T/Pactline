@@ -14,6 +14,7 @@ import { authRoute } from "./routes/auth.js";
 import { vendorCommitmentsRoute } from "./routes/vendor-commitments.js";
 import { receivingRoute } from "./routes/receiving.js";
 import { demoRoute } from "./routes/demo.js";
+import { mcpRoute } from "./routes/mcp.js";
 
 export function createApp(): Hono {
   const app = new Hono();
@@ -29,6 +30,8 @@ export function createApp(): Hono {
   app.use("*", cors({ origin: allowedWebOrigins(), credentials: true }));
   app.get("/health", (c) => c.json({ status: "ok", service: "pactline-api", websocket_clients: wsManager.clientCount }));
   app.route("/auth", authRoute);
+  // MCP endpoint is public (no auth) - MCP clients handle their own auth
+  app.route("/api/mcp", mcpRoute());
   app.use("/api/*", apiAuth(), requireJsonForWrites());
   app.route("/api/events", eventsRoute);
   app.route("/api/incidents", incidentsRoute);

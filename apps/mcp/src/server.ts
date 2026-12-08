@@ -50,7 +50,9 @@ function once<T>(make: () => T): () => T {
 }
 
 const worldStore = once(() => worldStoreInvestigationSource(new ProcurementRepo(getDb())));
-const leadTimeData = loadLeadTimeData();
+// PACTLINE_DATA_DIR points at a packaged data/ root (npm bundle); unset keeps the repo-relative default.
+const dataDir = process.env.PACTLINE_DATA_DIR || undefined;
+const leadTimeData = loadLeadTimeData(dataDir);
 const loadCompliance = createWorldStoreComplianceLoader(() => new EngineeringRepo(getDb()));
 const receivingLoader = createWorldStoreReceivingLoader(
   () => new ProcurementRepo(getDb()),
@@ -59,7 +61,9 @@ const receivingLoader = createWorldStoreReceivingLoader(
 );
 // Reads the registry cache file once at startup, not once per request.
 const vendorDeps = vendorPrequalificationDeps(process.env.PACTLINE_VENDOR_REGISTRY_CACHE);
-const levelQuoteSource = quoteLevelingSource(process.env.PACTLINE_QUOTE_LEVELING_CATALOG);
+const levelQuoteSource = quoteLevelingSource(
+  process.env.PACTLINE_QUOTE_LEVELING_CATALOG ?? (dataDir ? `${dataDir}/fixtures/quote-leveling.json` : undefined),
+);
 
 const submittalDeps = once(() => ({ load: loadCompliance, extraction: optionalSubmittalExtractor() }));
 const investigateDeps = once(() => ({ source: worldStore(), now: () => new Date(), model: optionalExtractionModel() }));

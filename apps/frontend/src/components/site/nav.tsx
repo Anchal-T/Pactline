@@ -27,7 +27,7 @@ import {
 import { Logo } from "@/components/site/logo";
 import { ThemeToggle } from "@/components/site/theme-toggle";
 import { ScrollToTop } from "@/components/site/scroll-to-top";
-import { RequestAccess } from "@/components/site/request-access";
+import { McpAccess } from "@/components/site/mcp-access";
 import { lockScroll } from "@/lib/lenis";
 import { cn } from "@/lib/utils";
 import { clearSession, currentSession } from "@/lib/session";
@@ -123,11 +123,11 @@ export function Nav() {
                 <Link href="/login">Sign in</Link>
               </Button>
             )}
-            <RequestAccess>
+            <McpAccess>
               <Button size="sm" className="hidden lg:inline-flex">
-                Request access
+                Get MCP access
               </Button>
-            </RequestAccess>
+            </McpAccess>
             <MobileMenu signedIn={signedIn} onSignOut={signOut} />
           </div>
         </div>
@@ -189,14 +189,14 @@ function MobileMenu({ signedIn, onSignOut }: { signedIn: boolean; onSignOut: () 
                   Log out
                 </Button>
               )}
-              <RequestAccess>
+              <McpAccess>
                 <Button size="lg" className="w-full justify-between">
-                  Request access
+                  Get MCP access
                   <ButtonIcon>
                     <ArrowRight size={15} weight="bold" />
                   </ButtonIcon>
                 </Button>
-              </RequestAccess>
+              </McpAccess>
             </div>
           </nav>
         </DialogPrimitive.Content>
