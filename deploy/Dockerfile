@@ -13,6 +13,7 @@ COPY apps/worker ./apps/worker
 COPY apps/mcp ./apps/mcp
 COPY packages ./packages
 COPY scripts/bundle-backend.mjs ./scripts/
+COPY scripts/mcp-backend-entry.ts ./scripts/
 COPY data/fixtures/demo-events ./data/fixtures/demo-events
 COPY data/fixtures/equipment-packages.json ./data/fixtures/
 COPY data/fixtures/project-schedule.json ./data/fixtures/
