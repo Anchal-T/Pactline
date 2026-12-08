@@ -1,6 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { appUsers, getDb } from "@pactline/db";
+import { appUsers, getDb, type DB } from "@pactline/db";
 import type { ApiRole } from "./auth.js";
 
 const KEY_LENGTH = 64;
@@ -11,8 +11,8 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export async function findUserByEmail(email: string): Promise<StoredUser | null> {
-  const [user] = await getDb()
+export async function findUserByEmail(email: string, db: DB = getDb()): Promise<StoredUser | null> {
+  const [user] = await db
     .select()
     .from(appUsers)
     .where(eq(appUsers.email, normalizeEmail(email)))
@@ -37,10 +37,10 @@ export async function createUser(input: {
   password: string;
   company?: string;
   role?: ApiRole;
-}): Promise<StoredUser> {
+}, db: DB = getDb()): Promise<StoredUser> {
   const email = normalizeEmail(input.email);
   const { salt, passwordHash } = hashPassword(input.password);
-  const [user] = await getDb()
+  const [user] = await db
     .insert(appUsers)
     .values({
       id: `usr-${randomBytes(8).toString("hex")}`,
