@@ -12,7 +12,7 @@ const bundledData = new URL("../data/", import.meta.url);
 
 export function createRuntime(db: DB) {
   const modelConfig = llmApiKey()
-    ? { ...loadModelConfig().operator, timeout: 20_000, maxRetries: 1 }
+    ? { ...loadModelConfig().operator, timeout: 60_000, maxRetries: 1 }
     : undefined;
   const { runtime } = createPostgresIncidentRuntime({
     db,
