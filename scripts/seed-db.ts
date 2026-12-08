@@ -32,7 +32,7 @@ async function main() {
     const summary = await seed(dbHandle.db, ROOT, { sampleIncidents: true });
     
     // ANC-97: record S3's deterministic verdicts for the seeded pump configurations, so the compliance screen has
-    // candidate columns. Recorded once per revision; a repeated seed adds nothing.
+    // candidate columns. A repeated seed adds nothing unless the verdicts or their citations changed (ANC-101).
     const { EngineeringRepo } = await import("@pactline/db");
     const { recordPackageCompliance } = await import("../packages/incident-runtime/src/compliance-sweep.js");
     const compliance = await recordPackageCompliance(new EngineeringRepo(dbHandle.db), summary.requirementPackage, () => new Date());

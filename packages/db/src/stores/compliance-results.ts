@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { DB } from "../client.js";
 import { complianceFindings, productConfigurations, requirementSets, requirements } from "../schema/engineering.js";
 
@@ -85,17 +85,41 @@ export function complianceFindingRecords(envelope: unknown): ComplianceFindingRe
 }
 
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+type StoredFinding = Pick<ComplianceFindingRecord, "requirementId" | "result" | "explanation" | "evidenceRefs" | "observed">;
+
+const sameJson = (left: unknown, right: unknown): boolean => {
+  const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+    : record(value) ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, sorted((value as Record<string, unknown>)[key])]))
+      : value;
+  return JSON.stringify(sorted(left ?? null)) === JSON.stringify(sorted(right ?? null));
+};
+
+/**
+ * True when the latest stored finding for every record's requirement already says the same thing: verdict,
+ * explanation, citations and measurement. `stored` is newest first. ANC-101: a re-run over changed evidence (a
+ * newly located citation, say) differs here even though no revision moved, so it is recorded.
+ */
+export function findingsUnchanged(stored: readonly StoredFinding[], records: readonly ComplianceFindingRecord[]): boolean {
+  const latest = new Map<string, StoredFinding>();
+  for (const row of stored) if (!latest.has(row.requirementId)) latest.set(row.requirementId, row);
+  return records.every((r) => {
+    const held = latest.get(r.requirementId);
+    return held !== undefined && held.result === r.result && held.explanation === r.explanation
+      && sameJson(held.evidenceRefs, r.evidenceRefs) && sameJson(held.observed, r.observed);
+  });
+}
 
 /**
  * Inserts the records whose requirement set and configuration revisions are still current, and whose requirement
  * belongs to that set. A record for a revision that has since moved on is dropped, never filed as current.
- * With `once`, a (set revision, configuration revision, evaluator version) that already has findings is skipped.
+ * With `skipUnchanged`, nothing is inserted when the latest findings for the same (set revision, configuration
+ * revision, evaluator version) already match the records (see findingsUnchanged).
  * Returns the number of rows inserted.
  */
 export async function insertComplianceFindings(
   tx: Tx | DB,
   records: readonly ComplianceFindingRecord[],
-  opts: { once?: boolean } = {},
+  opts: { skipUnchanged?: boolean } = {},
 ): Promise<number> {
   const first = records[0];
   if (!first) return 0;
@@ -110,15 +134,21 @@ export async function insertComplianceFindings(
   const [config] = await tx.select({ revision: productConfigurations.revision }).from(productConfigurations)
     .where(eq(productConfigurations.id, first.productConfigId)).for("share");
   if (set?.revision !== first.requirementSetRevision || config?.revision !== first.productConfigRevision) return 0;
-  if (opts.once) {
-    const [existing] = await tx.select({ id: complianceFindings.id }).from(complianceFindings).where(and(
+  if (opts.skipUnchanged) {
+    const stored = await tx.select({
+      requirementId: complianceFindings.requirementId,
+      result: complianceFindings.result,
+      explanation: complianceFindings.explanation,
+      evidenceRefs: complianceFindings.evidenceRefs,
+      observed: complianceFindings.observed,
+    }).from(complianceFindings).where(and(
       eq(complianceFindings.requirementSetId, first.requirementSetId),
       eq(complianceFindings.requirementSetRevision, first.requirementSetRevision),
       eq(complianceFindings.productConfigId, first.productConfigId),
       eq(complianceFindings.productConfigRevision, first.productConfigRevision),
       eq(complianceFindings.evaluatorVersion, first.evaluatorVersion),
-    )).limit(1);
-    if (existing) return 0;
+    )).orderBy(desc(complianceFindings.createdAt), desc(complianceFindings.id));
+    if (findingsUnchanged(stored as StoredFinding[], records)) return 0;
   }
   const known = new Set((await tx.select({ id: requirements.id }).from(requirements).where(and(
     eq(requirements.requirementSetId, first.requirementSetId),

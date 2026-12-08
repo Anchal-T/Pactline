@@ -237,9 +237,10 @@ export class EngineeringRepo {
 
   /**
    * Records an S3 result envelope's checks as findings (see complianceFindingRecords), in one transaction. With
-   * `once`, a set/configuration revision already evaluated by the same evaluator version is left as it is.
+   * `skipUnchanged`, nothing is added when the latest findings for the same set/configuration revision and evaluator
+   * version already say the same thing.
    */
-  async recordComplianceResult(envelope: unknown, opts: { once?: boolean } = {}): Promise<number> {
+  async recordComplianceResult(envelope: unknown, opts: { skipUnchanged?: boolean } = {}): Promise<number> {
     const records = complianceFindingRecords(envelope);
     if (records.length === 0) return 0;
     return this.db.transaction((tx) => insertComplianceFindings(tx, records, opts));
