@@ -1,10 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowRight, Clock, CheckCircle, XCircle, Info } from "@phosphor-icons/react";
 import { ApiError, apiGet, apiPost } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 interface Approval {
@@ -64,6 +72,24 @@ const DECIDED: Record<Decision, string> = {
   REQUEST_INFO: "More information requested for",
 };
 
+/** The two decisions that need a written answer, shown in the dialog instead of a native prompt. */
+const TEXT_DECISIONS = {
+  REJECT: {
+    title: "Reject this request",
+    blurb: "Record why the request is being rejected. The operator sees this reason.",
+    fieldLabel: "Reason for rejection",
+    placeholder: "e.g. The evidence does not cover the pinned plan revision",
+    submit: "Reject request",
+  },
+  REQUEST_INFO: {
+    title: "Request more information",
+    blurb: "Tell the operator what is needed before this request can be decided. The request stays open.",
+    fieldLabel: "Question for the operator",
+    placeholder: "What does the operator need to provide before you can decide?",
+    submit: "Send request",
+  },
+} as const;
+
 /** The API answers errors with JSON ({ error, details }); show its words, not the raw body. */
 function apiMessage(err: unknown): string {
   if (!(err instanceof Error)) return "The decision was not recorded";
@@ -84,6 +110,8 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "fail"; text: string } | null>(null);
+  const [pending, setPending] = useState<{ approval: Approval; decision: "REJECT" | "REQUEST_INFO" } | null>(null);
+  const [draft, setDraft] = useState("");
 
   useEffect(() => {
     fetchApprovals();
@@ -120,6 +148,20 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
       await fetchApprovals();
       onDecided?.();
     }
+  };
+
+  const openTextDecision = (approval: Approval, decision: "REJECT" | "REQUEST_INFO") => {
+    setDraft("");
+    setPending({ approval, decision });
+  };
+
+  const submitTextDecision = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!pending || !text) return;
+    const { approval, decision } = pending;
+    setPending(null);
+    void handleDecision(approval, decision, text);
   };
 
   const noticeBanner = notice && (
@@ -308,12 +350,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
                 </Button>
                 <Button
                   variant="secondary"
-                  onClick={() => {
-                    const reason = prompt("Enter rejection reason:");
-                    if (reason) {
-                      handleDecision(approval, "REJECT", reason);
-                    }
-                  }}
+                  onClick={() => openTextDecision(approval, "REJECT")}
                   disabled={deciding === approval.approval_id}
                 >
                   <XCircle size={16} weight="fill" />
@@ -321,12 +358,7 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
                 </Button>
                 <Button
                   variant="ghost"
-                  onClick={() => {
-                    const info = prompt("What does the operator need to provide before you can decide?");
-                    if (info) {
-                      handleDecision(approval, "REQUEST_INFO", info);
-                    }
-                  }}
+                  onClick={() => openTextDecision(approval, "REQUEST_INFO")}
                   disabled={deciding === approval.approval_id}
                 >
                   <Info size={16} weight="regular" />
@@ -337,6 +369,54 @@ export function ApprovalQueue({ onDecided }: { onDecided?: () => void }) {
           </div>
         );
       })}
+
+      <Dialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+      >
+        {pending && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{TEXT_DECISIONS[pending.decision].title}</DialogTitle>
+              <DialogDescription>
+                {pending.approval.title}. {TEXT_DECISIONS[pending.decision].blurb}
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={submitTextDecision} className="grid gap-5">
+              <div className="grid gap-2">
+                <label htmlFor="decision-text" className="t-label">
+                  {TEXT_DECISIONS[pending.decision].fieldLabel}
+                </label>
+                <textarea
+                  id="decision-text"
+                  autoFocus
+                  rows={4}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={TEXT_DECISIONS[pending.decision].placeholder}
+                  className="w-full rounded-[var(--radius-md)] bg-surface px-4 py-3 text-[0.9375rem] text-ink ring-1 ring-input ring-inset outline-none transition-[box-shadow] duration-200 placeholder:text-ink-3/80 hover:ring-line-strong focus-visible:ring-2 focus-visible:ring-brand"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-3">
+                <DialogClose asChild>
+                  <Button type="button" variant="ghost">
+                    Cancel
+                  </Button>
+                </DialogClose>
+                <Button
+                  type="submit"
+                  variant={pending.decision === "REJECT" ? "secondary" : "primary"}
+                  disabled={!draft.trim() || deciding !== null}
+                >
+                  {TEXT_DECISIONS[pending.decision].submit}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

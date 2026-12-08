@@ -56,8 +56,7 @@ export function Footer() {
           </nav>
         ))}
       </div>
-      <div className="mx-auto flex max-w-[1180px] flex-col gap-2 border-t border-line px-5 py-6 pb-24 sm:px-6 sm:pb-6 text-[0.8125rem] text-ink-3 sm:flex-row sm:justify-between">
-        <p>Sandbox data on this site is synthetic and labeled where it appears.</p>
+      <div className="mx-auto flex max-w-[1180px] flex-col gap-2 border-t border-line px-5 py-6 pb-24 sm:px-6 sm:pb-6 text-[0.8125rem] text-ink-3 sm:flex-row sm:justify-end">
         <p>&copy; 2026 Pactline</p>
       </div>
     </footer>

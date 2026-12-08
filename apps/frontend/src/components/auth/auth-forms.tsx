@@ -4,14 +4,13 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
-import { ArrowRight, Check, Eye, EyeSlash, GoogleLogo, Info, WindowsLogo } from "@phosphor-icons/react";
+import { ArrowRight, Check, Eye, EyeSlash, Info } from "@phosphor-icons/react";
 import { Button, ButtonIcon } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field } from "@/components/site/field";
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api";
+import { apiPost, ApiError } from "@/lib/api";
 import { storeSession } from "@/lib/session";
 
 type Errors<K extends string> = Partial<Record<K, string>>;
@@ -39,26 +38,6 @@ function Heading({ title, accent, body }: { title: string; accent: string; body:
   );
 }
 
-function SsoButtons({ verb, onPick }: { verb: string; onPick: (provider: string) => void }) {
-  return (
-    <div className="grid gap-2.5">
-      <Button type="button" variant="secondary" size="lg" className="w-full" onClick={() => onPick("Microsoft")}>
-        <WindowsLogo size={17} weight="light" />
-        {verb} with Microsoft
-      </Button>
-      <Button type="button" variant="secondary" size="lg" className="w-full" onClick={() => onPick("Google")}>
-        <GoogleLogo size={17} weight="light" />
-        {verb} with Google
-      </Button>
-      <div className="my-5 flex items-center gap-4 text-[0.8125rem] text-ink-3">
-        <span className="h-px flex-1 bg-line-strong" />
-        or use your work email
-        <span className="h-px flex-1 bg-line-strong" />
-      </div>
-    </div>
-  );
-}
-
 function RevealToggle({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
   return (
     <button
@@ -82,9 +61,9 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Submit({ label }: { label: string }) {
+function Submit({ label, disabled }: { label: string; disabled?: boolean }) {
   return (
-    <Button type="submit" size="lg" variant="gold" className="w-full justify-between">
+    <Button type="submit" size="lg" variant="gold" className="w-full justify-between" disabled={disabled}>
       {label}
       <ButtonIcon>
         <ArrowRight size={15} weight="bold" />
@@ -107,6 +86,7 @@ export function LoginForm() {
   const [errors, setErrors] = useState<Errors<LoginKey>>({});
   const [shown, setShown] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [guestLoading, setGuestLoading] = useState(false);
 
   const set = (k: LoginKey) => (v: string) => {
     setValues((s) => ({ ...s, [k]: v }));
@@ -126,7 +106,7 @@ export function LoginForm() {
       return;
     }
     try {
-      const session = await api<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/session", { method: "POST", body: r.data });
+      const session = await apiPost<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/login", r.data);
       storeSession(session);
       router.push("/dashboard");
     } catch {
@@ -134,10 +114,23 @@ export function LoginForm() {
     }
   };
 
+  const guestLogin = async () => {
+    setGuestLoading(true);
+    setNotice(null);
+    try {
+      const session = await apiPost<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/guest");
+      storeSession(session);
+      router.push("/dashboard");
+    } catch {
+      setNotice("Guest access is currently unavailable.");
+    } finally {
+      setGuestLoading(false);
+    }
+  };
+
   return (
     <>
       <Heading title="Sign in to Pactline" accent="Pactline" body="Pick up open incidents where the operator left them." />
-      <SsoButtons verb="Continue" onPick={(p) => setNotice(`${p} single sign-on is not connected in this preview.`)} />
       <form noValidate onSubmit={submit} className="grid gap-5">
         <Field id="login-email" label="Work email" type="email" autoComplete="email" value={values.email} error={errors.email} onChange={set("email")} onBlur={() => check("email")} />
         <Field
@@ -163,6 +156,16 @@ export function LoginForm() {
           </Label>
         </div>
         {notice && <Notice>{notice}</Notice>}
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="w-full border border-[var(--gold-line)] bg-pine text-paper hover:bg-pine/90 hover:ring-gold-line"
+          onClick={guestLogin}
+          disabled={guestLoading}
+        >
+          {guestLoading ? "Entering demo…" : "Guest Login"}
+        </Button>
         <Submit label="Sign in" />
       </form>
       <p className="mt-8 text-center text-[0.875rem] text-ink-3">
@@ -177,8 +180,6 @@ export function LoginForm() {
 
 /* ------------------------------------------------------------------ */
 
-const ROLES = ["Procurement", "Expediting", "Engineering", "Project controls"] as const;
-
 const RULES = [
   { label: "At least 12 characters", test: (p: string) => p.length >= 12 },
   { label: "A number", test: (p: string) => /\d/.test(p) },
@@ -189,21 +190,21 @@ const signupSchema = z.object({
   name: z.string().trim().min(2, "Enter your full name"),
   email: z.string().trim().email("Use a valid work email"),
   company: z.string().trim().min(2, "Enter your company"),
-  role: z.enum(ROLES, { message: "Choose the role closest to yours" }),
   password: z.string().refine((p) => RULES.every((r) => r.test(p)), "Meet all three password rules"),
   ack: z.literal(true, { message: "Confirm you understand this is a preview" }),
 });
 type SignupKey = keyof z.infer<typeof signupSchema>;
-type TextKey = Exclude<SignupKey, "role" | "ack">;
+type TextKey = Exclude<SignupKey, "ack">;
 
 export function SignupForm() {
+  const router = useRouter();
   const [values, setValues] = useState<Record<TextKey, string>>({ name: "", email: "", company: "", password: "" });
-  const [role, setRole] = useState<string>("");
   const [ack, setAck] = useState(false);
   const [errors, setErrors] = useState<Errors<SignupKey>>({});
   const [shown, setShown] = useState(false);
   const [pwFocus, setPwFocus] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const clear = (k: SignupKey) => errors[k] && setErrors((e) => ({ ...e, [k]: undefined }));
   const set = (k: TextKey) => (v: string) => {
@@ -215,54 +216,39 @@ export function SignupForm() {
     setErrors((e) => ({ ...e, [k]: r.success ? undefined : r.error.issues[0]?.message }));
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const r = signupSchema.safeParse({ ...values, role: role || undefined, ack });
+    const r = signupSchema.safeParse({ ...values, ack });
     if (!r.success) {
       setErrors(collect<SignupKey>(r.error.issues));
       setNotice(null);
       return;
     }
-    setNotice(`Thanks, ${r.data.name.split(" ")[0]}. Accounts are not created in this preview, so nothing was stored.`);
+    setSubmitting(true);
+    setNotice(null);
+    try {
+      const { ack: _ack, ...payload } = r.data;
+      const session = await apiPost<{ token: string; actor: string; role: string; expiresAt: string }>("/auth/signup", payload);
+      storeSession(session);
+      router.push("/dashboard");
+    } catch (error) {
+      setNotice(error instanceof ApiError && error.status === 409
+        ? "An account with this email already exists. Sign in instead."
+        : "We couldn’t create your account. Try again.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <>
       <Heading title="Create your account" accent="account" body="Set up a workspace for your project's long-lead equipment packages." />
-      <SsoButtons verb="Sign up" onPick={(p) => setNotice(`${p} single sign-on is not connected in this preview.`)} />
       <form noValidate onSubmit={submit} className="grid gap-5">
         <div className="grid gap-5 sm:grid-cols-2 sm:gap-4">
           <Field id="su-name" label="Full name" autoComplete="name" value={values.name} error={errors.name} onChange={set("name")} onBlur={() => check("name")} />
           <Field id="su-company" label="Company" autoComplete="organization" value={values.company} error={errors.company} onChange={set("company")} onBlur={() => check("company")} />
         </div>
         <Field id="su-email" label="Work email" type="email" autoComplete="email" value={values.email} error={errors.email} onChange={set("email")} onBlur={() => check("email")} />
-
-        <div className="grid gap-2">
-          <Label htmlFor="su-role">Your role</Label>
-          <Select
-            value={role}
-            onValueChange={(v) => {
-              setRole(v);
-              clear("role");
-            }}
-          >
-            <SelectTrigger id="su-role" aria-invalid={!!errors.role} aria-describedby={errors.role ? "su-role-error" : undefined}>
-              <SelectValue placeholder="Choose the closest match" />
-            </SelectTrigger>
-            <SelectContent>
-              {ROLES.map((r) => (
-                <SelectItem key={r} value={r}>
-                  {r}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {errors.role && (
-            <p id="su-role-error" className="text-[0.8125rem] text-fail">
-              {errors.role}
-            </p>
-          )}
-        </div>
 
         <div className="relative" onFocus={() => setPwFocus(true)} onBlur={() => setPwFocus(false)}>
           {pwFocus && values.password.length > 0 && !RULES.every((r) => r.test(values.password)) && (
@@ -316,7 +302,7 @@ export function SignupForm() {
         </div>
 
         {notice && <Notice>{notice}</Notice>}
-        <Submit label="Create account" />
+        <Submit label={submitting ? "Creating account…" : "Create account"} disabled={submitting} />
       </form>
       <p className="mt-8 text-center text-[0.875rem] text-ink-3">
         Already have an account?{" "}

@@ -13,7 +13,11 @@ import { LandingIntro } from "@/components/landing/intro";
 
 export default function HomePage() {
   return (
-    <LandingIntro>
+    <>
+      {/* Warm the auth panel video while the visitor is on the landing page, so it is cached
+          before they click Sign in. React hoists this link into <head>. */}
+      <link rel="preload" as="video" href="/auth_vid.webm" type="video/webm" />
+      <LandingIntro>
       <Nav />
       <main>
         <Hero />
@@ -27,6 +31,7 @@ export default function HomePage() {
         <Closing />
       </main>
       <Footer />
-    </LandingIntro>
+      </LandingIntro>
+    </>
   );
 }
