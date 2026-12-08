@@ -31,9 +31,9 @@
   --gold-lo: #6f5214;
   --gold-soft: rgb(143 109 31 / 0.1);
   --gold-line: rgb(168 128 38 / 0.5);
-  /* Gold button fill: light enough that dark text keeps contrast in both themes. */
-  --gold-btn-a: #dcbc66;
-  --gold-btn-b: #b88f35;
+  /* Gold button fill: one solid tone, light enough that dark text keeps 7:1 contrast in both themes. */
+  --gold-btn: #c9a24c;
+  --gold-btn-hover: #d3ae5b;
 
   /* Agent identity: each actor in a demo keeps one hue, all drawn from the forest family. */
   --ag-op: #1d6a4c;
@@ -199,6 +199,10 @@
 }
 
 @layer base {
+  html.landing-intro-lock {
+    overflow: hidden;
+  }
+
   * {
     @apply border-border outline-ring/40;
   }
@@ -313,9 +317,21 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Data surface in the app: one step up from the page, a hairline, no blur or sheen.
+     Radius and padding are set where it is used. */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: 0 1px 2px rgb(20 32 25 / 0.04);
+  }
+
+  .dark .panel {
+    box-shadow: none;
+  }
+
   /*
-   * Liquid-glass approximation for the web. Apple's Liquid Glass is a native
-   * platform material; this is layered backdrop-filter, a sheen and a rim.
+   * Liquid-glass approximation for the web, kept for overlays only (the site nav,
+   * menus and dialogs). Data surfaces use .panel.
    */
   .glass {
     position: relative;
@@ -385,29 +401,13 @@
       0 1px 2px rgb(0 0 0 / 0.3);
   }
 
-  /* One word of a headline. Italic Cormorant in a slow, low-contrast gold drift. The solid colour is the fallback. */
+  /* One word of a headline: the display face's italic cut in solid gold. No gradient, no animation. */
   .gold-word {
     font-style: italic;
     font-weight: 500;
     white-space: nowrap;
     padding-inline-end: 0.04em;
     color: var(--gold);
-    background-image: linear-gradient(100deg, var(--gold-lo) 0%, var(--gold-hi) 38%, var(--gold) 52%, var(--gold-lo) 100%);
-    background-size: 220% 100%;
-    background-position: 0% 0;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .gold-word {
-      animation-name: gold-drift;
-      animation-duration: 12s;
-      animation-timing-function: ease-in-out;
-      animation-iteration-count: infinite;
-      animation-direction: alternate;
-    }
   }
 
   /* Short hairline that fades out, used above a heading like a printer's rule. */
@@ -430,6 +430,10 @@
     height: 1px;
     background: linear-gradient(90deg, transparent, var(--gold-line), transparent);
     pointer-events: none;
+  }
+
+  .intro-wordmark {
+    transform-origin: center;
   }
 
   .press {
@@ -542,15 +546,6 @@
   }
 }
 
-@keyframes gold-drift {
-  from {
-    background-position: 0% 0;
-  }
-  to {
-    background-position: 100% 0;
-  }
-}
-
 /* Reveal targets start hidden in the server markup, so text never paints and then vanishes when GSAP takes over
    after hydration. useReveal marks each one with data-rv once it owns the element; the keyframe only rescues
    the page if scripts never run. */
@@ -585,6 +580,12 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-landing-intro] {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {

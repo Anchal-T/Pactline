@@ -31,14 +31,14 @@ export interface AgentTask<TInput = unknown> {
   readonly incident_id: string | null;
   /** Specialist role identifier */
   readonly role: string;
-  /** Human-readable objective for this invocation */
-  readonly objective: string;
+  /** The operator's objective for this invocation, as stored with the task. Null when none was stored. */
+  readonly objective: string | null;
   /** Versioned snapshot of world state at delegation time */
   readonly state_pin: StatePin;
   /** Typed input for this specialist */
   readonly input: TInput;
-  /** References to evidence documents accessible to this task */
-  readonly evidence_refs: string[];
+  /** Evidence ids the operator asked this task to read, as stored with the task. Null when none were stored. */
+  readonly evidence_refs: readonly string[] | null;
   /** Token budget (optional limit) */
   readonly budget?: {
     max_tokens?: number;
@@ -275,6 +275,9 @@ export interface TaskRecord<TInput = unknown, TOutput = unknown> {
   readonly status: TaskStatus;
   readonly input: TInput;
   readonly state_pin: StatePin;
+  /** Stored with the task when it was created; null or absent when the operator gave none. */
+  readonly objective?: string | null;
+  readonly evidence_refs?: readonly string[] | null;
   readonly created_at: string;
   readonly started_at: string | null;
   readonly completed_at: string | null;

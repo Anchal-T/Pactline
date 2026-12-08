@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { apiGet } from "@/lib/api";
+import { ApiError, apiGet } from "@/lib/api";
+import { ScheduleImpactSchema } from "@/lib/schedule";
 import type { IncidentSummary } from "@/types/incident";
 import { cn } from "@/lib/utils";
 import { ScheduleImpactView } from "./schedule-impact";
@@ -13,6 +14,7 @@ const SANDBOX_INCIDENT_ID = "inc-demo-001";
 type Resolved =
   | { kind: "loading" }
   | { kind: "ready"; incidentId: string; incidents: IncidentSummary[] }
+  | { kind: "unavailable" }
   | { kind: "empty" };
 
 /** The most urgent open incident: fewest days until need, CLOSED excluded. */
@@ -22,9 +24,27 @@ export function mostUrgentOpen(incidents: readonly IncidentSummary[]): IncidentS
     .reduce<IncidentSummary | undefined>((best, i) => (!best || i.days_until_need < best.days_until_need ? i : best), undefined);
 }
 
+/** Choose the most urgent open incident that has a complete delivery-to-need path in the baseline schedule. */
+async function mostUrgentSchedulableOpen(incidents: readonly IncidentSummary[]): Promise<IncidentSummary | undefined> {
+  const candidates = incidents
+    .filter((incident) => incident.status !== "CLOSED")
+    .toSorted((a, b) => a.days_until_need - b.days_until_need);
+
+  for (const incident of candidates) {
+    try {
+      await apiGet(`/api/schedule/impact/${encodeURIComponent(incident.id)}`, { schema: ScheduleImpactSchema });
+      return incident;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) continue;
+      throw error;
+    }
+  }
+}
+
 /**
- * Schedule screen for one incident. The id comes from `?incident=`; without it, the most urgent open incident from
- * GET /api/incidents. The sandbox incident is used only when that list is empty and the impact API reports the sandbox.
+ * Schedule screen for one incident. The id comes from `?incident=`; without it, the most urgent open incident with a
+ * complete delivery-to-need path in the baseline schedule. The sandbox incident is used only when that list is empty
+ * and the impact API reports the sandbox.
  */
 export function ScheduleWorkspace({ requestedIncidentId }: { requestedIncidentId?: string }) {
   const [resolved, setResolved] = useState<Resolved>({ kind: "loading" });
@@ -35,10 +55,16 @@ export function ScheduleWorkspace({ requestedIncidentId }: { requestedIncidentId
       try {
         const { incidents } = await apiGet<{ incidents: IncidentSummary[] }>("/api/incidents");
         if (!live) return;
-        const urgent = mostUrgentOpen(incidents);
-        const chosen = requestedIncidentId ?? urgent?.id;
-        if (chosen) {
-          setResolved({ kind: "ready", incidentId: chosen, incidents });
+        if (requestedIncidentId) {
+          setResolved({ kind: "ready", incidentId: requestedIncidentId, incidents });
+          return;
+        }
+        if (incidents.length > 0) {
+          const schedulable = await mostUrgentSchedulableOpen(incidents);
+          if (!live) return;
+          setResolved(schedulable
+            ? { kind: "ready", incidentId: schedulable.id, incidents }
+            : { kind: "empty" });
           return;
         }
         // Empty list: fall back to the sandbox incident only if the API serves sandbox data for it.
@@ -47,7 +73,7 @@ export function ScheduleWorkspace({ requestedIncidentId }: { requestedIncidentId
         setResolved(probe?.source === "SANDBOX_FIXTURE" ? { kind: "ready", incidentId: SANDBOX_INCIDENT_ID, incidents } : { kind: "empty" });
       } catch {
         if (!live) return;
-        setResolved(requestedIncidentId ? { kind: "ready", incidentId: requestedIncidentId, incidents: [] } : { kind: "empty" });
+        setResolved(requestedIncidentId ? { kind: "ready", incidentId: requestedIncidentId, incidents: [] } : { kind: "unavailable" });
       }
     })();
     return () => {
@@ -56,15 +82,21 @@ export function ScheduleWorkspace({ requestedIncidentId }: { requestedIncidentId
   }, [requestedIncidentId]);
 
   if (resolved.kind === "loading") {
-    return <p className="text-ink-3">Loading schedule...</p>;
+    return <p className="text-ink-3">Loading schedule…</p>;
   }
   if (resolved.kind === "empty") {
     return (
-      <div className="bezel">
-        <div className="bezel-core grid gap-2 p-6">
-          <p className="text-[0.9375rem] text-ink">No incident to show</p>
-          <p className="t-body text-[0.9375rem]">Schedule impact appears once an incident exists for a PO line.</p>
-        </div>
+      <div className="panel rounded-[var(--radius-lg)] grid gap-2 p-6">
+        <p className="text-[0.9375rem] text-ink">No schedulable incident</p>
+        <p className="t-body text-[0.9375rem]">Schedule impact needs an open incident with a delivery activity feeding its material need.</p>
+      </div>
+    );
+  }
+  if (resolved.kind === "unavailable") {
+    return (
+      <div className="panel rounded-[var(--radius-lg)] grid gap-2 p-6" role="status">
+        <p className="text-[0.9375rem] text-ink">Schedule data unavailable</p>
+        <p className="t-body text-[0.9375rem]">The incident list could not be loaded. Retry when the API is available.</p>
       </div>
     );
   }

@@ -30,7 +30,7 @@ export function CoverageChart({ groups, n }: { groups: Group[]; n: number }) {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[0.8125rem] text-ink-2">
         <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-4 rounded-[3px] bg-brand" />Pactline interval</span>
         <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-4 rounded-[3px] bg-ink-3/45" />Baseline: promised date, zero width</span>
-        <span className="flex items-center gap-2"><span className="inline-block h-3 w-0 border-l-2 border-dashed border-gold" />Nominal level</span>
+        <span className="flex items-center gap-2"><span className="inline-block h-3 w-0 border-l-2 border-dashed border-ink-2" />Nominal level</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[720px]" role="img" aria-label={`Lead-time interval coverage on ${n} held-out pairs`}>
         {ticks.map((t) => (
@@ -59,7 +59,7 @@ export function CoverageChart({ groups, n }: { groups: Group[]; n: number }) {
                   </g>
                 ),
               )}
-              <line x1={x(g.nominal)} x2={x(g.nominal)} y1={y0 - 4} y2={y0 + groupH + 4} stroke="var(--gold)" strokeWidth={2} strokeDasharray="4 3" />
+              <line x1={x(g.nominal)} x2={x(g.nominal)} y1={y0 - 4} y2={y0 + groupH + 4} stroke="var(--ink-2)" strokeWidth={2} strokeDasharray="4 3" />
             </g>
           );
         })}

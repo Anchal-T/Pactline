@@ -18,6 +18,29 @@ export const VendorCommitmentChangedPayloadSchema = withExtensions({
   reason: z.string().optional(),
 });
 
+export const ApprovalGrantedPayloadSchema = withExtensions({
+  approval_id: identifier,
+  kind: z.string().optional(),
+  actor_id: identifier.optional(),
+  incident_id: identifier.optional(),
+  product_config_id: identifier.optional(),
+  offer_id: identifier.optional(),
+  expires_at: isoTimestamp.optional(),
+  pins: z.record(z.union([z.string().min(1), z.number().finite(), z.null()])).optional(),
+});
+
+export const ShipmentReceivedPayloadSchema = withExtensions({
+  receipt_id: identifier.optional(),
+  incident_id: identifier.optional(),
+  po_line_id: identifier,
+  product_config_id: identifier.optional(),
+  quantity: positive,
+  shipped_at: isoTimestamp.optional(),
+  shipped_qty: nonnegative.optional(),
+  received_qty: nonnegative.optional(),
+  accepted_qty: nonnegative.optional(),
+});
+
 /** Payload contracts for the domain event catalogue. Preserve source extension fields. */
 export const DomainEventPayloadSchemas = {
   VendorCommitmentChanged: VendorCommitmentChangedPayloadSchema,
@@ -50,27 +73,9 @@ export const DomainEventPayloadSchemas = {
     expires_at: isoTimestamp.optional(),
   }),
   OfferExpired: withExtensions({ offer_id: identifier.optional(), expires_at: isoTimestamp.optional() }),
-  ApprovalGranted: withExtensions({
-    approval_id: identifier,
-    kind: z.string().optional(),
-    actor_id: identifier.optional(),
-    incident_id: identifier.optional(),
-    product_config_id: identifier.optional(),
-    offer_id: identifier.optional(),
-    expires_at: isoTimestamp.optional(),
-    pins: z.record(z.union([z.string().min(1), z.number().finite(), z.null()])).optional(),
-  }),
+  ApprovalGranted: ApprovalGrantedPayloadSchema,
   ApprovalRejected: withExtensions({ approval_id: identifier, reason: z.string().min(1) }),
-  ShipmentReceived: withExtensions({
-    receipt_id: identifier.optional(),
-    po_line_id: identifier,
-    product_config_id: identifier.optional(),
-    quantity: positive,
-    shipped_at: isoTimestamp.optional(),
-    shipped_qty: nonnegative.optional(),
-    received_qty: nonnegative.optional(),
-    accepted_qty: nonnegative.optional(),
-  }),
+  ShipmentReceived: ShipmentReceivedPayloadSchema,
   InspectionCompleted: withExtensions({
     inspection_id: identifier.optional(),
     receipt_id: identifier.optional(),

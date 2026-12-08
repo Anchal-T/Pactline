@@ -77,7 +77,7 @@ flowchart LR
 | — | `pactline_discover_vendors` | Vendor discovery | "Who else could supply this, from public sources?" | Entity resolution, source-required filter | Read rep locator / directory pages | Stretch |
 | — | Private deployment profile | Private deployment | "Can all of this run offline?" | Same engines | Swap gateway URL → local open-weight models | Stretch |
 
-**Operator-level MCP tools** (Track 01): `pactline_get_incident`, `pactline_explain_decision`, `pactline_submit_approval`, `pactline_ingest_event`, `pactline_ingest_document` (long-running task), `pactline_run_job` (generic planner).
+**Operator-level MCP tools** (Track 01): `pactline_get_incident`, `pactline_explain_decision`, `pactline_submit_approval`, `pactline_ingest_event`, `pactline_ingest_document` (long-running task), `pactline_run_job` (generic planner). Status (ANC-51): `pactline_get_incident` and `pactline_explain_decision` are built, read-only, and return `confidence` plus `evidence` citing the rows they read. `pactline_submit_approval` is not exposed over MCP: a named human decides approvals through `POST /api/approvals/{id}/decide` (AGENTS.md invariant 2).
 
 > **Why nine and not three:** plan doc §16 recommended "three genuinely distinct model-driven specialists". That remains true for *model-driven* depth. The additional specialists are mostly deterministic engines we already need (schedule, compliance evaluator) given an MCP face, plus three cheap-but-high-signal additions (lead-time conformal, pre-qual on public records, nameplate verification). Each one is in the suite only if it passes the depth bar in §5.
 

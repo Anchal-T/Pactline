@@ -1,6 +1,6 @@
 // pactline_get_incident — read-only projection of one incident row. Never mutates state.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { asId, type IncidentId } from "@pactline/domain";
+import { ConfidenceSchema, SourceRefSchema, asId, type Confidence, type IncidentId, type SourceRef } from "@pactline/domain";
 import { IncidentRepo, getDb } from "@pactline/db";
 import { z } from "zod";
 
@@ -20,6 +20,34 @@ export function databaseRequiredResult(toolName: string) {
     ],
   };
 }
+
+/** Read surface the operator tools need; narrower than IncidentRepo so a fixture can stand in for it. */
+export type IncidentReader = Pick<IncidentRepo, "getIncident" | "explainIncident">;
+
+/** Citation for one committed world-store row, in the `pactline://<table>/<id>` form the specialists use. */
+export function recordRef(table: string, id: string, title: string, retrievedAt: Date): SourceRef {
+  return {
+    ref_id: `${table}.${id}`,
+    kind: "derived",
+    uri: `pactline://${table}/${encodeURIComponent(id)}`,
+    title,
+    retrieved_at: retrievedAt.toISOString(),
+    locator: {},
+    excerpt: "",
+    trust_tier: "derived",
+  };
+}
+
+/** Operator read tools report committed rows verbatim, so the answer is exactly as certain as the database. */
+export function recordReadConfidence(reason: string): Confidence {
+  return { score: 1, method: "deterministic", tier: "CERTAIN", evidence_coverage: 1, reason };
+}
+
+/** Fields every operator read tool adds beside its payload, so its output carries confidence and citations. */
+export const recordReadShape = {
+  confidence: ConfidenceSchema,
+  evidence: z.array(SourceRefSchema),
+};
 
 export const IncidentViewSchema = z.object({
   incident_id: z.string(),
@@ -46,16 +74,20 @@ export const IncidentViewSchema = z.object({
   closed_at: z.string().nullable(),
 });
 
-export function registerGetIncidentTool(server: McpServer, deps: () => IncidentRepo | undefined = optionalIncidentRepo): void {
+export function registerGetIncidentTool(
+  server: McpServer,
+  deps: () => IncidentReader | undefined = optionalIncidentRepo,
+  now: () => Date = () => new Date(),
+): void {
   server.registerTool(
     "pactline_get_incident",
     {
       title: "Get one incident's current state",
       description:
         "Returns the committed state of one incident: status, severity, owner, next review time, next action or blocker, " +
-        "quantities and version. Read-only. Use pactline_explain_decision for the reasoning trail.",
+        "quantities and version, with a citation to the incident row. Read-only. Use pactline_explain_decision for the reasoning trail.",
       inputSchema: { incident_id: z.string().min(1) },
-      outputSchema: { incident: IncidentViewSchema },
+      outputSchema: { incident: IncidentViewSchema, ...recordReadShape },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ incident_id }) => {
@@ -98,7 +130,11 @@ export function registerGetIncidentTool(server: McpServer, deps: () => IncidentR
             text: `Incident ${incident.incident_id}: ${incident.status}, severity ${incident.severity}, owner ${incident.owner ?? "unassigned"}.`,
           },
         ],
-        structuredContent: { incident },
+        structuredContent: {
+          incident,
+          confidence: recordReadConfidence(`Read from the committed incident row at version ${incident.version}; nothing is inferred.`),
+          evidence: [recordRef("incidents", incident.incident_id, `Incident ${incident.incident_id}`, now())],
+        },
       };
     },
   );

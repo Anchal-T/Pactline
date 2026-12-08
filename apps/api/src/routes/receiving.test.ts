@@ -3,14 +3,16 @@ import { createApp } from "../app.js";
 import { issueSession } from "../auth.js";
 import { RECEIVING_BODY_LIMIT_BYTES } from "./receiving.js";
 
-const saved = { db: process.env.DATABASE_URL, secret: process.env.PACTLINE_AUTH_SECRET };
+const saved = { db: process.env.DATABASE_URL, secret: process.env.PACTLINE_AUTH_SECRET, openai: process.env.OPENAI_API_KEY };
 beforeEach(() => {
   delete process.env.DATABASE_URL;
+  delete process.env.OPENAI_API_KEY;
   process.env.PACTLINE_AUTH_SECRET = "receiving-test-secret";
 });
 afterEach(() => {
   if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
   if (saved.secret === undefined) delete process.env.PACTLINE_AUTH_SECRET; else process.env.PACTLINE_AUTH_SECRET = saved.secret;
+  if (saved.openai === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved.openai;
 });
 
 const sha = `sha256:${"a".repeat(64)}`;
@@ -62,10 +64,17 @@ it("answers 413 for a photo over the 6 MB cap", async () => {
   expect(res.status).toBe(413);
 });
 
-it("answers 503 with a valid body when the database is not configured", async () => {
-  const res = await post(body());
-  expect(res.status).toBe(503);
-  expect(await res.json()).toEqual({ error: "Receiving verification needs the database" });
+it("answers with the sandbox snapshot when the database is not configured", async () => {
+  const res = await post({ ...body(), po_line_id: "pol-pump-001" });
+  expect(res.status).toBe(200);
+  const json = await res.json() as {
+    status: string;
+    result: { disposition_recommendation: string; quantity: { required_qty: number } };
+  };
+  // No vision reader is configured, so no nameplate is read and the check abstains rather than accepting.
+  expect(json.status).toBe("ABSTAINED");
+  expect(json.result.disposition_recommendation).toBe("HOLD");
+  expect(json.result.quantity.required_qty).toBe(2);
 });
 
 it("answers 413 for a chunked body over the byte cap when no Content-Length is sent", async () => {

@@ -7,6 +7,7 @@ import {
   chatQuoteLeadTimeModel,
   forecastLeadTimeSpecialist,
   type ForecastLeadTimeDeps,
+  llmApiKey,
 } from "@pactline/agent-workers";
 
 export function registerForecastLeadTimeTool(server: McpServer, deps: () => ForecastLeadTimeDeps): void {
@@ -31,5 +32,5 @@ export function registerForecastLeadTimeTool(server: McpServer, deps: () => Fore
 
 /** The quote lead-time model when an API key is configured; otherwise quote text is reported as unread. */
 export function optionalQuoteModel(): ForecastLeadTimeDeps["model"] {
-  return process.env.OPENAI_API_KEY ? chatQuoteLeadTimeModel() : undefined;
+  return llmApiKey() ? chatQuoteLeadTimeModel() : undefined;
 }

@@ -8,7 +8,7 @@ import { propagateEvent, type EventPropagationDeps } from "./event-propagation.j
 import { pinConflict, type AuditKind, type AuditSink, type Decider, type Decision, type DecisionRecord, type IncidentQueue, type IncidentRecord, type IncidentTrigger, type Lease, type Outbox, type ProposedAction, type ReceiptReader, type SpecialistRunner, type TaskOutcome, type TaskQueue, type TaskRecord, type TaskRequest } from "./ports.js";
 
 export { type Clock, RealClock, VirtualClock } from "./clock.js";
-export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter } from "./event-propagation.js";
+export { propagateEvent, type EventPropagationDeps, type WorldStateReader, type IncidentWriter, type IncidentEventLifecycle } from "./event-propagation.js";
 
 export type StoreOutcome = "stored" | "duplicate" | "out_of_order";
 
@@ -28,6 +28,12 @@ export interface EventKeys {
  */
 export interface EventStore {
   storeIfNew(event: NormalizedEvent, keys: EventKeys): Promise<StoreOutcome>;
+  /**
+   * Record the incident a newly stored event belongs to (ANC-98), resolved from the incident, PO line or offer it
+   * names, never from correlation_id. Leaves the event unlinked when that is missing, contradictory or ambiguous.
+   * Optional: a store without it keeps no links.
+   */
+  linkIncident?(event: NormalizedEvent): Promise<string | null>;
 }
 
 /** A stored event whose incident trigger has not yet succeeded, and how many times it has failed. */
@@ -115,6 +121,8 @@ export class MemoryEventStore implements EventStore, TriggerLog {
 export interface IngestionResult {
   success: boolean;
   event_id: string;
+  action?: string;
+  warning?: string;
   duplicate?: boolean;
   out_of_order?: boolean;
   error?: string;
@@ -134,7 +142,7 @@ export interface SchedulerPolicy {
 }
 
 export const DEFAULT_SCHEDULER_POLICY: SchedulerPolicy = {
-  leaseMs: 60_000,
+  leaseMs: 600_000,
   batchSize: 10,
   maxFollowUps: 3,
   maxReviewFailures: 3,
@@ -193,6 +201,7 @@ export class IncidentRuntime {
    * - Deduplicate by (source, source_event_id)
    * - Handle out-of-order events by source_version
    * - Store event in append-only log
+   * - Link the stored event to the incident it belongs to, when the event store keeps links
    * - Run pending incident triggers (open an incident, or make an open one due), this event's included
    * - If configured, propagate a newly stored event (EventPropagationDeps) first, so a failed trigger cannot skip it.
    *   With an onEvent trigger, propagation records world facts only; the trigger alone opens or wakes incidents.
@@ -214,6 +223,8 @@ export class IncidentRuntime {
 
       // Propagation (forecast and vendor commitment writes) runs for a newly stored event before the incident
       // triggers, so a failed trigger can never skip it, and the trigger assesses against the updated forecast.
+      let propagationAction: string | undefined;
+      let propagationWarning: string | undefined;
       if (outcome === "stored" && this.propagationDeps) {
         const propagationResult = await propagateEvent(event, this.propagationDeps);
         if (!propagationResult.success) {
@@ -224,7 +235,13 @@ export class IncidentRuntime {
             error: propagationResult.error ?? "Event propagation failed",
           };
         }
+        propagationAction = propagationResult.action;
+        if (propagationResult.action === "approval_refused") propagationWarning = propagationResult.error;
       }
+
+      // After propagation, so a delay links to the incident it just opened. An incident a later trigger opens is
+      // still found through its trigger_event_id.
+      if (outcome === "stored") await this.eventStore.linkIncident?.(event);
 
       const failed = await this.runPendingTriggers(event.event_id);
       if (failed) return { success: false, event_id: event.event_id, ...(outcome === "duplicate" ? { duplicate: true } : {}), error: `Incident trigger failed: ${failed.error}` };
@@ -233,6 +250,8 @@ export class IncidentRuntime {
       return {
         success: true,
         event_id: event.event_id,
+        ...(propagationAction ? { action: propagationAction } : {}),
+        ...(propagationWarning ? { warning: propagationWarning } : {}),
       };
     } catch (err) {
       return {
@@ -494,6 +513,8 @@ export class IncidentRuntime {
       input: structuredClone(r.input),
       pin: { ...r.pin },
       subject_id: r.subject_id ?? null,
+      objective: r.objective ?? null,
+      evidence_refs: r.evidence_refs ? [...r.evidence_refs] : null,
       status: "QUEUED",
       attempts: 0,
       available_at: now,

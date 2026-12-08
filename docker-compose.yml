@@ -49,6 +49,7 @@ services:
     environment:
       PORT: "3001"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (Neon connection string)}
+      DATABASE_URL_UNPOOLED: ${DATABASE_URL_UNPOOLED:-}
       WEB_ORIGIN: ${WEB_ORIGIN:?WEB_ORIGIN is required (comma-separated browser origins allowed by CORS, no trailing slash)}
       PACTLINE_AUTH_SECRET: ${PACTLINE_AUTH_SECRET:?PACTLINE_AUTH_SECRET is required for API sessions}
       PACTLINE_AUTH_USERS_JSON: ${PACTLINE_AUTH_USERS_JSON:-}
@@ -59,6 +60,10 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       MODEL_VISION:
+      # Standard names; when set they take precedence over OPENAI_* and MODEL_*.
+      LLM_API_KEY:
+      LLM_BASE_URL:
+      LLM_MODEL_VISION:
       NODE_OPTIONS: --max-old-space-size=96
     # Loopback by default. Publish on 0.0.0.0 only after ANC-81 (API authentication) lands.
     ports:
@@ -87,6 +92,12 @@ services:
       MODEL_VISION:
       MODEL_OPERATOR:
       MODEL_PRICES_JSON:
+      # Standard names; when set they take precedence over OPENAI_* and MODEL_*.
+      LLM_API_KEY:
+      LLM_BASE_URL:
+      LLM_MODEL_EXTRACTION:
+      LLM_MODEL_VISION:
+      LLM_MODEL_OPERATOR:
       TICK_INCIDENTS_MS:
       TICK_TASKS_MS:
       TICK_OUTBOX_MS:

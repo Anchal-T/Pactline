@@ -7,6 +7,7 @@ import {
   chatExtractionModel,
   investigate,
   type InvestigateDeps,
+  llmApiKey,
 } from "@pactline/agent-workers";
 
 export function registerInvestigateTool(server: McpServer, deps: () => InvestigateDeps): void {
@@ -35,5 +36,5 @@ export function registerInvestigateTool(server: McpServer, deps: () => Investiga
 
 /** The extraction model when an API key is configured; otherwise emails are reported as unread, never guessed. */
 export function optionalExtractionModel(): InvestigateDeps["model"] {
-  return process.env.OPENAI_API_KEY ? chatExtractionModel() : undefined;
+  return llmApiKey() ? chatExtractionModel() : undefined;
 }

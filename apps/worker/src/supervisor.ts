@@ -22,6 +22,16 @@ export interface RunningLoops {
   stop(): Promise<void>;
 }
 
+/**
+ * Log arguments for a failed tick, naming the loop and when it runs again. A database timeout is a single line: the
+ * stack adds nothing, and the next tick gets a fresh connection.
+ */
+export function failureLog(loop: LoopName, error: unknown, nextDelayMs: number, isTimeout: (error: unknown) => boolean): unknown[] {
+  const retry = `retrying in ${nextDelayMs}ms`;
+  if (isTimeout(error)) return [`[worker] ${loop} timed out waiting for Postgres (${error instanceof Error ? error.message : String(error)}); ${retry}`];
+  return [`[worker] ${loop} failed, ${retry}:`, error];
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();

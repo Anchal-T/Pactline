@@ -70,7 +70,7 @@ export function IncidentFiltersBar({
   };
 
   return (
-    <div className="glass rounded-[var(--radius-lg)] p-4">
+    <div className="panel rounded-[var(--radius-lg)] p-4">
       <div className="flex flex-wrap items-center gap-3">
         {/* Severity filter chips */}
         <div className="flex items-center gap-2">
@@ -82,7 +82,7 @@ export function IncidentFiltersBar({
                 key={opt.value}
                 onClick={() => toggleSeverity(opt.value)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-all duration-200",
+                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-colors duration-200",
                   "ring-1 ring-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                   isActive 
                     ? opt.color 
@@ -108,7 +108,7 @@ export function IncidentFiltersBar({
                   onClick={() => toggleStatus(status)}
                   aria-pressed={isActive}
                   className={cn(
-                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-all duration-200 ring-1 ring-inset",
+                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-colors duration-200 ring-1 ring-inset",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                     isActive ? "bg-brand/10 text-brand ring-brand/30" : "bg-surface-2/70 text-ink-3 ring-line-strong hover:text-ink-2"
                   )}
@@ -130,7 +130,7 @@ export function IncidentFiltersBar({
                   onClick={() => toggleCategory(category)}
                   aria-pressed={isActive}
                   className={cn(
-                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-all duration-200 ring-1 ring-inset",
+                    "rounded-full px-3 py-1.5 text-[0.8125rem] font-medium transition-colors duration-200 ring-1 ring-inset",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                     isActive ? "bg-brand/10 text-brand ring-brand/30" : "bg-surface-2/70 text-ink-3 ring-line-strong hover:text-ink-2"
                   )}

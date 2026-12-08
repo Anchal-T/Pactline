@@ -9,23 +9,35 @@ import { WorldModel } from "@/components/landing/world-model";
 import { Incident } from "@/components/landing/incident";
 import { Safeguards } from "@/components/landing/safeguards";
 import { Closing } from "@/components/landing/closing";
+import { LandingIntro } from "@/components/landing/intro";
+import { DeferredMount } from "@/components/landing/deferred-mount";
 
 export default function HomePage() {
   return (
     <>
+      <LandingIntro>
       <Nav />
       <main>
         <Hero />
-        <Specialists />
-        <Swarm />
-        <Problem />
-        <Loop />
-        <WorldModel />
-        <Incident />
-        <Safeguards />
-        <Closing />
+        {/* Below-fold sections mount in staggered chunks after the hero paints, so the
+            intro handoff never blocks the main thread mounting the whole page at once. */}
+        <DeferredMount>
+          <Specialists />
+          <Swarm />
+          <Problem />
+        </DeferredMount>
+        <DeferredMount delay={350}>
+          <Loop />
+          <WorldModel />
+          <Incident />
+          <Safeguards />
+          <Closing />
+        </DeferredMount>
       </main>
-      <Footer />
+      <DeferredMount delay={350}>
+        <Footer />
+      </DeferredMount>
+      </LandingIntro>
     </>
   );
 }
